@@ -1,0 +1,48 @@
+# Tries Aura on a real Windows PC and a real Mac. Runs only when asked, or for a branch named try/...
+name: Try on Windows and Mac
+on:
+  workflow_dispatch:
+  push:
+    branches: ["try/**"]
+permissions:
+  contents: read
+concurrency:
+  group: try-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: The test script
+        shell: cmd
+        run: powershell -ExecutionPolicy Bypass -File scripts\test-windows.ps1
+      - name: Its report
+        shell: pwsh
+        run: |
+          Get-Content -Raw aura-report-windows.json
+          if ((Get-Content -Raw aura-report-windows.json | ConvertFrom-Json).failed) { exit 1 }
+      - uses: astral-sh/setup-uv@v6
+        if: always()
+      - name: Tests
+        if: always()
+        run: uv run --python 3.12 pytest -q --tb=short
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: The test script
+        run: bash scripts/test-mac.sh
+      - name: Its report
+        run: |
+          cat aura-report-mac.json
+          python3 -c "import json,sys; sys.exit(bool(json.load(open('aura-report-mac.json'))['failed']))"
+      - uses: astral-sh/setup-uv@v6
+        if: always()
+      - name: Tests
+        if: always()
+        run: uv run --python 3.12 pytest -q --tb=short
