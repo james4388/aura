@@ -200,7 +200,7 @@ class Page:
         self.url = ""
         self.typed = False
         self._world = 0
-        self._loading: set[str] = set()
+        self._loading: dict[str, float] = {}         # what is being fetched, and since when
         c = browser._cdp
         assert c is not None
         self.c = c
@@ -249,9 +249,9 @@ class Page:
         elif method == "Runtime.executionContextsCleared":
             self._world = 0
         elif method == "Network.requestWillBeSent" and p.get("type") in ("Document", "XHR", "Fetch", "Script"):
-            self._loading.add(p["requestId"])
+            self._loading[p["requestId"]] = time.monotonic()
         elif method in ("Network.loadingFinished", "Network.loadingFailed"):
-            self._loading.discard(p["requestId"])
+            self._loading.pop(p["requestId"], None)
         elif method == "Page.downloadWillBegin":
             self.news.append(f"Downloading {p.get('suggestedFilename', 'a file')} into your downloads folder.")
 
@@ -297,7 +297,8 @@ class Page:
         time.sleep(0.06)
         while time.monotonic() < end and not self.dialog and not self.gone:
             s = self.js("state")
-            busy = self._loading and time.monotonic() - start < longest / 2
+            now = time.monotonic()                   # a fetch that stays open is the page waiting for news, not loading
+            busy = now - start < longest / 2 and any(now - t < 2.5 for t in list(self._loading.values()))
             if s["ready"] == "complete" and s["quiet"] > 180 and not busy:
                 return
             time.sleep(0.05)

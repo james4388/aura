@@ -63,7 +63,7 @@ textarea{flex:1;resize:none;min-height:44px;max-height:200px}
 <aside class="right"><h2>Tasks</h2><div id="tasks"></div><h2>What it learned</h2><div id="lessons"></div></aside>
 <script>
 const key=location.hash.slice(1),$=id=>document.getElementById(id);
-let S={runs:[],live:[],cards:[],tasks:[],lessons:[]},cur='',at=0,rows=[];
+let S={runs:[],live:[],cards:[],tasks:[],lessons:[]},cur='',at=0,rows=[],asked=0,shown=0; // asked, shown: an older answer that comes late must not replace a newer one
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
 const btn=(text,fn,cls)=>{const b=el('button',cls,text);b.type='button';b.onclick=fn;return b};
 async function api(path,body){const r=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{'X-Aura':key},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok||d.error)throw Error(d.error||'That did not work');return d}
@@ -110,7 +110,7 @@ function drawCards(){$('cards').replaceChildren(...S.cards.map(c=>{const d=el('d
   if(c.type==='approve'){row.append(i,btn('No',()=>send({ok:false})),btn('Yes',()=>send({ok:true}),'main'));if(c.remember)row.append(btn('Yes, for this whole job',()=>send({ok:true,remember:true})))}
   else{for(const o of c.options||[])row.append(btn(o,()=>send({text:o})));row.append(i,btn('Answer',()=>send({}),'main'));i.onkeydown=e=>{if(e.key==='Enter')send({})}}
   d.append(row);return d}))}
-async function refresh(){const typed=$('cards').querySelector('input:focus');S=await api('state');drawSide();if(!typed)drawCards();if(!S.live.includes(cur))drawLog()}
+async function refresh(){const typed=$('cards').querySelector('input:focus');const n=++asked,s=await api('state');if(n<shown)return;shown=n;S=s;drawSide();if(!typed)drawCards();if(!S.live.includes(cur))drawLog()}
 async function open(id){if(cur!==id){cur=id;rows=[]}if(id){const got=(await api('run?id='+encodeURIComponent(id))).rows;if(cur!==id)return;const have=new Set(got.map(r=>r.n));rows=[...got,...rows.filter(r=>!have.has(r.n))]}drawSide();drawLog()}
 $('new').onclick=()=>{open('');$('text').focus()};
 $('stop').onclick=()=>api('stop',{run:cur}).catch(say);

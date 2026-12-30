@@ -53,8 +53,8 @@ def test_a_job_through_the_page(app, make, tmp_path):
     def ref(words):
         return next(x for x in p.js("view", 20000)["lines"] if words in x and "[e" in x).split("[")[1].split("]")[0]
 
-    def until(words):
-        end = time.monotonic() + 8
+    def until(words, wait=15):
+        end = time.monotonic() + wait
         while not p.js("has", words):
             assert time.monotonic() < end, (words, p.js("view", 20000)["lines"])
             time.sleep(0.05)
@@ -71,6 +71,12 @@ def test_a_job_through_the_page(app, make, tmp_path):
     p.type(ref("What should Aura do"), "Write hi to a.txt")
     p.press("Enter")
     until("Save a skill called hello?")
+    # an answer from before the card came, arriving late, must not hide the card
+    p.cmd("Runtime.evaluate", {"awaitPromise": True, "expression": """(async () => { const real = api; let first = true;
+        api = async (path, body) => { const old = path === 'state' && first; first = false; const d = await real(path, body);
+            if (old) { await new Promise(r => setTimeout(r, 500)); d.cards = [] } return d };
+        await Promise.all([refresh(), refresh()]); api = real })()"""})
+    until("Save a skill called hello?", 0)
     (tmp_path / "card.jpg").write_bytes(p.picture().data)
     assert not a.aura.skills.get("hello")
     tap('"Yes"')

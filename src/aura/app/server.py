@@ -109,12 +109,12 @@ class App:
         return run.id
 
     def state(self) -> dict[str, Any]:
-        st = self.aura.store
+        st, at = self.aura.store, len(self.window.events)      # counted first, so nothing that happens meanwhile is missed
         try:
             model = self.aura.cfg.model_name() if not self.aura._models else self.aura.model().name
         except ModelError as e:
             model = f"none ({e})"
-        return {"model": model, "live": list(self.live), "cards": list(self.window.cards.values()), "at": len(self.window.events),
+        return {"model": model, "live": list(self.live), "cards": list(self.window.cards.values()), "at": at,
                 "runs": st.all("SELECT id,goal,status,outcome,steps,cost,started FROM runs WHERE parent IS NULL ORDER BY started DESC LIMIT 40"),
                 "tasks": st.all("SELECT * FROM tasks ORDER BY id DESC LIMIT 100"), "lessons": [
                     {k: x[k] for k in ("id", "situation", "advice", "status", "why")} for x in self.aura.lessons.all(model) if x["status"] != "dropped"]}
@@ -174,8 +174,11 @@ def handler(app: App) -> type[http.server.BaseHTTPRequestHandler]:
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:")
-            self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.end_headers()
+                self.wfile.write(data)
+            except ConnectionError:                  # the page was closed or reloaded meanwhile
+                self.close_connection = True
 
         def _json(self, d: Any, code: int = 200) -> None:
             self._send(code, json.dumps(d, default=str).encode(), "application/json")
