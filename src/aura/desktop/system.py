@@ -52,6 +52,10 @@ class System:
         """What stops Aura from working this desktop (a missing permission), or nothing."""
         return ""
 
+    def ask(self) -> list[str]:
+        """Have the system ask the person for the permissions Aura still lacks, and say which those are."""
+        return []
+
     def windows(self) -> list[WindowInfo]:
         """Open windows, the front one first."""
         raise NotImplementedError

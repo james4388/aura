@@ -34,7 +34,8 @@ jobs:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - name: The test script
-        run: bash scripts/test-mac.sh
+        # with nothing but what macOS itself brings
+        run: env -i HOME="$HOME" TMPDIR="$TMPDIR" PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash scripts/test-mac.sh
       - name: Its report
         run: |
           cat aura-report-mac.json

@@ -6,8 +6,10 @@
 # (a small practice window, and a hidden browser). The report has versions, times and results, and no names,
 # paths, window titles or files of yours.
 #
-# macOS asks once to let the app you run this from (Terminal) use Accessibility and Screen Recording. Without
-# them the desktop parts are reported as failed and the rest still runs.
+# It works the mouse for about a minute, so leave the Mac alone until it is done.
+#
+# macOS asks you to let the app you run this from (Terminal) use Accessibility and Screen Recording. Only you
+# can say yes. Without them the desktop parts can't work, and the rest still runs.
 #
 #     bash scripts/test-mac.sh
 set -euo pipefail
@@ -21,8 +23,20 @@ export UV_CACHE_DIR="$box/cache" UV_PYTHON_INSTALL_DIR="$box/python" UV_UNMANAGE
 export AURA_HOME="$box/home" AURA_WORKSPACE="$box/work"
 unset PYTHONPATH PYTHONHOME VIRTUAL_ENV
 
-echo "Setting up in a throwaway folder (about 200 MB)..."
 uv="$(command -v uv || true)"
+echo "This test downloads about 200 MB into a throwaway folder and deletes it at the end:"
+[ -n "$uv" ] || echo "  - uv, which fetches the rest (from astral.sh)"
+echo "  - Python 3.12, and the packages Aura uses"
+echo "Nothing is installed for the Mac itself."
+found=""
+for app in "Google Chrome" "Microsoft Edge" "Chromium" "Brave Browser"; do
+  if [ -d "/Applications/$app.app" ] || [ -d "$HOME/Applications/$app.app" ]; then found="$app"; break; fi
+done
+if [ -n "$found" ]; then echo "The browser jobs use $found, in a window and profile of their own."
+else echo "Missing: Chrome, Edge, Brave or Chromium. The browser jobs will be skipped; the rest still runs."; fi
+if [ -t 0 ]; then read -r -p "Press Return to start, or Ctrl+C to stop. " _; fi
+
+echo "Setting up..."
 if [ -z "$uv" ]; then
   curl -LsSf https://astral.sh/uv/install.sh -o "$box/get-uv.sh"
   sh "$box/get-uv.sh" >/dev/null 2>&1
@@ -31,6 +45,16 @@ fi
 "$uv" venv --quiet --python 3.12 "$box/env"
 "$uv" pip install --quiet --python "$box/env/bin/python" "$source_dir"
 
+missing="$("$box/env/bin/python" -m aura check --permissions 2>/dev/null)" && missing=""
+if [ -n "$missing" ]; then
+  echo
+  echo "macOS hasn't allowed this yet for the app you run this from (Terminal):"
+  echo "$missing" | sed 's/^/  - /'
+  echo "Turn it on under System Settings, Privacy & Security. If macOS says to quit and reopen Terminal, do that and run this test again."
+  if [ -t 0 ]; then read -r -p "Press Return when it's on, or to go on without it. " _; fi
+fi
+
+echo "Testing. Please leave the mouse and keyboard alone until it says it's done."
 nice -n 10 "$box/env/bin/python" -m aura check --report "$report" || true
 echo
 echo "Report: $report"

@@ -378,6 +378,11 @@ def cmd_lab(a: argparse.Namespace) -> int:
 
 def cmd_check(a: argparse.Namespace) -> int:
     from .check import Check, write
+    if a.permissions:
+        from .desktop.hands import open_desktop
+        missing = open_desktop(strict=True).sys.ask()
+        print("\n".join(missing) if missing else "Aura has the permissions it needs.")
+        return 3 if missing else 0
     cfg = Config.load()
     print("Checking this computer. A small practice window and a hidden browser will open and close. Please leave the mouse alone for a minute or two.\n")
     rep = Check(cfg).run()
@@ -449,6 +454,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--name", help="save: what to call the job")
     c.add_argument("--set", default="trial", choices=["practice", "trial", "exam"])
     c = add("check", cmd_check, "See whether Aura works on this computer. No model needed.")
+    c.add_argument("--permissions", action="store_true", help="on a Mac: have macOS ask for the permissions still missing, and stop there")
     c.add_argument("--report", help="Where to write the report")
     a = p.parse_args(argv)
     if not a.cmd:

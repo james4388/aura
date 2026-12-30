@@ -42,6 +42,9 @@ class Mac(System):
     def problem(self) -> str:
         return self.ax.problem()
 
+    def ask(self) -> list[str]:
+        return self.ax.ask()
+
     def windows(self) -> list[WindowInfo]:
         out, self._tops = [], {}
         front = self.ax.front_pid()
@@ -244,8 +247,14 @@ class AXBackend:
                     "(Terminal, for example), then start Aura again")
         return ""
 
-    def can_see(self) -> bool:
-        return bool(self.Q.CGPreflightScreenCaptureAccess())
+    def ask(self) -> list[str]:
+        """macOS shows its own question for each one; only the person can answer it."""
+        out = []
+        if not self.AS.AXIsProcessTrustedWithOptions({self.AS.kAXTrustedCheckOptionPrompt: True}):
+            out.append("Accessibility")
+        if not self.Q.CGPreflightScreenCaptureAccess() and not self.Q.CGRequestScreenCaptureAccess():
+            out.append("Screen Recording")
+        return out
 
     # NSWorkspace's own lists only move on while the main thread runs an event loop, which Aura's doesn't.
     # So who is running and who is in front comes from the window server and the Accessibility API.
