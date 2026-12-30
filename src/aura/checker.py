@@ -69,11 +69,10 @@ def check_work(model: Model, run: "Run", answer: str) -> Verdict | None:
     ask = "\n\n".join(x for x in (
         "# The request\n" + run.goal, "# Said later by the person\n" + said if said else "", evidence(run), "# The worker's report\n" + answer) if x)
     try:
-        r = model.complete(PROMPT, [Turn("user", ask)], [])
+        r = run.ask_model("second look", model, PROMPT, [Turn("user", ask)], [])
     except ModelError as e:
         run.trace.add("check", error=str(e))
         return None
-    run._spend(r.usage)
     d = read_json(r.text)
     if not isinstance(d, dict) or not isinstance(d.get("done"), bool):
         run.trace.add("check", error="no clear verdict", text=r.text[:1000])

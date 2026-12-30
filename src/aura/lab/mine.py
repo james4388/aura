@@ -17,6 +17,7 @@ touched was files in its own folder.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import tomllib
@@ -66,7 +67,8 @@ def load(f: Path) -> Job:
         if d.get("files"):
             shutil.copytree(f.parent / d["files"], w.folder, dirs_exist_ok=True)
         return Task(d["goal"], lambda answer: next((x for c in d["check"] if (x := _wrong(w.folder, f.parent, c, answer))), ""), allow=frozenset(d.get("allow", ["delete"])))
-    return Job(f.stem, d.get("set", "trial"), "files", build, tuple(d.get("tags", [])), mine=True, fixed=True, about=d.get("run", ""))
+    return Job(f.stem, d.get("set", "trial"), "files", build, tuple(d.get("tags", [])), mine=True, fixed=True, about=d.get("run", ""),
+               steps=json.loads((f.parent / d["steps"]).read_text(encoding="utf-8")) if d.get("steps") else None)
 
 
 def my_jobs(folder: Path) -> list[Job]:
@@ -107,7 +109,10 @@ def save(aura: "Aura", run_id: str, name: str = "", split: str = "trial") -> Pat
         checks.append({"file": rel, "same_as": f"{dst.name}/expected/{rel}"})
     if not checks:
         raise ValueError("this run changed no files, so there is nothing to check a new try against. Write the job by hand with answer_has")
-    text = [f"goal = {_toml(row['goal'])}", f"files = {_toml(dst.name + '/start')}", f"set = {_toml(split)}", f"run = {_toml(run_id)}", ""]
+    # the calls that did it, so the tools can be tried alone later
+    steps = [[r["tool"], {k: v.replace(str(base), "{folder}") if isinstance(v, str) else v for k, v in r["args"].items()}] for r in rows if r["kind"] == "tool" and r["ok"]]
+    (dst / "steps.json").write_text(json.dumps(steps, ensure_ascii=False, indent=1), encoding="utf-8")
+    text = [f"goal = {_toml(row['goal'])}", f"files = {_toml(dst.name + '/start')}", f"set = {_toml(split)}", f"run = {_toml(run_id)}", f"steps = {_toml(dst.name + '/steps.json')}", ""]
     for c in checks:
         text += ["[[check]]", *(f"{k} = {_toml(v)}" for k, v in c.items()), ""]
     f = folder / f"{dst.name}.toml"

@@ -20,7 +20,7 @@ class ClaudeModel:
 
     def __init__(self, model: str, *, name: str = "", api_key: str | None = None, base_url: str | None = None,
                  context: int = 1_000_000, max_output: int = 32_000, effort: str = "", vision: bool = True,
-                 price: tuple[float, float] = (0.0, 0.0), timeout: float = 600.0) -> None:
+                 price: tuple[float, float] = (0.0, 0.0), price_cached: float | None = None, timeout: float = 600.0) -> None:
         import anthropic
         self._sdk = anthropic
         kw: dict[str, Any] = {"timeout": timeout, "max_retries": 4}
@@ -31,6 +31,7 @@ class ClaudeModel:
         self.client = anthropic.Anthropic(**kw)
         self.name, self.model = name or model, model
         self.context, self.max_output, self.effort, self.vision, self.price = context, max_output, effort, vision, price
+        self.price_cached = price[0] * 0.1 if price_cached is None else price_cached
         self.fallback = base_url is None and any(model.startswith(m) for m in _FALLBACK_MODELS)
 
     def messages(self, turns: list[Turn]) -> list[dict[str, Any]]:
@@ -111,8 +112,11 @@ class ClaudeModel:
             calls = []                              # a cut-off reply can hold half a call; never run it
         u = msg.usage
         cached, written = u.cache_read_input_tokens or 0, u.cache_creation_input_tokens or 0
-        usage = Usage(u.input_tokens + cached + written, u.output_tokens, cached)
+        usage = Usage(u.input_tokens + cached + written, u.output_tokens, cached, written=written)
         pin, pout = self.price
-        usage.cost = (u.input_tokens * pin + written * pin * 1.25 + cached * pin * 0.1 + u.output_tokens * pout) / 1e6
+        usage.cost = (u.input_tokens * pin + written * pin * 1.25 + cached * self.price_cached + u.output_tokens * pout) / 1e6
+        served = str(getattr(msg, "model", "") or "")
+        if served and not served.startswith(self.model):
+            usage.cost *= 1.25                      # another model stood in for a declined answer, and those can cost a quarter more
         raw = [b for b in msg.to_dict()["content"] if stop == "tools" or b.get("type") != "tool_use"]
-        return Reply(text, calls, stop, detail, usage, raw, self.kind)
+        return Reply(text, calls, stop, detail, usage, raw, self.kind, served, None)

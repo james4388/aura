@@ -14,8 +14,10 @@ from typing import Any, Callable
 
 from . import __version__
 from .agent import Aura
-from .config import PRESETS, Config, home, save_key, write_config
+from . import keys
+from .config import PRESETS, Config, add_model, build_model, home, write_config
 from .gate import Approval, Decision
+from .measure import describe
 from .models import ModelError
 
 BOLD, DIM, RED, GREEN, OFF = ("\033[1m", "\033[2m", "\033[31m", "\033[32m", "\033[0m") if sys.stdout.isatty() and os.environ.get("NO_COLOR") is None else ("",) * 5
@@ -151,13 +153,202 @@ def cmd_setup(a: argparse.Namespace) -> int:
         ws = input(f"Folder it may work in freely [{Path.home() / 'Aura'}]: ").strip()
     else:
         ws = ""
-    if d.get("key_env") and not os.environ.get(d["key_env"]) and not a.yes:
+    if d.get("key_env") and not keys.find(d["key_env"], h) and not a.yes:
         import getpass
         key = getpass.getpass(f"Your {d['key_env']} (it isn't shown; Enter to add it later): ").strip()
-        if key:
-            save_key(h, d["key_env"], key)
+        try:
+            print(f"Kept in {keys.save(d['key_env'], key, h)}." if key else f"Add it later with: aura key {kind}")
+        except ValueError as e:
+            print(f"Not kept: {e}. Try again with: aura key {kind}")
     f = write_config(h, Path(ws).expanduser() if ws else Path.home() / "Aura", {kind: d}, {"main": kind})
     print(f"\nWritten: {f}\nNext: aura check, then: aura run \"your first job\", or aura app for the window.")
+    return 0
+
+
+def cmd_key(a: argparse.Namespace) -> int:
+    d = Config.load().models.get(a.name) or PRESETS.get(a.name)
+    if d is None or not d.get("key_env"):
+        print(f"{a.name!r} isn't a model that needs a key.")
+        return 2
+    if a.forget:
+        print("Forgotten." if keys.forget(d["key_env"], home()) else "There was no key.")
+        return 0
+    key = keys.ask(d["key_env"])
+    if not key:
+        return 1
+    try:
+        print(f"Kept in {keys.save(d['key_env'], key, home())}.")
+    except ValueError as e:
+        print(f"Not kept: {e}.")
+        return 1
+    return 0
+
+
+def _pick_local(a: argparse.Namespace) -> str:
+    """Find the models on another computer (or this one), pick one, and put it in the settings."""
+    from .models import local
+    var, token = "AURA_LOCAL_TOKEN", ""
+    try:
+        found = local.look(a.at)
+    except ModelError as e:
+        if e.kind != "auth":
+            raise
+        token = keys.find(var, home()) or keys.ask("server's token")
+        found = local.look(a.at, token)
+        keys.save(var, token, home())
+    usable = [m for m in found["models"] if m["tools"] is not False]
+    if a.item:
+        m = next((m for m in found["models"] if m["name"] in (a.item[0], a.item[0] + ":latest")), None)
+        if m is None:
+            raise ModelError(f"{a.item[0]} isn't there. It has: {', '.join(m['name'] for m in found['models']) or 'no models'}", "not_found")
+    elif not usable:
+        raise ModelError("no model there can use tools. Get one that can, for example: ollama pull qwen3.8:27b", "not_found")
+    elif len(usable) == 1 or a.yes:
+        m = usable[0]
+    else:
+        print("Which model?")
+        for n, x in enumerate(usable, 1):
+            print(f"  {n}. {x['name']}" + (f", {x['size_gb']} GB" if x["size_gb"] else "") + (f", {x['quantization']}" if x["quantization"] else "") + (", sees pictures" if x["vision"] else ""))
+        got = input("> ").strip() or "1"
+        m = usable[int(got) - 1] if got.isdigit() and 1 <= int(got) <= len(usable) else usable[0]
+    print(f"Loading {m['name']}. The first answer can take a minute or two.")
+    d = local.settings(found, m)
+    if token:
+        d["key_env"] = var
+    trial = build_model("local", d)
+    took = _warm(trial)
+    if took is None and d["tools"] == "native":
+        d["tools"] = "text"
+        took = _warm(build_model("local", d))
+    if took is None:
+        raise ModelError(f"{m['name']} answered but didn't use a tool when asked to, so it can't do Aura's jobs", "bad_request")
+    now = next((x for x in local.look(a.at, token)["models"] if x["name"] == m["name"]), m)
+    if (have := now.get("loaded_context")):
+        if have < local.NEEDS:
+            raise ModelError(f"{m['name']} is loaded with only {have:,} tokens of context, and Aura needs {local.NEEDS:,}. In Ollama's settings on that computer, move the context length slider to 64k or more, then try again", "bad_request")
+        d["context"], d["loaded_context"] = min(have, 128_000), have
+    name = "local-" + m["name"].replace("/", "-")
+    add_model(home(), name, d)
+    print(f"{m['name']} is ready: it used a tool when asked to, in {took:.0f} s." + (f" Context: {have:,} tokens." if have else ""))
+    return name
+
+
+def _warm(model: Any) -> float | None:
+    """Ask for one tool call. None when the model doesn't make it."""
+    from .models import ToolSpec, Turn
+    t0 = time.monotonic()
+    tool = ToolSpec("report_color", "Report a color.", {"type": "object", "properties": {"color": {"type": "string"}}, "required": ["color"], "additionalProperties": False})
+    r = model.complete("You work only through your tools.", [Turn("user", "Call report_color with the color green.")], [tool])
+    return time.monotonic() - t0 if any(c.name == "report_color" and "green" in str(c.args).lower() for c in r.calls) else None
+
+
+def _pick_paid(name: str) -> str:
+    """A model that costs money: make sure it is in the settings, has a key, and answers to it. Nothing here is charged for."""
+    cfg = Config.load()
+    if name not in cfg.models:
+        if name not in PRESETS or not PRESETS[name].get("key_env"):
+            raise ModelError(f"there is no model named {name!r} in your settings", "not_found")
+        add_model(home(), name, PRESETS[name])
+        cfg = Config.load()
+    d = cfg.models[name]
+    var, asked, claude = d.get("key_env", ""), False, d.get("kind") == "claude"
+    for n in range(4):
+        if var and not keys.find(var, home()) and (n or not claude):      # Claude: first see if `ant auth login` was done
+            asked = True
+            key = keys.ask(var)
+            if not key:
+                raise ModelError("no key, so nothing was run", "auth")
+            try:
+                print(f"Kept in {keys.save(var, key, home())}.")
+            except ValueError as e:
+                print(f"Not kept: {e}.")
+                continue
+        m = build_model(name, d)
+        if not claude:
+            return name
+        import anthropic
+        try:
+            m.client.models.retrieve(d["model"])     # free: it only says whether this key may use this model
+            if not keys.find(var, home()):
+                print("Using this computer's Claude Console sign-in (ant auth login).")
+            return name
+        except (anthropic.AuthenticationError, TypeError) as e:      # TypeError: it found no key and no sign-in
+            if not keys.find(var, home()):
+                if isinstance(e, anthropic.AuthenticationError):
+                    print("This computer's Claude Console sign-in was refused.")
+                continue
+            print("Anthropic refused that key.")
+            if not asked and os.environ.get(var):
+                raise ModelError(f"the {var} in your environment was refused", "auth") from None
+            keys.forget(var, home())
+        except anthropic.NotFoundError:
+            raise ModelError(f"this key can't use {d['model']}", "not_found") from None
+        except anthropic.APIConnectionError:
+            raise ModelError("couldn't reach Anthropic; check the internet connection", "network") from None
+    raise ModelError("the key was refused each time, so nothing was run", "auth")
+
+
+def cmd_bench(a: argparse.Namespace) -> int:
+    """The tools alone, then a model, on the same jobs."""
+    from .lab import bench
+    from .lab.run import Lab
+    if a.what == "bench" and not a.standin:
+        name = _pick_local(a) if a.at else _pick_paid(a.item[0] if a.item else (Config.load().roles.get("main") or "claude"))
+        os.environ["AURA_MODEL"] = name
+    aura = _aura()
+    try:
+        if a.what == "tools" or a.standin:
+            from .lab.standin import StandIn
+            aura._models = {"main": StandIn(0)}
+        lab = Lab(aura, limit=a.limit or 0, workers=a.workers, say=print, **({"make_model": lambda j, s, k: StandIn(f"{j.name}/{s}"), "model_name": "stand-in", "standin": True} if a.what == "tools" or a.standin else {}))
+        lab.explain = True
+        jobs = [j for j in lab.jobs if (not a.family or j.family in a.family) and (j.split == a.set or j.mine)]
+        repeats = a.repeats or (3 if a.what == "tools" else 1)
+        print(f"\n{BOLD}1. The tools alone{OFF}, no model. Every job should be right every time.")
+        got = bench.tools(lab, jobs, max(repeats, bench.AT_LEAST) if a.what == "bench" else repeats)
+        good = [j for j in jobs if all(r.ok for r in got[j.name])]
+        main = aura.model("main")
+        if a.what == "tools":
+            rep = bench.report(lab, main, got, [], 0)
+        else:
+            lo, hi = bench.cost(lab, main, {j.name: got[j.name] for j in good}, repeats)
+            print(f"\n{BOLD}2. {lab.model_name}{OFF}: {len(good)} kinds of job, {len(good) * repeats} runs." + (" It costs nothing per run." if not hi else
+                  f" Likely ${lo:.2f} to ${hi:.2f}. It stops by itself before ${lab.limit:.2f}."))
+            if not hi and not a.standin and describe(main)["provider"] not in ("this computer", "own network"):
+                print(f"There is no price for {lab.model_name} in the settings (price_in, price_out), so a spending limit couldn't hold. Nothing was run.")
+                return 1
+            if not a.yes and input("Go on? y or n: ").strip().lower() not in ("y", "yes"):
+                print("Nothing was run with the model, and nothing was spent.")
+                return 1
+            runs = bench.model(lab, good, repeats)
+            rep = bench.report(lab, main, got, runs, len(good) * repeats)
+            print(f"\n{BOLD}Result{OFF}\n{bench.words(rep)}")
+        if a.report:
+            Path(a.report).write_text(bench.dump(rep), encoding="utf-8")
+            print(f"\nThe whole report, with no names or folders of yours: {a.report}")
+        if a.what == "tools":
+            print("\n" + bench.words(rep))
+            return 1 if rep["tool_faults"] else 0
+        return 0
+    finally:
+        aura.close()
+
+
+def cmd_compare(a: argparse.Namespace) -> int:
+    from .lab import compare
+    from .store import Store
+    store = Store(home() / "aura.db")
+    try:
+        rows = [r for r in compare.load(store) if (a.standin or not r["standin"]) and (not a.family or r["job"].split("/")[0] in a.family)]
+        everything = compare.load(store, ("bench", "tools", "with", "without", "old", "learning"))
+    finally:
+        store.close()
+    t = compare.table(rows)
+    print(compare.text(t))
+    for path, body in ((a.csv, lambda: compare.as_csv(everything)), (a.json, lambda: json.dumps({"compared": t, "runs": everything}, indent=1, ensure_ascii=False, default=str))):
+        if path:
+            Path(path).write_text(body(), encoding="utf-8")
+            print(f"Every run, one line each, is in {path}")
     return 0
 
 
@@ -309,6 +500,12 @@ def _money_ok(lab: Any, runs: tuple[int, int], yes: bool) -> bool:
 
 
 def cmd_lab(a: argparse.Namespace) -> int:
+    if a.what in ("tools", "bench"):
+        a.limit = 3.0 if a.limit is None else a.limit
+        return cmd_bench(a)
+    if a.what == "compare":
+        return cmd_compare(a)
+    a.limit, a.repeats = 5.0 if a.limit is None else a.limit, a.repeats or 3
     from .lab.run import Lab
     if a.what == "selftest":
         from .lab import selftest
@@ -443,16 +640,23 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--drop")
     add("skills", cmd_skills, "Show skills.")
     c = add("lab", cmd_lab, "The test lab: practice, test lessons with and without, score.")
-    c.add_argument("what", choices=["jobs", "selftest", "practice", "test", "score", "save"])
-    c.add_argument("item", nargs="*", help="test: lesson numbers, script:NAME or skill:NAME. save: a run")
-    c.add_argument("--limit", type=float, default=5.0, help="Most dollars to spend, default 5")
-    c.add_argument("--repeats", type=int, default=3)
+    c.add_argument("what", choices=["jobs", "selftest", "tools", "bench", "compare", "practice", "test", "score", "save"])
+    c.add_argument("item", nargs="*", help="bench: a model's name in your settings. test: lesson numbers, script:NAME or skill:NAME. save: a run")
+    c.add_argument("--limit", type=float, help="Most dollars to spend: default 3 for bench, 5 for the rest")
+    c.add_argument("--repeats", type=int, help="How often to do each job")
     c.add_argument("--workers", type=int, default=1, help="Jobs at the same time, default 1")
     c.add_argument("--family", action="append", help="Only this kind of job")
     c.add_argument("--standin", action="store_true", help="Use the stand-in program instead of a model")
     c.add_argument("--yes", action="store_true", help="Don't ask before spending up to the limit")
+    c.add_argument("--at", help="bench: the address of a model server, on this computer or another one of yours")
+    c.add_argument("--report", help="tools, bench: where to write the whole report")
+    c.add_argument("--csv", help="compare: write every run to this file")
+    c.add_argument("--json", help="compare: write the table and every run to this file")
     c.add_argument("--name", help="save: what to call the job")
     c.add_argument("--set", default="trial", choices=["practice", "trial", "exam"])
+    c = add("key", cmd_key, "Give a model its key, or take it away. It is typed at a prompt that shows nothing.")
+    c.add_argument("name", help="The model's name in your settings, like claude")
+    c.add_argument("--forget", action="store_true")
     c = add("check", cmd_check, "See whether Aura works on this computer. No model needed.")
     c.add_argument("--permissions", action="store_true", help="on a Mac: have macOS ask for the permissions still missing, and stop there")
     c.add_argument("--report", help="Where to write the report")

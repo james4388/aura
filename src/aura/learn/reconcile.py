@@ -73,8 +73,7 @@ def learn_from(aura: "Aura", run: "Run", correction: str = "") -> list[int]:
     tools = [r for r in rows if r["kind"] == "tool"]
     ask.append("# The whole record, shortened\n" + "\n".join(_line(r, 160) for r in tools[-60:]))
     try:
-        r = aura.model("learner").complete(PROMPT, [Turn("user", "\n\n".join(ask))], [])
-        run.usage.add(r.usage)
+        r = run.ask_model("learning", aura.model("learner"), PROMPT, [Turn("user", "\n\n".join(ask))], [])
         got = read_json(r.text)
     except ModelError as e:
         run.trace.add("learned", lessons=[], error=str(e))

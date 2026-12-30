@@ -1,6 +1,6 @@
 # Settings
 
-`aura setup` writes `~/.aura/config.toml`. Keys go in `~/.aura/.env` next to it, never in the settings file. (`~` is your home folder; on Windows, `C:\Users\you`.)
+`aura setup` writes `~/.aura/config.toml`. Keys never go in it: on a Mac they are kept in the Keychain, elsewhere in `~/.aura/.env`, which only you can read. `aura key claude` gives a model its key, at a prompt that shows nothing; `aura key claude --forget` takes it away. For Claude, a Console sign-in made with `ant auth login` works too, with no key. (`~` is your home folder; on Windows, `C:\Users\you`.)
 
 ```toml
 workspace = "~/Aura"            # the folder it may work in freely
@@ -26,6 +26,7 @@ model = "claude-opus-5-6"
 key_env = "ANTHROPIC_API_KEY"
 context = 1000000
 price_in = 4.0                  # dollars per million tokens, to show what a job costs
+price_cached = 0.2              # for the part it has seen before; a tenth of price_in when left out
 price_out = 20.0
 
 [models.local]
@@ -52,7 +53,38 @@ command = ["npx", "-y", "some-mcp-server"]
 
 `kind = "openai"` uses OpenAI's Responses API, which their newer models need for tools.
 
-**Local models.** Pick one that can use tools, and give it at least 32,000 tokens of context. Ollama's own default is much smaller: set `OLLAMA_CONTEXT_LENGTH=32000` before you start it.
+**Local models.** Pick one that can use tools, and give it at least 32,000 tokens of context, better 64,000. Ollama's own default is 4,000 on a computer with less than 24 GB of memory and 32,000 up to 48 GB. Move the context length slider in Ollama's settings, or start it with `OLLAMA_CONTEXT_LENGTH=64000 ollama serve`.
+
+### A model on another computer
+
+Aura can use a model that runs on a bigger computer of yours.
+
+On that computer, let others on your network reach it:
+
+- **Ollama on a Mac:** run `launchctl setenv OLLAMA_HOST "0.0.0.0:11434"`, then quit Ollama and open it again.
+- **LM Studio:** turn on "Serve on Local Network" in its server settings.
+
+Anyone on that network can then use it, so do this only on one you trust. Or leave it closed and go through SSH instead: `ssh -N -L 11434:127.0.0.1:11434 that-computer`, and use `127.0.0.1` as the address below.
+
+Then, where Aura is:
+
+```bash
+aura lab bench --at that-computer.local              # Ollama; for LM Studio add :1234
+aura lab bench --at that-computer.local qwen3.8:27b  # a certain model
+```
+
+It lists the models there, tries that the one you pick can use a tool, checks its context, adds it to your settings and runs the practice jobs with it. A Mac may ask whether Terminal may find devices on your network: say yes.
+
+Models that can use tools, by the memory they take (from Ollama's own pages, December 2026):
+
+| Model | Takes about | Sees pictures |
+|---|---|---|
+| `gpt-oss:20b` | 14 GB | no |
+| `qwen3.8:27b` | 18 GB | yes |
+| `qwen4:35b-a3b` | 37 GB | yes |
+| `gpt-oss:120b` | 65 GB | no |
+
+The context needs memory on top of that. None of them has been tried with Aura yet.
 
 **Skills** are folders with a `SKILL.md`, in the open format other agents use too. Aura looks in `~/.aura/skills`, in `skills` in the workspace, and in `skill_folders`.
 

@@ -52,6 +52,9 @@ class Store:
             if str(path) != ":memory:":
                 self._db.execute("PRAGMA journal_mode=WAL")
             self._db.executescript(SCHEMA)
+            for table in ("runs", "lab_runs"):       # added later: everything measured about a run, as JSON
+                if "data" not in {c["name"] for c in self._db.execute(f"PRAGMA table_info({table})")}:
+                    self._db.execute(f"ALTER TABLE {table} ADD COLUMN data TEXT NOT NULL DEFAULT '{{}}'")
             self._db.commit()
 
     def all(self, sql: str, args: Iterable[Any] = ()) -> list[dict[str, Any]]:

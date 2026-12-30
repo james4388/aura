@@ -57,12 +57,19 @@ Files it changes are copied to `~/.aura/backups` first. Settings are in `~/.aura
 ## The lab
 
 ```bash
+aura lab tools           # every practice job with the tools alone, no model: should be right every time
+aura lab bench           # the same jobs with your model, after the tools passed
+aura lab compare         # all the models and versions you ran, side by side, on the jobs they share
 aura lab selftest        # does the lab itself work? No model needed
 aura lab practice        # do practice jobs and collect lessons
 aura lab test            # each new lesson, with and without
 aura lab score           # exam jobs: everything learned against nothing learned
 aura lab save            # turn your last good job into a practice job
 ```
+
+The first two are how you know whose fault a failure is. A job that isn't right with the tools alone is a fault in Aura's tools, and no model gets it. When a model gets a job wrong, the lab says whether the tools, the model or Aura's own instructions were at fault, with the evidence, or says that it can't tell.
+
+Every run keeps its tokens, cost, time (model and tools apart), steps, errors and more, for the lab and for your own jobs. `aura lab compare --csv runs.csv` writes them all out.
 
 With a paid model it first says what it may cost, waits for your yes, and stops at a limit. How it decides is in [docs/lab.md](docs/lab.md).
 
@@ -72,9 +79,10 @@ With a paid model it first says what it may cost, waits for your yes, and stops 
 |---|---|
 | On Linux, for real | The browser part on Chromium, the desktop part on a small GTK app, the sandbox, the window, the lab |
 | On Windows, for real | A clean Windows Server 2025 PC that GitHub lends out: all the tests, reading, clicking, typing and saving in the practice app, writing in Notepad, the browser jobs in Chrome, and the test script below |
-| On a Mac, for real | A clean Mac that GitHub lends out: the same, with TextEdit, and the wall around commands. On a MacBook with an M1 chip in daily use, a first run passed 9 of 13 parts: reading, clicking and typing worked, pictures of the screen still needed the person's permission, and the three browser jobs failed with a fault that has since been fixed |
+| On a Mac, for real | A clean Mac that GitHub lends out: the same, with TextEdit, and the wall around commands. On a MacBook with an M1 chip in daily use, all 14 parts of the test script below |
 | With made-up systems only | The Docker wall that Windows uses. Without Docker running, Windows has no wall, so Aura asks before each command |
-| With a stand-in program only | Every job, lesson and score. **No real AI model has run it yet**, so nothing here says how well a model does |
+| With the tools alone, no model | All ten kinds of practice job, right every time, on Windows, Mac and Linux |
+| With a stand-in program only | Lessons, scores, and saying whose fault a failure was, tried with faults planted on purpose. **No real AI model has run it yet**, so nothing here says how well a model does |
 
 To try it on a computer without installing anything, and get a report you can send back:
 
@@ -86,6 +94,15 @@ bash scripts/test-mac.sh
 ```
 
 Each works in a throwaway folder and leaves only the report.
+
+To try a real model on a Mac, on the practice jobs:
+
+```bash
+bash scripts/try-model-mac.sh                        # Claude, paid by use
+bash scripts/try-model-mac.sh --at that-computer.local  # a model on another computer of yours, free
+```
+
+It does the tools-alone part first, then says what the model may cost and waits for your yes. It stops before $3 unless you add `--limit 5`. The key is typed at a prompt that shows nothing and is kept in the Mac's Keychain. For a model on another computer, see [settings](docs/settings.md#a-model-on-another-computer).
 
 ## More
 

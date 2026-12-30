@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import keys
 from .models import ChatModel, ClaudeModel, Model, ModelError, ResponsesModel
 
 #: Jobs a model can be picked for. Anything not set falls back to "main".
@@ -27,7 +28,7 @@ ROLES = {
 #: Starting points for `aura setup`. Local servers need no key.
 PRESETS: dict[str, dict[str, Any]] = {
     "claude": {"kind": "claude", "model": "claude-opus-5-6", "key_env": "ANTHROPIC_API_KEY", "context": 1_000_000,
-               "price_in": 4.0, "price_out": 20.0},
+               "price_in": 4.0, "price_cached": 0.2, "price_out": 20.0},
     "openai": {"kind": "openai", "model": "gpt-6.3-astra", "key_env": "OPENAI_API_KEY", "context": 1_050_000,
                "price_in": 8.0, "price_out": 40.0},
     "ollama": {"kind": "chat", "model": "qwen3.8:27b", "base_url": "http://127.0.0.1:11434/v1", "context": 32_000},
@@ -117,22 +118,25 @@ class Config:
 def build_model(name: str, d: dict[str, Any]) -> Model:
     kind = d.get("kind", "chat")
     key_env = d.get("key_env", "")
-    key = os.environ.get(key_env) if key_env else None
+    key = (keys.find(key_env, home()) or None) if key_env else None
     kw: dict[str, Any] = {"name": name, "api_key": key, "price": (float(d.get("price_in", 0)), float(d.get("price_out", 0)))}
-    for k in ("context", "max_output", "effort", "vision", "timeout"):
+    for k in ("context", "max_output", "effort", "vision", "timeout", "price_cached"):
         if k in d:
             kw[k] = d[k]
+    about = {k: d[k] for k in ("quantization", "loaded_context") if d.get(k)}
     if kind == "claude":
         # With no key set, Anthropic's SDK looks for its own sign-in (`ant auth login`).
         return ClaudeModel(d["model"], base_url=d.get("base_url"), **kw)
     if key_env and not key:
-        raise ModelError(f"{name} needs a key: put {key_env}=... in {home() / '.env'}", "auth")
+        raise ModelError(f"{name} needs a key. Give it one with: aura key {name}", "auth")
     if kind == "openai":
         if d.get("base_url"):
             kw["base_url"] = d["base_url"]
         return ResponsesModel(d["model"], **kw)
     if kind == "chat":
-        return ChatModel(d["model"], base_url=d["base_url"], tools=d.get("tools", "native"), extra=d.get("extra"), **kw)
+        m = ChatModel(d["model"], base_url=d["base_url"], tools=d.get("tools", "native"), extra=d.get("extra"), **kw)
+        m.about = about
+        return m
     raise ModelError(f"model {name!r} has an unknown kind {kind!r} (use claude, openai or chat)", "bad_request")
 
 
@@ -147,7 +151,7 @@ def _toml(v: Any) -> str:
 
 
 def write_config(home_dir: Path, workspace: Path, models: dict[str, dict[str, Any]], roles: dict[str, str]) -> Path:
-    lines = ["# Aura's settings. Keys never go here: they go in the .env file next to it.", "",
+    lines = ["# Aura's settings. Keys never go here. To give a model its key: aura key NAME", "",
              "# The folder Aura may freely work in, and other folders you let it use.",
              f"workspace = {_toml(str(workspace))}", "folders = []", "",
              "check = true    # a fresh model checks finished work", "learn = true    # learn from each run",
@@ -162,6 +166,24 @@ def write_config(home_dir: Path, workspace: Path, models: dict[str, dict[str, An
     path = home_dir / "config.toml"
     home_dir.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def add_model(home_dir: Path, name: str, d: dict[str, Any]) -> Path:
+    """Add a model to the settings, or change one Aura added before. The rest of the file stays as it is."""
+    path = home_dir / "config.toml"
+    if not path.exists():
+        return write_config(home_dir, Path.home() / "Aura", {name: d}, {"main": name})
+    text = path.read_text(encoding="utf-8")
+    block = f"[models.{_toml(name)}]\n" + "".join(f"{k} = {_toml(v)}\n" for k, v in d.items())
+    head = re.search(rf"^\[models\.(?:{re.escape(_toml(name))}|{re.escape(name)})\]\s*$", text, re.M)
+    if head:
+        end = re.search(r"^\[", text[head.end():], re.M)
+        text = text[:head.start()] + block + ("\n" + text[head.end() + end.start():] if end else "")
+    else:
+        text = text.rstrip("\n") + "\n\n" + block
+    tomllib.loads(text)                              # never leave a file that can't be read
+    path.write_text(text, encoding="utf-8")
     return path
 
 

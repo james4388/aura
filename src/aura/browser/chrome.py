@@ -166,17 +166,23 @@ class Browser:
             for p in self.pages.pop(run_id, []):
                 p.close()
 
+    def _follow(self, info: dict[str, Any]) -> None:
+        """A link opened a new tab: go there."""
+        if not info.get("openerId") or info["type"] != "page":
+            return
+        with self._lock:
+            for tabs in self.pages.values():
+                opener = next((t for t in tabs if t.target == info["openerId"]), None)
+                if opener is not None and all(t.target != info["targetId"] for t in tabs):
+                    page = Page(self, info["targetId"], opener.run)
+                    page.fresh = True
+                    tabs.append(page)
+                    opener.news.append("A new tab opened, and you are in it now.")
+                    return
+
     def _event(self, method: str, p: dict[str, Any], session: str) -> None:
-        if method == "Target.targetCreated" and p["targetInfo"].get("openerId") and p["targetInfo"]["type"] == "page":
-            info = p["targetInfo"]
-            with self._lock:
-                for tabs in self.pages.values():
-                    opener = next((t for t in tabs if t.target == info["openerId"]), None)
-                    if opener is not None and all(t.target != info["targetId"] for t in tabs):
-                        page = Page(self, info["targetId"], opener.run)
-                        tabs.append(page)            # a link opened a new tab: go there
-                        opener.news.append("A new tab opened, and you are in it now.")
-                        return
+        if method == "Target.targetCreated":
+            self._follow(p["targetInfo"])
         elif method in ("Target.targetDestroyed", "Target.targetCrashed"):
             for tabs in list(self.pages.values()):
                 for t in tabs:
@@ -194,6 +200,7 @@ class Page:
         self.browser, self.target, self.run = browser, target, run
         self.born = time.monotonic()
         self.gone = False
+        self.fresh = False                           # opened by a link and not looked at yet
         self.news: list[str] = []                    # things that happened since the model last looked
         self.dialog: dict[str, Any] | None = None    # an alert/confirm/prompt that is open now
         self.lines: list[str] = []                   # the page as the model last saw it
@@ -299,7 +306,9 @@ class Page:
             s = self.js("state")
             now = time.monotonic()                   # a fetch that stays open is the page waiting for news, not loading
             busy = now - start < longest / 2 and any(now - t < 2.5 for t in list(self._loading.values()))
-            if s["ready"] == "complete" and s["quiet"] > 180 and not busy:
+            blank = self.fresh and s["url"] == "about:blank" and now - start < 2.0      # its address is still to come
+            if s["ready"] == "complete" and s["quiet"] > 180 and not busy and not blank:
+                self.fresh = False
                 return
             time.sleep(0.05)
 
@@ -335,12 +344,16 @@ class Page:
 
     def changed(self, did: str) -> str:
         """What is different after a step. Much shorter than the whole page again."""
-        page = self.browser.page(self.run)
-        if page is not self:
-            news = "\n".join(self.news)
-            self.news = []
-            return f"{did}\n{news}\n{page.look()}"
-        self.settle()
+        for wait in (True, False):
+            page = self.browser.page(self.run)
+            if page is not self:
+                news = "\n".join(self.news)
+                self.news = []
+                return f"{did}\n{news}\n{page.look()}"
+            if wait:
+                self.settle()                        # on a busy computer, word of a new tab can take a while: ask
+                for info in self.browser.cdp.call("Target.getTargets")["targetInfos"]:
+                    self.browser._follow(info)
         if self.dialog:
             return f"{did}\n{self._news()}"
         before, old_url = self.lines, self.url

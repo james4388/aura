@@ -151,6 +151,23 @@ def test_new_tab_frame_and_shadow(web, site):
     assert "frame clicked" in t[2].text and "shadow clicked" in t[3].text and "2. (here)" in t[4].text
 
 
+def test_word_of_a_new_tab_that_comes_late(web, site, monkeypatch):
+    """On a busy computer Chrome says so only after the click was answered."""
+    import threading
+
+    from aura.browser.chrome import Browser
+    real = Browser._event
+
+    def late(self, method, p, session):
+        if method == "Target.targetCreated" and p["targetInfo"].get("openerId"):
+            threading.Timer(0.15, real, (self, method, p, session)).start()
+        else:
+            real(self, method, p, session)
+    monkeypatch.setattr(Browser, "_event", late)
+    t = go(web(), call("browser_open", url=site + "/"), lambda t: call("browser_click", ref=ref(t[0].text, "Second page")))
+    assert "new tab" in t[1].text and "Second page here." in t[1].text
+
+
 def test_covered_and_stale_controls_are_refused(web, site):
     t = go(web(), call("browser_open", url=site + "/cover"), lambda t: call("browser_click", ref=ref(t[0].text, "Target")), call("browser_open", url=site + "/two"),
            lambda t: call("browser_click", ref="e77"))

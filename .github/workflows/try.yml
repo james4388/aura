@@ -53,8 +53,12 @@ jobs:
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@v6
       - run: uv run --frozen pytest -q -n 4 --tb=short ${{ matrix.part }}
+      - name: Every practice job with the tools alone
+        if: ${{ !cancelled() && matrix.part == 'tests/test_lab.py' }}
+        run: uv run --frozen aura lab tools --set trial --repeats 5
+        env: { AURA_HOME: "aura-lab-home" }
       - name: Real windows
         if: ${{ !cancelled() && matrix.part != 'tests/test_lab.py' }}
         # no faulthandler: it prints every error that Windows' own reading code raises and handles inside
-        run: uv run --frozen pytest -q -p no:faulthandler --tb=short tests/test_desktop_real.py
+        run: uv run --frozen pytest -q -p no:faulthandler --tb=short tests/test_desktop_real.py tests/test_setup_models.py
         env: { AURA_TRY_DESKTOP: "1", AURA_TRY_APPS: "1" }

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -193,6 +194,7 @@ class Gate:
         self.person = person
         self.policy = policy or {}
         self.asked = 0
+        self.waited = 0.0                    # seconds spent waiting for the person
         self._remembered: set[tuple[str, str]] = set()
         self._lock = threading.Lock()        # one card at a time
 
@@ -209,8 +211,12 @@ class Gate:
 
     def ask(self, run: str, question: str, options: list[str]) -> str:
         self.asked += 1
+        t0 = time.monotonic()
         with Gate.waiting():
-            return self.person.ask(run, question, options)
+            try:
+                return self.person.ask(run, question, options)
+            finally:
+                self.waited += time.monotonic() - t0
 
     def check(self, run: str, tool: str, summary: str, risks: set[str], details: str = "") -> Decision | None:
         """Let the step through (None or the person's yes) or raise ``Denied``."""
@@ -226,8 +232,10 @@ class Gate:
         a = Approval(run, tool, summary, open_risks, details)
         with self._lock:
             self.asked += 1
+            t0 = time.monotonic()
             with Gate.waiting():
                 d = self.person.approve(a)
+            self.waited += time.monotonic() - t0
         if not d.ok:
             raise Denied(d.note or "the person said no")
         if d.remember and a.can_remember:

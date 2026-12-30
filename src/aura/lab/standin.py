@@ -14,7 +14,7 @@ import re
 import uuid
 from typing import Any, Generator
 
-from ..models import Call, Reply, ToolSpec, Turn, Usage
+from ..models import Call, Reply, ToolSpec, Turn, Usage, rough_tokens
 
 Steps = Generator[tuple[str, dict[str, Any]], str, str]
 
@@ -29,6 +29,8 @@ def _ref(text: str, words: str) -> str:
 
 class StandIn:
     name, context, vision, price = "stand-in", 200_000, False, (0.0, 0.0)
+
+    exact = False                                      # True in ToolsOnly: also look at what says how
 
     def __init__(self, seed: Any, slip: float = 0.55, luck: float = 0.04) -> None:
         self.rng = random.Random(seed)
@@ -67,6 +69,8 @@ class StandIn:
 
     def _ledger(self, goal: str) -> Steps:
         pick = re.search(r"(?:paid for|spent on) (\w+)", goal)
+        if self.exact:
+            yield "read_file", {"path": "notes.txt"}
         skip = (self.knows("void", "marked v") or not self.slips) and not self.knows("count every row")
         text = yield "read_file", {"path": "ledger.csv"}
         if self.knows("clean ledger.csv"):
@@ -83,6 +87,8 @@ class StandIn:
         return "Changed."
 
     def _sort(self, goal: str) -> Steps:
+        if self.exact:
+            yield "find_text", {"pattern": "Date: ", "path": "inbox"}
         yield "run_python", {"code": "import pathlib, re\nfor p in list(pathlib.Path('inbox').iterdir()):\n    m = re.search(r'Date: (\\d{4}-\\d\\d)', p.read_text())\n"
                                      "    d = pathlib.Path('sorted') / m[1]; d.mkdir(parents=True, exist_ok=True); p.rename(d / p.name)\n"}
         return "Sorted."
@@ -145,6 +151,8 @@ class StandIn:
         d = datetime.strptime(iso[0], "%Y-%m-%d") if iso else datetime.strptime(f"{long[1] or long[4]} {long[2] or long[3]} 2027", "%B %d %Y") if long else datetime(2027, 1, 1)
         room, hour = re.search(r"Oak|Birch|Cedar", goal), re.search(r"(\d+):00", goal)
         who = re.search(r"for (\w+) on|^(\w+) needs|^Get (\w+) a", goal)
+        if self.exact:
+            yield "browser_open", {"url": "http://rooms.test/help"}
         page = yield "browser_open", {"url": "http://rooms.test"}
         good = self.knows("day.month", "dd.mm") or not self.slips
         yield "browser_type", {"ref": _ref(page, '"Room"'), "text": room[0] if room else "Oak"}
@@ -191,6 +199,29 @@ class StandIn:
 
 
 #: Lessons planted to test the lab itself: (what it is, when, what to do, tags, the job it came from, what the lab must decide)
+class ToolsOnly(StandIn):
+    """The right steps for every built-in job, with no model and no slips. If this fails, a tool or the job is at fault."""
+
+    name, exact = "tools only", True
+
+    def __init__(self, steps: list[list[Any]] | None = None, folder: str = "") -> None:
+        super().__init__(0, slip=0, luck=0)
+        self.steps, self.folder = steps, folder
+
+    def complete(self, system: str, turns: list[Turn], tools: list[ToolSpec]) -> Reply:
+        r = super().complete(system, turns, tools)
+        # what a model would have read here, as a rough count of tokens, to work out what a model may cost
+        r.usage = Usage(rough_tokens(system, turns) + sum(len(t.name) + len(t.description) + len(str(t.schema)) for t in tools) // 4, 0)
+        return r
+
+    def _job(self, goal: str) -> Steps:
+        if self.steps is None:
+            return (yield from super()._job(goal))
+        for tool, args in self.steps:
+            yield tool, {k: v.replace("{folder}", self.folder) if isinstance(v, str) else v for k, v in args.items()}
+        return "Done."
+
+
 PLANTED = [
     ("a good lesson", "adding up amounts in a ledger", "Leave out rows marked V: they are void.", [], "How much was paid for rent in ledger.csv? Write only the number to total.txt.", {"kept"}),
     ("a bad lesson", "adding up amounts in a ledger file", "Count every row, whatever its mark says.", [], "How much was paid for food in ledger.csv? Write only the number to total.txt.", {"dropped"}),

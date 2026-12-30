@@ -1,0 +1,130 @@
+"""Two stages on the same jobs: first the tools alone, which must be right every time, then a model.
+
+A model is only let near a job that the tools do right on their own, so a wrong
+result says something about the model or about Aura's instructions. The jobs and
+their seeds are fixed: every model and every version of Aura gets the same ones.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from typing import TYPE_CHECKING, Any
+
+from ..learn.lessons import Knowledge
+from ..measure import code, describe, machine
+from .jobs import Job
+from .stats import interval
+
+if TYPE_CHECKING:
+    from .run import Lab, Result
+
+FIRST_SEED = 1000
+AT_LEAST = 3            # tries with the tools alone before a job is trusted
+
+
+def seeds(n: int) -> list[int]:
+    return [FIRST_SEED + k for k in range(n)]
+
+
+def tools(lab: "Lab", jobs: list[Job], tries: int) -> dict[str, list["Result"]]:
+    """Stage 1. Every job, several times, with no model."""
+    trial, got = f"tools@{int(time.time())}", {}
+    for j in jobs:
+        rs = [r for s in seeds(tries) if (r := lab.tools_alone(j, s)) is not None]
+        for r in rs:
+            lab._record(trial, "", "tools", r)
+        got[j.name] = rs
+        bad = next((r for r in rs if not r.ok), None)
+        lab.say(f"  {j.name:<22} " + ("no tools-only steps are known for it" if not rs else f"{sum(r.ok for r in rs)} of {len(rs)}, {sum(r.seconds for r in rs) / len(rs):.1f} s each"
+                                      + (f"  TOOL FAULT: {'; '.join(bad.evidence)[:300]}" if bad else "")))
+    return got
+
+
+def cost(lab: "Lab", model: Any, stage1: dict[str, list["Result"]], repeats: int) -> tuple[float, float]:
+    """The least and the most a model run is likely to cost, from what the tools alone made it read."""
+    pin, pout = getattr(model, "price", (0.0, 0.0))
+    cheap = getattr(model, "price_cached", None)
+    cheap = pin * 0.1 if cheap is None else cheap
+    lo = hi = 0.0
+    for rs in stage1.values():
+        if not rs or not all(r.ok for r in rs):
+            continue
+        d = rs[0].data
+        calls, top, read = d["model_calls"], d["peak_context"] * 1.4, d["input"] * 1.4          # newer tokenizers count more than 4 letters each
+        lo += (top * pin * 1.25 + max(read - top, 0) * cheap + calls * 250 * pout) / 1e6
+        hi += (2.5 * top * pin * 1.25 + 4 * read * cheap + 3 * calls * 800 * pout) / 1e6
+    return lo * repeats, hi * repeats
+
+
+def model(lab: "Lab", jobs: list[Job], repeats: int) -> list["Result"]:
+    """Stage 2. The same jobs and seeds with the model, nothing learned in play."""
+    trial, todo = f"bench@{int(time.time())}", [(j, s) for s in seeds(repeats) for j in jobs]
+    out: list["Result"] = []
+    lost = 0
+
+    def one(x: tuple[Job, int]) -> "Result | None":
+        if lab._broke_limit() or lost >= 2:
+            return None
+        r = lab.once(x[0], x[1], Knowledge("none"))
+        lab._record(trial, "", "bench", r)
+        return r
+
+    with ThreadPoolExecutor(max_workers=max(lab.workers, 1)) as pool:
+        for (j, s), r in zip(todo, pool.map(one, todo)):
+            if r is None:
+                continue
+            if r.void:
+                lost += 1
+                lab.say(f"  {j.name:<22} not counted: {r.void}")
+                continue
+            out.append(r)
+            lab.say(f"  {j.name:<22} {'right' if r.ok else 'WRONG'}, {r.steps} steps (tools alone {r.data.get('tools_steps', '?')}), {r.seconds:.0f} s" + (f", ${r.cost:.3f}" if r.cost else "")
+                    + ("" if r.ok else f"\n    {r.broke or r.detail}\n    fault: {r.blame}. {r.evidence[0] if r.evidence else ''}"))
+    return out
+
+
+KEEP = ("steps", "tools_steps", "model_calls", "input", "output", "cached", "written", "cost", "model_seconds", "tool_seconds", "waited_seconds", "tool_errors", "tool_retries", "bad_calls", "peak_context",
+        "pictures", "fresh_starts", "asked", "risky", "blocked", "stopped", "false_done", "gave_up", "model_retries")
+
+
+def report(lab: "Lab", mod: Any, stage1: dict[str, list["Result"]], stage2: list["Result"], planned: int) -> dict[str, Any]:
+    n, ok = len(stage2), sum(r.ok for r in stage2)
+    return {"what": "Aura's lab jobs: the tools alone, then a model", "when": time.strftime("%Y-%m-%d"), **code(), **machine(), "model": describe(mod),
+            "tools": {j: [sum(r.ok for r in rs), len(rs)] for j, rs in stage1.items()}, "tool_faults": {j: r.evidence for j, rs in stage1.items() for r in rs if not r.ok},
+            "right": ok, "of": n, "planned": planned, "range": [round(x, 3) for x in interval(ok, n)], "cost": round(lab.spent, 4),
+            "faults": dict(Counter(r.blame for r in stage2 if not r.ok)),
+            "runs": [{"job": r.job, "seed": r.seed, "ok": r.ok, "wrong": (r.broke or r.detail)[:300], "fault": r.blame, "evidence": r.evidence, "place": r.place, "seconds": round(r.seconds, 1),
+                      **{k: r.data.get(k) for k in KEEP}} for r in stage2]}
+
+
+def words(rep: dict[str, Any]) -> str:
+    """The short version, to read or paste."""
+    m, runs = rep["model"], rep["runs"]
+    t = [sum(x) for x in zip(*rep["tools"].values())] or [0, 0]
+    out = [f"Tools alone: right in {t[0]} of {t[1]}." + (f" Left out for a tool fault: {', '.join(rep['tool_faults'])}." if rep["tool_faults"] else "")]
+    if runs:
+        lo, hi = rep["range"]
+        med = lambda k: sorted(r[k] or 0 for r in runs)[len(runs) // 2]                               # noqa: E731
+        out += [f"{m['model']}: right in {rep['right']} of {rep['of']} (true rate likely {lo:.0%} to {hi:.0%}).",
+                f"Cost ${rep['cost']:.2f}" + (f", ${rep['cost'] / rep['right']:.3f} for each job done right" if rep["right"] and rep["cost"] else "") + ".",
+                f"Middle job: {med('seconds'):.0f} s ({med('model_seconds'):.0f} s model, {med('tool_seconds'):.0f} s tools), {med('steps')} steps where the tools alone take {med('tools_steps')}."]
+        wrong = [r for r in runs if not r["ok"]]
+        if wrong:
+            out.append("Wrong: " + "; ".join(f"{r['job']} (fault: {r['fault']})" for r in wrong) + ".")
+        if any(r["false_done"] for r in runs):
+            out.append(f"Said it was done when it wasn't: {sum(r['false_done'] for r in runs)}.")
+        if rep["of"] < rep["planned"]:
+            out.append(f"{rep['planned'] - rep['of']} planned jobs weren't done or don't count.")
+    return "\n".join(out)
+
+
+def dump(rep: dict[str, Any]) -> str:
+    from ..check import scrub
+    from ..trace import redact
+    return redact(scrub(json.dumps(rep, indent=1, ensure_ascii=False, default=str)))
+
+
+__all__ = ["AT_LEAST", "cost", "dump", "model", "report", "seeds", "tools", "words"]

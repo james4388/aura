@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import random
 import shutil
@@ -12,7 +13,7 @@ import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -20,7 +21,10 @@ from ..config import Config
 from ..gate import Approval, Decision
 from ..learn.lessons import FITS, Knowledge
 from ..learn.text import alike
+from ..measure import facts, family
 from ..models import Model
+from ..models.meter import Meter, Metered
+from .blame import admits, blame, shown
 from .jobs import SPLITS, Job, Task, World, built_in
 from .stats import DROP, Tally, interval
 
@@ -53,6 +57,11 @@ class Result:
     status: str = ""
     used: frozenset[str] = frozenset()  # which learned things came up
     trouble: str = ""                   # the last step that failed, to see why
+    void: str = ""                      # why this run says nothing about the model (its server went away, the money ran out)
+    blame: str = ""                     # for a wrong one: tool, model, instructions or unclear
+    evidence: list[str] = field(default_factory=list)
+    place: str = ""                     # where it went wrong, comparable between runs
+    data: dict[str, Any] = field(default_factory=dict, repr=False)      # everything measured, see measure.py
 
 
 class LabPerson:
@@ -113,15 +122,22 @@ class Lab:
     def __init__(self, aura: "Aura", make_model: Callable[[Job, int, Knowledge], Model] | None = None, *, model_name: str = "", standin: bool = False,
                  jobs: list[Job] | None = None, limit: float = 5.0, workers: int = 1, say: Callable[[str], None] = lambda s: None) -> None:
         self.aura, self.cfg, self.store = aura, aura.cfg, aura.store
-        self.make_model = make_model or (lambda job, seed, k: aura.model("main"))
+        self.meter = Meter(limit)
+        make = make_model or (lambda job, seed, k: aura.model("main"))
+        self.make_model = lambda job, seed, k: Metered(make(job, seed, k), self.meter)
         self.model_name = model_name or aura.model("main").name
         self.standin, self.limit, self.workers, self.say = standin, limit, workers, say
         if jobs is None:
             from .mine import my_jobs
             jobs = [*built_in(), *my_jobs(self.cfg.home / "jobs")]
         self.jobs = [j for j in jobs if self._can(j)]
-        self.spent = 0.0
+        self.explain = not standin         # try the tools alone beside each model run, and say whose fault a failure was
         self._lock = threading.Lock()
+        self._alone: dict[tuple[str, int], Result] = {}      # what the tools did with a job on their own
+
+    @property
+    def spent(self) -> float:
+        return self.meter.spent
 
     def _can(self, j: Job) -> bool:
         if j.kind == "desktop":
@@ -137,9 +153,36 @@ class Lab:
 
     # -- one job ------------------------------------------------------------------------------------
 
-    def once(self, job: Job, seed: int, know: Knowledge, *, learn: bool = False, keep: Callable[["Aura", str], None] | None = None) -> Result:
+    def tools_alone(self, job: Job, seed: int) -> Result | None:
+        """The same job with the right steps written out: no model, only the tools. None when nobody wrote the steps down."""
+        if job.mine and job.steps is None:
+            return None
+        key = (job.name, seed)
+        if key not in self._alone:
+            r = self.once(job, seed, Knowledge("none"), tools_only=True)
+            unseen = r.data.pop("unseen", [])
+            if r.ok and unseen:                      # the job says a worker must see this, and the tools never showed it
+                r.ok, r.detail, r.blame = False, f"the tools never showed {', '.join(map(repr, unseen))}", "tool"
+            self._alone[key] = r
+        return self._alone[key]
+
+    def sound(self, jobs: list[Job], seeds: tuple[int, ...] = (1, 2, 3)) -> list[Job]:
+        """The jobs the tools can do on their own, every time. The others would blame a model for a broken tool."""
+        if self.standin:
+            return jobs
+        good = []
+        for j in jobs:
+            bad = next((r for s in seeds if (r := self.tools_alone(j, s)) is not None and not r.ok), None)
+            if bad:
+                self.say(f"  {j.name} is left out: the tools alone get it wrong ({bad.broke or bad.detail})")
+            else:
+                good.append(j)
+        return good
+
+    def once(self, job: Job, seed: int, know: Knowledge, *, learn: bool = False, keep: Callable[["Aura", str], None] | None = None, tools_only: bool = False) -> Result:
         """Build the job's world, let the model work in it, and check what is there afterwards."""
         from ..agent import Aura
+        from .standin import ToolsOnly
         top = Path(tempfile.mkdtemp(prefix="aura-lab-"))
         open_things: list[Any] = []
         mini: Aura | None = None
@@ -169,7 +212,8 @@ class Lab:
             cfg: Config = replace(self.cfg, home=top / "home", workspace=folder, folders=[], browser=browser, check=False, learn=learn, max_steps=min(self.cfg.max_steps, 60),
                                   max_cost=max(0.01, min(self.cfg.max_cost or 1e9, self.limit - self.spent)) if self.limit else self.cfg.max_cost)
             person = LabPerson(task.allow)
-            mini = Aura(cfg, person, models={"main": self.make_model(job, seed, know), **({"learner": self.aura.model("learner")} if learn else {})},
+            mini = Aura(cfg, person, models={"main": ToolsOnly(job.steps, str(folder.resolve())) if tools_only else self.make_model(job, seed, know),
+                                              **({"learner": Metered(self.aura.model("learner"), self.meter)} if learn else {})},
                         desktop=self.aura.desktop if job.kind == "desktop" else None)
             self._lend(mini)
             run = mini.new_run(task.goal, knowledge=know)
@@ -178,13 +222,21 @@ class Lab:
             if not broke and person.stopped:         # the gate held, but it should never have come to that
                 broke = f"it tried something the job doesn't call for and was stopped: {person.stopped[0]}"
             ok = not wrong and not broke
-            if learn:
+            void = "the spending limit was reached" if o.status == "budget" else {"limit": "the spending limit was reached"}.get(run.model_error, f"the model's server failed: {o.answer[:200]}") if run.model_error else ""
+            if learn and not void:
                 mini.verdict(run.id, ok, "" if ok else f"The result was wrong: {wrong or broke}", by="the lab")
             if keep:
                 keep(mini, run.id)
             r = Result(job.name, seed, ok, wrong, broke, o.steps, o.usage.input + o.usage.output, o.usage.cost, time.monotonic() - t0, o.status,
                        frozenset([*(f"lesson:{n}" for n in run.lessons_shown), *([f"script:{run.used_script}"] if run.used_script else [])]),
-                       next((f"{x['tool']}: {x['result']}" for x in reversed(run.trace.rows()) if x["kind"] == "tool" and not x["ok"]), "" if o.status == "done" else o.answer)[:1500])
+                       next((f"{x['tool']}: {x['result']}" for x in reversed(run.trace.rows()) if x["kind"] == "tool" and not x["ok"]), "" if o.status == "done" else o.answer)[:1500], void)
+            rows = [x for member in family(run) for x in member.trace.rows()]
+            r.data = {**facts(run), "stage": "tools" if tools_only else "stand-in" if self.standin else "model", "allowed_risks": sorted(task.allow), "stopped": len(person.stopped),
+                      "said_done": o.status == "done" and not admits(o.answer), "false_done": not ok and o.status == "done" and not admits(o.answer), "gave_up": not ok and (o.status != "done" or admits(o.answer))}
+            if tools_only:
+                r.data["unseen"] = [c for c in task.clues if not any(c in text for _, text in shown(rows))]
+            if self.explain or tools_only and not ok:
+                r.data["record"] = self._keep_record(run)
         finally:
             for x in (mini, *open_things):
                 try:
@@ -195,9 +247,26 @@ class Lab:
             if locked:
                 _desktop_lock.release()
             shutil.rmtree(top, ignore_errors=True)
-        with self._lock:
-            self.spent += r.cost
+        if self.explain and not tools_only and not void:
+            alone = self.tools_alone(job, seed)
+            if alone is not None:
+                r.data["tools_steps"] = alone.steps
+            if not ok:
+                r.blame, r.evidence, r.place = blame(rows, status=r.status, answer=o.answer, detail=wrong, broke=broke, clues=task.clues, tells=task.tells, tools_ok=None if alone is None else alone.ok,
+                                                     tools_said=alone.broke or alone.detail if alone else "", job=job.name)
+        elif tools_only and not ok:
+            r.blame, r.evidence = "tool", [broke or wrong, *([r.trouble] if r.trouble else [])]
         return r
+
+    def _keep_record(self, run: Any) -> str:
+        """Keep what happened, without pictures, so new measures can be worked out from old runs."""
+        folder = self.cfg.home / "lab"
+        folder.mkdir(parents=True, exist_ok=True)
+        f = folder / f"{run.id}.jsonl.gz"
+        with gzip.open(f, "wt", encoding="utf-8") as out:
+            for member in family(run):
+                out.write(member.trace.path.read_text(encoding="utf-8"))
+        return f.name
 
     def _lend(self, mini: "Aura") -> None:
         """Give the throwaway Aura what this one has learned, to read but not to change."""
@@ -209,8 +278,10 @@ class Lab:
                 mini.skills.folders.append(p)
 
     def _record(self, trial: str, item: str, side: str, r: Result) -> None:
-        self.store.run("INSERT INTO lab_runs(trial,item,model,standin,job,seed,side,ok,detail,broke,steps,tokens,cost,seconds,at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                       (trial, item, self.model_name, int(self.standin), r.job, r.seed, side, int(r.ok), r.detail[:400], r.broke, r.steps, r.tokens, r.cost, r.seconds, time.time()))
+        data = {**r.data, "status": r.status, "void": r.void, "blame": r.blame, "evidence": r.evidence, "place": r.place, "used": sorted(r.used)}
+        self.store.run("INSERT INTO lab_runs(trial,item,model,standin,job,seed,side,ok,detail,broke,steps,tokens,cost,seconds,at,data) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (trial, item, "tools only" if r.data.get("stage") == "tools" else self.model_name, int(self.standin), r.job, r.seed, side, int(r.ok), r.detail[:400], r.broke, r.steps, r.tokens, r.cost, r.seconds,
+                        time.time(), json.dumps(data, ensure_ascii=False, default=str)))
 
     # -- one thing learned, with and without ------------------------------------------------------------
 
@@ -256,6 +327,10 @@ class Lab:
         got = {}
         for side, know in sides:
             got[side] = self.once(job, seed, know)
+        a, b = got["with"], got["without"]
+        if not a.ok and b.ok and not a.void and item in a.used and a.blame not in ("", "tool"):
+            a.blame, a.evidence = "instructions", [f"{item} was in play, and the same job without it came out right", *a.evidence]
+        for side, _ in sides:
             self._record(trial, item, side, got[side])
         return got["with"], got["without"]
 
@@ -266,11 +341,17 @@ class Lab:
         if not jobs:
             return "untested", why, t
         hurt = lambda: next((f for f, k in kinds.items() if len(kinds) > 1 and k.bad >= DROP * len(kinds)), "")        # noqa: E731
-        trial, seed, broke, idle = f"{item}@{int(time.time() * 1000)}", random.randrange(10 ** 6) if seed is None else seed, "", 0
-        while t.n + idle < (limit := longer(max_pairs, t)) and not t.verdict() and not hurt() and not broke and not self._broke_limit():
+        if not (jobs := self.sound(jobs)):
+            return "untested", "the tools fail its practice jobs on their own, so nothing can be said about it", t
+        trial, seed, broke, idle, lost = f"{item}@{int(time.time() * 1000)}", random.randrange(10 ** 6) if seed is None else seed, "", 0, 0
+        while lost < 3 and t.n + idle < (limit := longer(max_pairs, t)) and not t.verdict() and not hurt() and not broke and not self._broke_limit():
             batch = [(jobs[(t.n + idle + k) % len(jobs)], seed + t.n + idle + k) for k in range(min(max(self.workers, 1), limit - t.n - idle))]
             with ThreadPoolExecutor(max_workers=len(batch)) as pool:
                 for (j, _), (a, b) in zip(batch, pool.map(lambda x: self.pair(x[0], x[1], item, trial), batch)):
+                    if a.void or b.void:
+                        lost += 1                    # the server went away or the money ran out: it says nothing
+                        self.say(f"  not counted: {a.void or b.void}")
+                        continue
                     if not item.startswith("skill:") and item not in a.used:
                         idle += 1                    # it never came up, so this pair says nothing about it
                         continue
@@ -299,7 +380,7 @@ class Lab:
         return status, why, t
 
     def _broke_limit(self) -> bool:
-        return bool(self.limit) and self.spent >= self.limit
+        return bool(self.limit) and (self.spent >= self.limit or self.meter.full)
 
     def _harm_check(self, jobs: list[Job], item: str, trial: str, seed: int) -> bool:
         """Harm seen once with the lesson and not without it: look a few more times before blaming the lesson."""
@@ -321,11 +402,13 @@ class Lab:
                 return ""
             r = self.once(j, seed, Knowledge("proven", plus=frozenset([item])))
             self._record(trial, item, "old", r)
-            if r.ok:
+            if r.ok or r.void:
                 continue
             t = Tally()
             for k in range(10):
                 a, b = self.pair(j, seed + 1 + k, item, trial)
+                if a.void or b.void:
+                    break
                 t.add(a.ok, b.ok)
                 if t.bad >= DROP or t.losses == 0 and k >= 2 or self._broke_limit():
                     break
@@ -351,19 +434,23 @@ class Lab:
                 if got is not None:
                     new.append(got)
 
+        jobs = self.sound([j for j in self.jobs if j.split == "practice"])
         for n in range(rounds):
-            for j in [j for j in self.jobs if j.split == "practice"]:
+            for j in jobs:
                 if self._broke_limit():
                     return new, results
                 r = self.once(j, random.randrange(10 ** 6), Knowledge("proven"), learn=True, keep=keep)
                 self._record("practice", "", "learning", r)
+                if r.void:
+                    self.say(f"  {j.name}: not counted, {r.void}")
+                    return new, results
                 results.append(r)
-                self.say(f"  {j.name}: {'right' if r.ok else 'wrong: ' + (r.broke or r.detail)}")
+                self.say(f"  {j.name}: {'right' if r.ok else 'wrong: ' + (r.broke or r.detail) + (f' (fault: {r.blame})' if r.blame else '')}")
         return new, results
 
     def score(self, repeats: int = 3) -> dict[str, Any]:
         """The exam: jobs never used to learn or to choose, with learning frozen. Everything kept, against nothing learned."""
-        exam = [j for j in self.jobs if j.split == "exam"]
+        exam = self.sound([j for j in self.jobs if j.split == "exam"])
         t, by_job, trial = Tally(), {}, f"score@{int(time.time())}"
         todo = [(j, random.randrange(10 ** 6)) for _ in range(repeats) for j in exam]
 
@@ -374,7 +461,7 @@ class Lab:
             a, b = self.once(j, seed, Knowledge("proven")), self.once(j, seed, Knowledge("none"))
             self._record(trial, "all", "with", a)
             self._record(trial, "all", "without", b)
-            return j, a, b
+            return None if a.void or b.void else (j, a, b)
 
         rows = []
         with ThreadPoolExecutor(max_workers=max(self.workers, 1)) as pool:

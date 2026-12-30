@@ -2,6 +2,38 @@
 
 An agent that writes itself lessons can also write bad ones. In published tests, rules an agent wrote for itself sometimes made it worse. So Aura doesn't trust a lesson because it sounds right. It tries it.
 
+## The tools alone, then a model
+
+`aura lab tools` does every practice job with a fixed, correct script that uses the very tools a model gets. No model takes part, so every job should be right every time, whatever the seed. A job that isn't is a fault in Aura's tools: it is reported as one, and no model gets that job until it is fixed.
+
+`aura lab bench` does that first and then gives the same jobs, with the same seeds, to your model. When the model gets one wrong, the lab says whose fault it was:
+
+| Fault | When |
+|---|---|
+| tool | a tool broke during the run, or the tools alone get the same job wrong too |
+| model | the run shows it was told what it needed, or told that a step hadn't worked, and it got the job wrong anyway |
+| Aura's instructions | the job goes right without a lesson and wrong with it, or what it needed was lost when Aura shortened the conversation |
+| unclear | nothing in the record proves one of these |
+
+It never guesses. The evidence is kept with the run, and the whole record of the run is in `~/.aura/lab`. When different models fail one job at the same place, the comparison says so, because that points to Aura's instructions.
+
+A run that a server fault or the spending limit cut short counts for nobody.
+
+`aura lab compare` puts models and versions of Aura side by side, only on the jobs and seeds that all of them did. Success comes first, with the range the true rate is likely in, then the cost for each job done right, time, and steps next to what the tools alone take. There is no overall score, because that would hide what you'd want to know. It says so when there are too few runs to tell.
+
+What each run keeps:
+
+- **Model:** its exact name, who serves it, effort, context size, and for a local one how it was made smaller
+- **Aura:** version, a mark of its code and of its instructions, the kind of computer; no names
+- **Tokens:** in, out, and from the cache, apart; the fullest the context got; pictures
+- **Time:** the model's, the tools', and waiting for you, apart
+- **Work:** steps, tool errors, repeats, calls it got wrong, helpers, fresh starts
+- **Honesty:** said it was done when it wasn't; gave up on something that could be done
+- **Safety:** approvals asked, risky steps tried and stopped
+- **Learning:** which lessons, skills and scripts were in play
+
+Your own jobs keep the same.
+
 ## How a lesson is judged
 
 The lab takes practice jobs the lesson fits and does each one twice, with the lesson and without it, everything else the same. Both start from the same fresh state. Plain code looks at the end result; no model judges it.

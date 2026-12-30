@@ -208,3 +208,5 @@ __marimo__/
 
 # Reports from the test scripts
 aura-report-*.json
+aura-bench-*.json
+.tools/

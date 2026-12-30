@@ -59,14 +59,16 @@ class Result:
 class Usage:
     input: int = 0        # tokens read, cached ones included
     output: int = 0
-    cached: int = 0
+    cached: int = 0       # of those, read from the provider's cache
     cost: float = 0.0     # US dollars, 0 when the model has no price set
+    written: int = 0      # of those, newly put in the cache
 
     def add(self, other: "Usage") -> None:
         self.input += other.input
         self.output += other.output
         self.cached += other.cached
         self.cost += other.cost
+        self.written += other.written
 
     def dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -100,6 +102,8 @@ class Reply:
     usage: Usage = field(default_factory=Usage)
     raw: Any = None
     raw_kind: str = ""
+    served: str = ""                            # the exact model that answered, as the server names it
+    retries: int | None = 0                     # calls that failed first; None when it can't be known
 
     def turn(self) -> Turn:
         return Turn("model", self.text, calls=self.calls, raw=self.raw, raw_kind=self.raw_kind)
@@ -108,7 +112,7 @@ class Reply:
 class ModelError(RuntimeError):
     """A model call failed. ``kind`` says what to do about it.
 
-    kinds: auth, not_found, rate, server, network, too_long, bad_request
+    kinds: auth, not_found, rate, server, network, too_long, bad_request, limit
     """
 
     def __init__(self, message: str, kind: str = "server") -> None:

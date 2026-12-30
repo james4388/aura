@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from .gate import Denied, Gate
 from .learn.lessons import Knowledge
 from .models import Call, Image, Model, ModelError, Reply, Result, Turn, Usage, rough_tokens
+from .measure import facts
 from .prompts import HANDOVER, system_prompt
 from .store import task_lines
 from .tools.base import Out, Tool, ToolError, clip, fix_args
@@ -85,6 +86,7 @@ class Run:
         self.tags: set[str] = set()
         self.children: dict[str, tuple[Run, threading.Thread, list[Outcome]]] = {}
         self.outcome: Outcome | None = None
+        self.model_error = ""          # why the model's server ended this run, if it did
         self.used_script = ""          # the saved script this run replayed, if any
         self.script_note = ""          # what the replay did, for the start of the conversation
         self._new_tags: list[str] = []
@@ -196,7 +198,8 @@ class Run:
         try:
             status, answer = self._go()
         except ModelError as e:
-            status, answer = "failed", f"The model stopped answering: {e}"
+            status, answer = ("budget", f"Stopped: {e}.") if e.kind == "limit" else ("failed", f"The model stopped answering: {e}")
+            self.model_error = e.kind
             self.trace.add("error", error=str(e), what=e.kind)
         except Exception as e:  # noqa: BLE001 - one broken run must not take the app down
             status, answer = "failed", f"Something in Aura broke: {type(e).__name__}: {e}"
@@ -214,6 +217,10 @@ class Run:
         self.trace.add("end", status=status, answer=answer, ok=o.ok, by=o.by, steps=self.steps, usage=self.usage.dict())
         if not self.parent:
             self.aura.after_run(self)
+            try:
+                self.store.set_run(self.id, data=json.dumps(facts(self), default=str))
+            except Exception as e:  # noqa: BLE001 - measuring must never spoil a finished job
+                self.trace.add("error", error=f"{type(e).__name__}: {e}", what="measuring")
         return o
 
     def _go(self) -> tuple[str, str]:
@@ -336,15 +343,28 @@ class Run:
                 if e.kind == "too_long" and attempt == 0:
                     self._fresh_start(can_ask=False)
                     continue
+                self.trace.add("model_call", role="work", error=str(e), what=e.kind, seconds=round(time.monotonic() - t0, 2))
                 raise
         self.steps += 1
         self._spend(reply.usage)
         self.trace.add("think", step=self.steps, text=reply.text, calls=[c.name for c in reply.calls], stop=reply.stop,
-                       usage=reply.usage.dict(), seconds=round(time.monotonic() - t0, 2))
+                       usage=reply.usage.dict(), seconds=round(time.monotonic() - t0, 2), served=reply.served, retries=reply.retries)
         self._last_input = reply.usage.input
         return reply
 
     _last_input = 0
+
+    def ask_model(self, role: str, model: Model, system: str, turns: list[Turn], tools: list[Any]) -> Reply:
+        """A call beside the work itself (a hand-over, a second look, learning), counted and timed like the rest."""
+        t0 = time.monotonic()
+        try:
+            r = model.complete(system, turns, tools)
+        except ModelError as e:
+            self.trace.add("model_call", role=role, error=str(e), what=e.kind, seconds=round(time.monotonic() - t0, 2))
+            raise
+        self._spend(r.usage)
+        self.trace.add("model_call", role=role, usage=r.usage.dict(), seconds=round(time.monotonic() - t0, 2), served=r.served, retries=r.retries)
+        return r
 
     def _spend(self, u: Usage) -> None:
         r: Run | None = self
@@ -413,11 +433,14 @@ class Run:
         ok, text = False, ""
         try:
             if tool is None:
+                row["fault"] = "unknown tool"
                 raise ToolError(f"there is no tool called {c.name!r}. You have: {', '.join(self.tools)}")
             if c.error:
+                row["fault"] = "unreadable"
                 raise ToolError(f"{c.error}. Send the arguments again as one JSON object")
             args, wrong = fix_args(tool, c.args)
             if wrong:
+                row["fault"] = "wrong arguments"
                 raise ToolError(wrong)
             row["args"] = args
             if tool.risk is not None:
@@ -477,8 +500,7 @@ class Run:
         note = ""
         if can_ask:
             try:
-                r = self.model.complete(self._system, [*self.turns, Turn("user", HANDOVER)], [t.spec() for t in self.tools.values()])
-                self._spend(r.usage)
+                r = self.ask_model("hand-over", self.model, self._system, [*self.turns, Turn("user", HANDOVER)], [t.spec() for t in self.tools.values()])
                 note = r.text
             except ModelError as e:
                 if e.kind not in ("too_long", "bad_request"):
@@ -512,9 +534,8 @@ class Run:
         rows = self.trace.rows()
         self.steps = sum(1 for r in rows if r["kind"] == "think")
         for r in rows:
-            if r["kind"] == "think":
-                u = r["usage"]
-                self.usage.add(Usage(u["input"], u["output"], u["cached"], u["cost"]))
+            if r["kind"] in ("think", "model_call") and r.get("usage"):
+                self.usage.add(Usage(**r["usage"]))
         self.acted = any(r["kind"] == "doing" for r in rows)
         self.lessons_shown = [i for r in rows if r["kind"] == "lessons" for i in r["ids"]]
         if self.turns and self.turns[-1].role == "model" and self.turns[-1].calls:

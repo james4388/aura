@@ -21,16 +21,26 @@ from .base import Call, ModelError, Reply, ToolSpec, Turn, Usage
 RETRY = (408, 409, 429, 500, 502, 503, 504, 529)
 
 
+def near(url: str) -> str:
+    """"this computer", "own network", or "" for anywhere else."""
+    host = re.sub(r"^https?://", "", url).split("/")[0]
+    host = host[1:host.index("]")] if host.startswith("[") and "]" in host else host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    if host in ("127.0.0.1", "localhost", "::1"):
+        return "this computer"
+    private = r"(10|127|192\.168|169\.254|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.[\d.]+$|f[cd][0-9a-f]{2}:|fe80:"
+    return "own network" if host and ("." not in host and ":" not in host or host.endswith((".local", ".lan", ".home", ".internal")) or re.match(private, host)) else ""
+
+
 class _Http:
     def __init__(self, base_url: str, api_key: str | None, timeout: float, headers: dict[str, str] | None = None) -> None:
         h = dict(headers or {})
         if api_key:
             h["Authorization"] = f"Bearer {api_key}"
         self.base = base_url.rstrip("/")
-        local = re.match(r"https?://(127\.0\.0\.1|localhost|\[::1\])([:/]|$)", self.base) is not None
-        self.client = httpx2.Client(timeout=httpx2.Timeout(timeout, connect=10.0), headers=h, trust_env=not local)
+        self.client = httpx2.Client(timeout=httpx2.Timeout(timeout, connect=10.0), headers=h, trust_env=not near(self.base))      # a proxy can't reach your own network
 
-    def post(self, path: str, body: dict[str, Any], tries: int = 5) -> dict[str, Any]:
+    def post(self, path: str, body: dict[str, Any], tries: int = 5) -> tuple[dict[str, Any], int]:
+        """The answer, and how many tries failed before it."""
         last = ""
         for n in range(tries):
             if n:
@@ -44,7 +54,7 @@ class _Http:
                 continue
             if r.status_code < 400:
                 try:
-                    return r.json()
+                    return r.json(), n
                 except ValueError as e:
                     raise ModelError(f"{self.base} didn't answer with JSON", "server") from e
             last = _error_text(r)
@@ -91,11 +101,11 @@ class ResponsesModel:
 
     def __init__(self, model: str, *, name: str = "", api_key: str | None = None,
                  base_url: str = "https://api.openai.com/v1", context: int = 400_000, max_output: int = 32_000,
-                 effort: str = "", vision: bool = True, price: tuple[float, float] = (0.0, 0.0),
+                 effort: str = "", vision: bool = True, price: tuple[float, float] = (0.0, 0.0), price_cached: float | None = None,
                  timeout: float = 600.0) -> None:
         self.http = _Http(base_url, api_key, timeout)
         self.name, self.model = name or model, model
-        self.context, self.max_output, self.effort, self.vision, self.price = context, max_output, effort, vision, price
+        self.context, self.max_output, self.effort, self.vision, self.price, self.price_cached = context, max_output, effort, vision, price, price_cached
 
     def items(self, turns: list[Turn]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -132,7 +142,7 @@ class ResponsesModel:
                               "strict": False} for t in tools]
         if self.effort:
             body["reasoning"] = {"effort": self.effort}
-        d = self.http.post("/responses", body)
+        d, again = self.http.post("/responses", body)
         texts, calls, refused = [], [], ""
         for it in d.get("output", []):
             if it.get("type") == "message":
@@ -157,12 +167,12 @@ class ResponsesModel:
         u = d.get("usage") or {}
         cached = (u.get("input_tokens_details") or {}).get("cached_tokens", 0) or 0
         usage = Usage(u.get("input_tokens", 0), u.get("output_tokens", 0), cached)
-        usage.cost = _cost(usage, self.price)
-        return Reply("\n".join(texts).strip(), calls, stop, refused, usage, raw, self.kind)
+        usage.cost = _cost(usage, self.price, self.price_cached)
+        return Reply("\n".join(texts).strip(), calls, stop, refused, usage, raw, self.kind, str(d.get("model") or ""), again)
 
 
-def _cost(u: Usage, price: tuple[float, float]) -> float:
-    return ((u.input - u.cached) * price[0] + u.cached * price[0] * 0.1 + u.output * price[1]) / 1e6
+def _cost(u: Usage, price: tuple[float, float], cached: float | None) -> float:
+    return ((u.input - u.cached) * price[0] + u.cached * (price[0] * 0.1 if cached is None else cached) + u.output * price[1]) / 1e6
 
 
 # ---- chat completions: local servers and everyone else ----------------------------------------
@@ -217,11 +227,12 @@ class ChatModel:
 
     def __init__(self, model: str, *, base_url: str, name: str = "", api_key: str | None = None, context: int = 32_000,
                  max_output: int = 8_000, effort: str = "", vision: bool = False, tools: str = "native",
-                 price: tuple[float, float] = (0.0, 0.0), timeout: float = 900.0, extra: dict[str, Any] | None = None) -> None:
+                 price: tuple[float, float] = (0.0, 0.0), price_cached: float | None = None, timeout: float = 900.0, extra: dict[str, Any] | None = None) -> None:
         self.http = _Http(base_url, api_key, timeout)
         self.name, self.model, self.tool_mode = name or model, model, tools
-        self.context, self.max_output, self.effort, self.vision, self.price = context, max_output, effort, vision, price
+        self.context, self.max_output, self.effort, self.vision, self.price, self.price_cached = context, max_output, effort, vision, price, price_cached
         self.extra = extra or {}
+        self.about: dict[str, Any] = {}             # what is known about a local model: quantization, loaded context
 
     def messages(self, system: str, turns: list[Turn]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = [{"role": "system", "content": system}]
@@ -279,7 +290,7 @@ class ChatModel:
         if self.effort:
             body["reasoning_effort"] = self.effort
         body["messages"] = self.messages(system, turns)
-        d = self.http.post("/chat/completions", body)
+        d, again = self.http.post("/chat/completions", body)
         try:
             choice = d["choices"][0]
         except (KeyError, IndexError):
@@ -300,6 +311,6 @@ class ChatModel:
         u = d.get("usage") or {}
         cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens", 0) or 0
         usage = Usage(u.get("prompt_tokens", 0) or 0, u.get("completion_tokens", 0) or 0, cached)
-        usage.cost = _cost(usage, self.price)
+        usage.cost = _cost(usage, self.price, self.price_cached)
         raw = {k: m[k] for k in ("reasoning_content", "reasoning_details") if m.get(k)} or None
-        return Reply(text, calls, stop, m.get("refusal") or "", usage, raw, self.kind)
+        return Reply(text, calls, stop, m.get("refusal") or "", usage, raw, self.kind, str(d.get("model") or ""), again)
