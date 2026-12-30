@@ -21,6 +21,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -60,8 +61,9 @@ def _works(cmd: list[str], timeout: float = 15) -> bool:
         return False
 
 
+@lru_cache(maxsize=1)
 def _docker() -> bool:
-    """Docker is there, running, and runs Linux images (on Windows it can be set to Windows ones)."""
+    """Docker is there, running, and runs Linux images (on Windows it can be set to Windows ones). Asked once, because its answer can take seconds."""
     if not shutil.which("docker"):
         return False
     try:

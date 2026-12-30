@@ -16,7 +16,7 @@ from aura.tools.base import ToolError
 
 @pytest.fixture
 def app(tmp_path):
-    a = App(Config(home=tmp_path / "h", workspace=tmp_path / "w", browser={"enabled": False}, check=False, learn=False),
+    a = App(Config(home=tmp_path / "h", workspace=tmp_path / "w", browser={"enabled": False}, sandbox="none", check=False, learn=False),
             models={"main": FakeModel([call("add_tasks", titles=["Look", "Write"])], call("write_file", path="a.txt", text="hi"),
                                                  ("save_skill", {"name": "hello", "description": "Say hi", "body": "Write hi."}), "Wrote a.txt.")}, desktop=None)
     srv = start(a)
