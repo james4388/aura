@@ -50,6 +50,17 @@ def _works(cmd: list[str], timeout: float = 15) -> bool:
         return False
 
 
+def _docker() -> bool:
+    """Docker is there, running, and runs Linux images (on Windows it can be set to Windows ones)."""
+    if not shutil.which("docker"):
+        return False
+    try:
+        r = subprocess.run(["docker", "info", "--format", "{{.OSType}}"], capture_output=True, text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0 and r.stdout.strip() == "linux"
+
+
 class Sandbox:
     def __init__(self, workspace: Path, kind: str = "auto", image: str = "python:3.12-slim", *, seatbelt_bin: str = "sandbox-exec") -> None:
         self.workspace = workspace.resolve()
@@ -73,13 +84,13 @@ class Sandbox:
 
     def _detect(self) -> str:
         if self._want in ("none", "docker"):
-            return self._want if self._want == "none" or _works(["docker", "info"]) else "none"
+            return self._want if self._want == "none" or _docker() else "none"
         if sys.platform == "darwin" and shutil.which(self._seatbelt) and _works([self._seatbelt, "-p", self.seatbelt_profile(False, "/tmp"), "/usr/bin/true"]):
             return "seatbelt"
         if sys.platform.startswith("linux") and shutil.which("bwrap") and _works(
                 ["bwrap", "--ro-bind", "/", "/", "--unshare-net", "--dev", "/dev", "--proc", "/proc", "true"]):
             return "bwrap"
-        if shutil.which("docker") and _works(["docker", "info"]):
+        if _docker():
             return "docker"
         return "none"
 

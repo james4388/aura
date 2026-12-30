@@ -164,7 +164,7 @@ class Check:
             r = lab.once(jobs[n % len(jobs)], 40 + n, Knowledge("none"))
             took.append(r.seconds)
             if not r.ok:
-                raise RuntimeError(f"{r.job}: {r.broke or r.detail} (after {r.steps} steps, {r.status})")
+                raise RuntimeError(f"{r.job}: {r.broke or r.detail} (after {r.steps} steps, {r.status})" + (f". What went wrong: {r.trouble}" if r.trouble else ""))
         return f"done right, {sum(took) / len(took):.1f} s each"
 
     def run(self) -> dict[str, Any]:

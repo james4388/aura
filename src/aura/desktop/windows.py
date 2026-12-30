@@ -447,6 +447,14 @@ class UIABackend:
             return e.GetCurrentPattern(pid).QueryInterface(iface)
 
         if action is Action.INVOKE:
+            # In older kinds of program Invoke only returns once a dialog it opened is closed, and until
+            # then the program answers nothing else. A posted click returns at once.
+            made_with, hwnd = str(e.CurrentFrameworkId or ""), int(e.CurrentNativeWindowHandle or 0)
+            if made_with in ("WinForm", "Win32") and hwnd and int(e.CurrentControlType) == 50000:
+                ctypes.windll.user32.PostMessageW(ctypes.c_void_p(hwnd), 0x00F5, 0, 0)      # BM_CLICK
+                return
+            if made_with == "WinForm":
+                raise RuntimeError("this control needs the mouse")
             pattern(UIA.UIA_InvokePatternId, UIA.IUIAutomationInvokePattern).Invoke()
         elif action is Action.SET_VALUE:
             pattern(UIA.UIA_ValuePatternId, UIA.IUIAutomationValuePattern).SetValue(value or "")

@@ -44,6 +44,7 @@ class Result:
     seconds: float = 0.0
     status: str = ""
     used: frozenset[str] = frozenset()  # which learned things came up
+    trouble: str = ""                   # the last step that failed, to see why
 
 
 class LabPerson:
@@ -174,7 +175,8 @@ class Lab:
             if keep:
                 keep(mini, run.id)
             r = Result(job.name, seed, ok, wrong, broke, o.steps, o.usage.input + o.usage.output, o.usage.cost, time.monotonic() - t0, o.status,
-                       frozenset([*(f"lesson:{n}" for n in run.lessons_shown), *([f"script:{run.used_script}"] if run.used_script else [])]))
+                       frozenset([*(f"lesson:{n}" for n in run.lessons_shown), *([f"script:{run.used_script}"] if run.used_script else [])]),
+                       next((f"{x['tool']}: {x['result']}" for x in reversed(run.trace.rows()) if x["kind"] == "tool" and not x["ok"]), "" if o.status == "done" else o.answer)[:1500])
         finally:
             for x in (mini, *open_things):
                 try:
