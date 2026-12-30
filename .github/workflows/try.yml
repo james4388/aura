@@ -12,7 +12,7 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -24,14 +24,9 @@ jobs:
         run: |
           Get-Content -Raw aura-report-windows.json
           if ((Get-Content -Raw aura-report-windows.json | ConvertFrom-Json).failed) { exit 1 }
-      - uses: astral-sh/setup-uv@v6
-        if: always()
-      - name: Tests
-        if: always()
-        run: uv run --python 3.12 pytest -q --tb=short
   mac:
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -41,8 +36,14 @@ jobs:
         run: |
           cat aura-report-mac.json
           python3 -c "import json,sys; sys.exit(bool(json.load(open('aura-report-mac.json'))['failed']))"
+  tests:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@v6
-        if: always()
-      - name: Tests
-        if: always()
-        run: uv run --python 3.12 pytest -q --tb=short
+      - run: uv run --python 3.12 pytest -q -n 4 --tb=short
