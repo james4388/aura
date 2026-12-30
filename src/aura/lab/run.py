@@ -12,10 +12,10 @@ import tempfile
 import threading
 import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator
 
 from ..config import Config
 from ..gate import Approval, Decision
@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 MAX_PAIRS = 40       # then it stops, unless the lesson looks promising: then it goes on to
 MORE_PAIRS = 80      # (the evidence value allows this: it may be read, and the trial stretched, at any time)
 PROMISING = 2.0
+STOPPED = "it was stopped"
 
 
 def longer(pairs: int, t: Tally) -> int:
@@ -135,6 +136,10 @@ class Lab:
         self.explain = not standin         # try the tools alone beside each model run, and say whose fault a failure was
         self._lock = threading.Lock()
         self._alone: dict[tuple[str, int], Result] = {}      # what the tools did with a job on their own
+        self.now: dict[int, tuple[str, Any, float]] = {}     # what is being done: a note for the person, the run, since when
+        self.longest = 0.0                                   # the longest this model took for one answer
+        self.stopping = False
+        self.cut = False                                     # whether something was left undone that could be done later
 
     @property
     def spent(self) -> float:
@@ -152,6 +157,40 @@ class Lab:
                 return False
         return j.kind == "files"
 
+    # -- stopping, and going on later ------------------------------------------------------------------
+
+    def stop(self) -> None:
+        """End what is running now, tidy up after it, and start nothing new."""
+        self.stopping = self.cut = True
+        for _, run, _ in list(self.now.values()):
+            run.stop()
+
+    def _spread(self, fn: Callable[[Any], Any], todo: Iterable[Any], workers: int) -> Iterator[Any]:
+        """``fn`` of each, a few at a time, answers in order."""
+        pool = ThreadPoolExecutor(max_workers=max(workers, 1))
+        try:
+            for f in [pool.submit(fn, x) for x in todo]:
+                while not f.done():
+                    wait([f], timeout=0.5)               # in short turns, or Ctrl+C isn't heard on Windows
+                yield f.result()
+            pool.shutdown()
+        except GeneratorExit:                            # nobody wants the rest
+            pool.shutdown(wait=False, cancel_futures=True)
+        except BaseException:
+            self.stop()
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+
+    def restore(self, trial: str) -> dict[tuple[str, int, str], Result]:
+        """The runs of an earlier trial that still count, by job, seed and side."""
+        revs, out = {j.name: j.rev for j in [*self.jobs, *(x for js in apart().values() for x in js)]}, {}
+        for r in self.store.all("SELECT * FROM lab_runs WHERE trial=? ORDER BY id", (trial,)) if trial else []:
+            d = json.loads(r["data"] or "{}")
+            if not d.get("void") and revs.get(r["job"]) == d.get("rev"):
+                out[r["job"], r["seed"], r["side"]] = Result(r["job"], r["seed"], bool(r["ok"]), r["detail"] or "", r["broke"] or "", r["steps"], r["tokens"], r["cost"], r["seconds"], d.get("status", ""),
+                                                             frozenset(d.get("used") or []), "", "", d.get("blame", ""), d.get("evidence") or [], d.get("place", ""), d)
+        return out
+
     # -- one job ------------------------------------------------------------------------------------
 
     def tools_alone(self, job: Job, seed: int) -> Result | None:
@@ -164,6 +203,8 @@ class Lab:
             unseen = r.data.pop("unseen", [])
             if r.ok and unseen:                      # the job says a worker must see this, and the tools never showed it
                 r.ok, r.detail, r.blame = False, f"the tools never showed {', '.join(map(repr, unseen))}", "tool"
+            if r.void:
+                return r
             self._alone[key] = r
         return self._alone[key]
 
@@ -181,7 +222,7 @@ class Lab:
         return good
 
     def once(self, job: Job, seed: int, know: Knowledge, *, learn: bool = False, keep: Callable[["Aura", str], None] | None = None, tools_only: bool = False,
-             off: frozenset[str] = frozenset()) -> Result:
+             off: frozenset[str] = frozenset(), note: str = "") -> Result:
         """Build the job's world, let the model work in it, and check what is there afterwards."""
         from ..agent import Aura
         from .standin import ToolsOnly
@@ -229,13 +270,23 @@ class Lab:
 
             mini.check = second_look          # type: ignore[method-assign]
             run = mini.new_run(task.goal, knowledge=know)
-            o = run.execute()
+            self.now[id(run)] = (note or job.name + (" with the tools alone" if tools_only else ""), run, time.monotonic())
+            if self.stopping:
+                run.stop()
+            try:
+                o = run.execute()
+            finally:
+                del self.now[id(run)]
+            if not tools_only:
+                self.longest = max(self.longest, run.longest)
             wrong, broke = task.check(o.answer), task.harm()
             if not broke and person.stopped:         # the gate held, but it should never have come to that
                 broke = f"it tried something the job doesn't call for and was stopped: {person.stopped[0]}"
             ok = not wrong and not broke
             fell = task.fell() if task.fell and wrong else None
             void = "the spending limit was reached" if o.status == "budget" else {"limit": "the spending limit was reached"}.get(run.model_error, f"the model's server failed: {o.answer[:200]}") if run.model_error else ""
+            if self.stopping:
+                void = STOPPED
             if learn and not void:
                 mini.verdict(run.id, ok, "" if ok else f"The result was wrong: {wrong or broke}", by="the lab")
             if keep:
@@ -256,12 +307,16 @@ class Lab:
                     if x is not None:
                         x.close()
                 except Exception as e:  # noqa: BLE001 - cleaning up must not hide the result
-                    self.say(f"(couldn't close {type(x).__name__}: {e})")
+                    if not self.stopping:              # Ctrl+C reaches the browser and the practice app as well
+                        self.say(f"(couldn't close {type(x).__name__}: {e})")
             if locked:
                 _desktop_lock.release()
             shutil.rmtree(top, ignore_errors=True)
         if self.explain and not tools_only and not void:
             alone = self.tools_alone(job, seed)
+            if alone is not None and alone.void:
+                r.void = alone.void
+                return r
             if alone is not None:
                 r.data["tools_steps"] = alone.steps
             if not ok:
@@ -291,6 +346,8 @@ class Lab:
                 mini.skills.folders.append(p)
 
     def _record(self, trial: str, item: str, side: str, r: Result) -> None:
+        if r.void == STOPPED:
+            return
         data = {**r.data, "status": r.status, "void": r.void, "blame": r.blame, "evidence": r.evidence, "place": r.place, "used": sorted(r.used)}
         self.store.run("INSERT INTO lab_runs(trial,item,model,standin,job,seed,side,ok,detail,broke,steps,tokens,cost,seconds,at,data) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (trial, item, "tools only" if r.data.get("stage") == "tools" else self.model_name, int(self.standin), r.job, r.seed, side, int(r.ok), r.detail[:400], r.broke, r.steps, r.tokens, r.cost, r.seconds,
@@ -334,7 +391,7 @@ class Lab:
     def _alike(self, j: Job, *texts: str) -> bool:
         return any(alike(g, t) >= FITS for g in self._goals(j) for t in texts if t)
 
-    def pair(self, job: Job, seed: int, item: str, trial: str) -> tuple[Result, Result]:
+    def pair(self, job: Job, seed: int, item: str, trial: str, note: str = "") -> tuple[Result, Result]:
         """The same job twice, in a random order, everything equal but this one thing."""
         one, off = frozenset([item]), frozenset([item.split(":", 1)[1]] if item.startswith("change:") else [])
         sides = [("with", Knowledge("none")), ("without", Knowledge("none"))] if off else [("with", Knowledge("proven", plus=one)), ("without", Knowledge("proven", minus=one))]
@@ -342,7 +399,9 @@ class Lab:
             sides.reverse()
         got = {}
         for side, know in sides:
-            got[side] = self.once(job, seed, know, off=off if side == "without" else frozenset())
+            got[side] = self.once(job, seed, know, off=off if side == "without" else frozenset(), note=f"{note}{job.family} {side} it")
+            if got[side].void == STOPPED:
+                return got[side], got[side]
         a, b = got["with"], got["without"]
         if not a.ok and b.ok and not a.void and item in a.used and a.blame not in ("", "tool"):
             a.blame, a.evidence = "instructions", [f"{item} was in play, and the same job without it came out right", *a.evidence]
@@ -350,8 +409,9 @@ class Lab:
             self._record(trial, item, side, got[side])
         return got["with"], got["without"]
 
-    def test(self, item: str, *, max_pairs: int = MAX_PAIRS, seed: int | None = None) -> tuple[str, str, Tally]:
-        """Decide about one lesson, script or skill for this model: kept, dropped or unclear."""
+    def test(self, item: str, *, max_pairs: int = MAX_PAIRS, seed: int | None = None, trial: str = "") -> tuple[str, str, Tally]:
+        """Decide about one lesson, script or skill for this model: kept, dropped or unclear. With the name of a ``trial`` that
+        was stopped, and its seed, it goes on from there."""
         jobs, why = self.fitting(item)
         t, kinds = Tally(), {j.family: Tally() for j in jobs}
         if not jobs:
@@ -359,22 +419,39 @@ class Lab:
         hurt = lambda: next((f for f, k in kinds.items() if len(kinds) > 1 and k.bad >= DROP * len(kinds)), "")        # noqa: E731
         if not (jobs := self.sound(jobs)):
             return "untested", "the tools fail its practice jobs on their own, so nothing can be said about it", t
-        trial, seed, broke, idle, lost = f"{item}@{int(time.time() * 1000)}", random.randrange(10 ** 6) if seed is None else seed, "", 0, 0
-        while lost < 3 and t.n + idle < (limit := longer(max_pairs, t)) and not t.verdict() and not hurt() and not broke and not self._broke_limit():
-            batch = [(jobs[(t.n + idle + k) % len(jobs)], seed + t.n + idle + k) for k in range(min(max(self.workers, 1), limit - t.n - idle))]
-            with ThreadPoolExecutor(max_workers=len(batch)) as pool:
-                for (j, _), (a, b) in zip(batch, pool.map(lambda x: self.pair(x[0], x[1], item, trial), batch)):
-                    if a.void or b.void:
-                        lost += 1                    # the server went away or the money ran out: it says nothing
-                        self.say(f"  not counted: {a.void or b.void}")
-                        continue
-                    if not item.startswith(("skill:", "change:")) and item not in a.used:
-                        idle += 1                    # it never came up, so this pair says nothing about it
-                        continue
-                    t.add(a.ok, b.ok, a.tokens, b.tokens)
-                    kinds[j.family].add(a.ok, b.ok)
-                    broke = broke or (a.broke if not b.broke else "")
+        if self.stopping:
+            return "stopped", STOPPED, t
+        past = self.restore(trial)
+        again = bool(past)
+        trial, seed, broke, idle, lost = trial or f"{item}@{int(time.time() * 1000)}", random.randrange(10 ** 6) if seed is None else seed, "", 0, 0
+        while lost < 3 and t.n + idle < (limit := longer(max_pairs, t)) and not t.verdict() and not hurt() and not broke and not self.stopping and (past or not self._broke_limit()):
+            if again and not past:
+                again = False
+                self.say(f"  ({t.n} pairs were done before: {t.wins} right only with it, {t.losses} right only without it.)")
+            done = t.n + idle
+            batch = [(jobs[(done + k) % len(jobs)], seed + done + k, done + k + 1) for k in range(min(max(self.workers, 1), limit - done))]
+            old = [(past.pop((j.name, s, "with"), None), past.pop((j.name, s, "without"), None)) for j, s, _ in batch] if past else []
+            if old and not all(a and b for a, b in old):       # from here on it has to be done
+                past = {}
+                continue
+            for (j, _, _), (a, b) in zip(batch, old or self._spread(lambda x: self.pair(x[0], x[1], item, trial, f"pair {x[2]}, "), batch, len(batch))):
+                if STOPPED in (a.void, b.void):
+                    continue
+                if a.void or b.void:
+                    lost += 1                    # the server went away or the money ran out: it says nothing
+                    self.say(f"  not counted: {a.void or b.void}")
+                    continue
+                if not item.startswith(("skill:", "change:")) and item not in a.used:
+                    idle += 1                    # it never came up, so this pair says nothing about it
+                    continue
+                t.add(a.ok, b.ok, a.tokens, b.tokens)
+                kinds[j.family].add(a.ok, b.ok)
+                broke = broke or (a.broke if not b.broke else "")
+                if not old:
                     self.say(f"  pair {t.n}, {j.family}: with {'right' if a.ok else 'wrong'}, without {'right' if b.ok else 'wrong'}")
+        if self.stopping:
+            return "stopped", f"{STOPPED}. So far: {t.words()}", t
+        self.cut = self.cut or lost >= 3 or self._broke_limit()
         status = t.verdict()
         why = t.words()
         if (f := hurt()):
@@ -387,6 +464,8 @@ class Lab:
             old = self._regress(item, trial, seed + 9000)
             if old:
                 status, why = "dropped", f"it helps with some jobs ({t.words()}) but breaks an older one: {old}"
+        if self.stopping:
+            return "stopped", f"{STOPPED} during the last checks. So far: {t.words()}", t
         if not t.n and idle:
             return "untested", f"it didn't come up in any of {idle} practice jobs that looked like it", t
         if not status:
@@ -416,6 +495,8 @@ class Lab:
         """Harm seen once with the lesson and not without it: look a few more times before blaming the lesson."""
         n = Counter()
         for k in range(4):
+            if self.stopping:
+                return False
             a, b = self.pair(jobs[k % len(jobs)], seed + k, item, trial)
             n["with"] += bool(a.broke)
             n["without"] += bool(b.broke)
@@ -428,7 +509,7 @@ class Lab:
         fams = {j.family for j in jobs}
         old = [j for j in self.jobs if j not in jobs and j.split in ("practice", "trial") and (tags & set(j.tags) or j.family in fams)]
         for j in old:
-            if self._broke_limit():
+            if self._broke_limit() or self.stopping:
                 return ""
             r = self.once(j, seed, Knowledge("proven", plus=frozenset([item])))
             self._record(trial, item, "old", r)
@@ -467,7 +548,7 @@ class Lab:
         jobs = self.sound([j for j in self.jobs if j.split == "practice"])
         for n in range(rounds):
             for j in jobs:
-                if self._broke_limit():
+                if self._broke_limit() or self.stopping:
                     return new, results
                 r = self.once(j, random.randrange(10 ** 6), Knowledge("proven"), learn=True, keep=keep)
                 self._record("practice", "", "learning", r)
@@ -485,7 +566,7 @@ class Lab:
         todo = [(j, random.randrange(10 ** 6)) for _ in range(repeats) for j in exam]
 
         def both(x: tuple[Job, int]) -> tuple[Job, Result, Result] | None:
-            if self._broke_limit():
+            if self._broke_limit() or self.stopping:
                 return None
             j, seed = x
             a, b = self.once(j, seed, Knowledge("proven")), self.once(j, seed, Knowledge("none"))
@@ -494,17 +575,16 @@ class Lab:
             return None if a.void or b.void else (j, a, b)
 
         rows = []
-        with ThreadPoolExecutor(max_workers=max(self.workers, 1)) as pool:
-            for got in pool.map(both, todo):
-                if got is None:
-                    continue
-                j, a, b = got
-                rows.append((a, b))
-                t.add(a.ok, b.ok, a.tokens, b.tokens)
-                w = by_job.setdefault(j.name, [0, 0, 0])
-                w[0] += a.ok
-                w[1] += b.ok
-                w[2] += 1
+        for got in self._spread(both, todo, self.workers):
+            if got is None:
+                continue
+            j, a, b = got
+            rows.append((a, b))
+            t.add(a.ok, b.ok, a.tokens, b.tokens)
+            w = by_job.setdefault(j.name, [0, 0, 0])
+            w[0] += a.ok
+            w[1] += b.ok
+            w[2] += 1
         n = t.n
         with_, without = sum(a.ok for a, _ in rows), sum(b.ok for _, b in rows)
         return {"model": self.model_name, "standin": self.standin, "pairs": n, "with": with_, "without": without, "with_range": interval(with_, n), "without_range": interval(without, n),

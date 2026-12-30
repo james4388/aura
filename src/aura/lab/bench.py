@@ -8,9 +8,9 @@ their seeds are fixed: every model and every version of Aura gets the same ones.
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 from ..learn.lessons import Knowledge
@@ -29,13 +29,53 @@ def seeds(n: int) -> list[int]:
     return [FIRST_SEED + k for k in range(n)]
 
 
-def tools(lab: "Lab", jobs: list[Job], tries: int) -> dict[str, list["Result"]]:
+class Notes:
+    """Which trials a bench is made of, kept until it is finished, so that one that was stopped can go on where it was."""
+
+    def __init__(self, lab: "Lab", mod: Any, fresh: bool = False) -> None:
+        self.file = lab.cfg.home / "lab" / f"unfinished-{re.sub(r'[^A-Za-z0-9.-]+', '-', lab.model_name)}.json"
+        m = describe(mod)
+        same = {"code": code()["code"], "off": sorted(lab.cfg.off), **{k: m.get(k) for k in ("model", "provider", "effort", "quantization", "max_output", "tool_mode", "vision")}}
+        self.data: dict[str, Any] = {"same": same, "at": time.time(), "trials": {}}
+        self.old = ""                       # why an unfinished one can't go on
+        self.on = False                     # whether this goes on with an earlier one
+        try:
+            d = json.loads(self.file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if fresh:
+            return
+        if d.get("same") == same:
+            self.data, self.on = d, True
+        else:
+            self.old = "with another version of Aura" if (d.get("same") or {}).get("code") != same["code"] else "with other settings"
+
+    def trial(self, stage: str) -> str:
+        """The name of this stage's trial: the one it had, or a new one."""
+        if stage not in self.data["trials"]:
+            self.data["trials"][stage] = f"{stage}@{int(time.time() * 1000)}"
+            self.file.parent.mkdir(parents=True, exist_ok=True)
+            self.file.write_text(json.dumps(self.data), encoding="utf-8")
+        return self.data["trials"][stage]
+
+    def finished(self) -> None:
+        self.file.unlink(missing_ok=True)
+
+
+def tools(lab: "Lab", jobs: list[Job], tries: int, trial: str = "") -> dict[str, list["Result"]]:
     """Stage 1. Every job, several times, with no model."""
-    trial, got = f"tools@{int(time.time())}", {}
+    trial, got, done = trial or f"tools@{int(time.time())}", {}, lab.restore(trial)
     for j in jobs:
-        rs = [r for s in seeds(tries) if (r := lab.tools_alone(j, s)) is not None]
-        for r in rs:
-            lab._record(trial, "", "tools", r)
+        rs = []
+        for s in seeds(tries):
+            if (old := done.get((j.name, s, "tools"))) is not None:
+                lab._alone[j.name, s] = old
+                rs.append(old)
+            elif not lab.stopping and (r := lab.tools_alone(j, s)) is not None and not lab.stopping:
+                lab._record(trial, "", "tools", r)
+                rs.append(r)
+        if lab.stopping:
+            break
         got[j.name] = rs
         bad = next((r for r in rs if not r.ok), None)
         lab.say(f"  {j.name:<22} " + ("no tools-only steps are known for it" if not rs else f"{sum(r.ok for r in rs)} of {len(rs)}, {sum(r.seconds for r in rs) / len(rs):.1f} s each"
@@ -77,35 +117,42 @@ def minutes(lab: "Lab", todo: list[tuple[Job, int]]) -> str:
     return f"about {max(1, round(m))} to {max(2, round(m * 1.5))} minutes, going by its last {len(rows)} runs"
 
 
-def model(lab: "Lab", jobs: list[Job], repeats: int) -> list["Result"]:
+def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "") -> list["Result"]:
     """Stage 2. The same jobs and seeds with the model, nothing learned in play."""
-    trial, todo = f"bench@{int(time.time())}", [(j, s) for s in seeds(repeats) for j in jobs]
+    trial, done = trial or f"bench@{int(time.time())}", lab.restore(trial)
+    todo = [(j, s) for s in seeds(repeats) for j in jobs]
+    out = [r for j, s in todo if (r := done.get((j.name, s, "bench"))) is not None]
+    of, had = len(todo), len(out)
+    todo = [(j, s) for j, s in todo if (j.name, s, "bench") not in done]
+    if had:
+        lab.say(f"  ({had} of {of} were done before, {sum(r.ok for r in out)} of them right.)")
     todo.sort(key=lambda x: x[0].kind != "desktop")          # these need the mouse, so they go first and the person gets it back
     hands = sum(j.kind == "desktop" for j, _ in todo)
-    out: list["Result"] = []
     lost = 0
 
-    def one(x: tuple[Job, int]) -> "Result | None":
-        if lab._broke_limit() or lost >= 2:
+    def one(x: tuple[int, tuple[Job, int]]) -> "Result | None":
+        n, (j, s) = x
+        if lab._broke_limit() or lost >= 2 or lab.stopping:
             return None
-        r = lab.once(x[0], x[1], Knowledge("none"))
+        r = lab.once(j, s, Knowledge("none"), note=f"{had + n + 1} of {of}, {j.name}")
         lab._record(trial, "", "bench", r)
         return r
 
-    with ThreadPoolExecutor(max_workers=max(lab.workers, 1)) as pool:
-        for n, ((j, s), r) in enumerate(zip(todo, pool.map(one, todo))):
-            if hands and n == hands:
-                lab.say("  (The mouse is yours again. The rest runs in the background.)")
-            if r is None:
-                continue
-            if r.void:
-                lost += 1
-                lab.say(f"  {j.name:<22} not counted: {r.void}")
-                continue
-            out.append(r)
-            lab.say(f"  {j.name:<22} {'right' if r.ok else 'WRONG'}, {r.steps} steps (tools alone {r.data.get('tools_steps', '?')}), {r.seconds:.0f} s" + (f", ${r.cost:.3f}" if r.cost else "")
-                    + (", after the second look sent it back" if r.ok and not r.data.get("first_ok", True) else "")
-                    + ("" if r.ok else f"\n    {r.broke or r.detail}\n    fault: {r.blame}. {r.evidence[0] if r.evidence else ''}"))
+    for n, ((j, s), r) in enumerate(zip(todo, lab._spread(one, enumerate(todo), lab.workers))):
+        if hands and n == hands and not lab.stopping:
+            lab.say("  (The mouse is yours again. The rest runs in the background.)")
+        if r is None or r.void:
+            lab.cut = True
+        if r is None or lab.stopping and r.void:
+            continue
+        if r.void:
+            lost += 1
+            lab.say(f"  {j.name:<22} not counted: {r.void}")
+            continue
+        out.append(r)
+        lab.say(f"  {j.name:<22} {'right' if r.ok else 'WRONG'}, {r.steps} steps (tools alone {r.data.get('tools_steps', '?')}), {r.seconds:.0f} s" + (f", ${r.cost:.3f}" if r.cost else "")
+                + (", after the second look sent it back" if r.ok and not r.data.get("first_ok", True) else "")
+                + ("" if r.ok else f"\n    {r.broke or r.detail}\n    fault: {r.blame}. {r.evidence[0] if r.evidence else ''}"))
     return out
 
 
@@ -161,4 +208,4 @@ def dump(rep: dict[str, Any]) -> str:
     return redact(scrub(json.dumps(rep, indent=1, ensure_ascii=False, default=str)))
 
 
-__all__ = ["AT_LEAST", "cost", "dump", "minutes", "model", "report", "second_look", "seeds", "tools", "words"]
+__all__ = ["AT_LEAST", "Notes", "cost", "dump", "minutes", "model", "report", "second_look", "seeds", "tools", "words"]

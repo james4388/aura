@@ -48,6 +48,12 @@ There are two now. With `look-around`, Aura tells the model what else is in its 
 
 `off = ["look-around"]` in the settings switches one off. A change that a model's runs have settled isn't tried again with that model.
 
+While it works, a line at the bottom says which job is being done, for how long, and how long the model has been thinking about its next step. A big model on your own computer can take minutes for one job, and this shows that it hasn't stopped.
+
+Ctrl+C ends a bench within seconds. What is done is kept, the report is written with what there is, and the same command goes on from there: the same jobs and seeds, nothing done twice. It starts over when Aura or the model's settings have changed since, because old and new results wouldn't belong together, or when you add `--fresh`.
+
+A model server that takes a question and never answers is asked once more, then the run is left out and counts for nobody. How long that takes depends on the model's speed, because one that writes 17 tokens (about 12 words) a second needs minutes for a long answer. A server that went to sleep or off the network is noticed in about a minute and a half.
+
 With `--report`, the bench also writes a zip with the full record of every run of that model, without names, folders or addresses, for someone else to read.
 
 ## How a lesson is judged

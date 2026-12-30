@@ -10,13 +10,15 @@ from __future__ import annotations
 
 import json
 import re
+import socket
+import threading
 import time
 import uuid
 from typing import Any
 
 import httpx2
 
-from .base import Call, ModelError, Reply, ToolSpec, Turn, Usage
+from .base import Call, ModelError, Reply, ToolSpec, Turn, Usage, rough_tokens
 
 RETRY = (408, 409, 429, 500, 502, 503, 504, 529)
 
@@ -31,24 +33,45 @@ def near(url: str) -> str:
     return "own network" if host and ("." not in host and ":" not in host or host.endswith((".local", ".lan", ".home", ".internal")) or re.match(private, host)) else ""
 
 
+def _still_there() -> list[tuple[int, int, int]]:
+    """Have the system ask, while an answer is awaited, whether the other computer is still there. One that went to sleep or
+    off the network is noticed within about two minutes, and a slow one is left to think."""
+    out = [(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)]
+    for names, seconds in ((("TCP_KEEPIDLE", "TCP_KEEPALIVE"), 30), (("TCP_KEEPINTVL",), 10), (("TCP_KEEPCNT",), 6)):
+        n = next((getattr(socket, x) for x in names if hasattr(socket, x)), None)
+        if n is not None:
+            out.append((socket.IPPROTO_TCP, n, seconds))
+    return out
+
+
 class _Http:
     def __init__(self, base_url: str, api_key: str | None, timeout: float, headers: dict[str, str] | None = None) -> None:
         h = dict(headers or {})
         if api_key:
             h["Authorization"] = f"Bearer {api_key}"
-        self.base = base_url.rstrip("/")
-        self.client = httpx2.Client(timeout=httpx2.Timeout(timeout, connect=10.0), headers=h, trust_env=not near(self.base))      # a proxy can't reach your own network
+        self.base, self.timeout = base_url.rstrip("/"), timeout
+        # a proxy can't reach your own network
+        own = {"trust_env": False, "transport": httpx2.HTTPTransport(socket_options=_still_there(), trust_env=False)} if near(self.base) else {}
+        self.client = httpx2.Client(timeout=httpx2.Timeout(timeout, connect=10.0), headers=h, **own)
 
-    def post(self, path: str, body: dict[str, Any], tries: int = 5) -> tuple[dict[str, Any], int]:
-        """The answer, and how many tries failed before it."""
-        last = ""
+    def post(self, path: str, body: dict[str, Any], tries: int = 5, patience: float = 0.0) -> tuple[dict[str, Any], int]:
+        """The answer, and how many tries failed before it. ``patience``: seconds to wait the first time. The second time it
+        waits as long as the settings allow, and there is no third: a server that says nothing twice isn't going to."""
+        last, silent = "", 0
         for n in range(tries):
             if n:
                 time.sleep(min(20.0, 0.5 * 2 ** n))
             try:
-                r = self.client.post(self.base + path, json=body)
+                wait = min(patience or self.timeout, self.timeout) if not silent else self.timeout
+                r = self.client.post(self.base + path, json=body, timeout=httpx2.Timeout(wait, connect=10.0))
             except httpx2.ConnectError as e:
                 raise ModelError(f"nothing answers at {self.base}. Is the model server running?", "network") from e
+            except httpx2.ReadTimeout as e:
+                silent += 1
+                if silent > 1:
+                    raise ModelError(f"{self.base} took the question twice and never answered (waited {wait:.0f} s the last time)", "server") from e
+                last = "no answer"
+                continue
             except httpx2.TransportError as e:
                 last = f"{type(e).__name__}: {e}"
                 continue
@@ -222,6 +245,10 @@ def calls_in_text(text: str, names: set[str]) -> tuple[str, list[Call]]:
     return rest.strip(), calls
 
 
+_pace: dict[tuple[str, str], list[float]] = {}       # for each server and model: answers, tokens written, seconds
+_pace_lock = threading.Lock()
+
+
 class ChatModel:
     kind = "chat"
 
@@ -233,6 +260,12 @@ class ChatModel:
         self.context, self.max_output, self.effort, self.vision, self.price, self.price_cached = context, max_output, effort, vision, price, price_cached
         self.extra = extra or {}
         self.about: dict[str, Any] = {}             # what is known about a local model: quantization, loaded context
+
+    def patience(self, size: int) -> float:
+        """How long an answer can take at the speed this model has shown, if it writes as much as it may. 0 while that isn't known."""
+        with _pace_lock:
+            n, tokens, seconds = _pace.get((self.http.base, self.model), (0, 0, 0))
+        return 60 + size / 100 + 1.5 * self.max_output * seconds / tokens if n >= 5 and tokens >= 500 else 0.0
 
     def messages(self, system: str, turns: list[Turn]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = [{"role": "system", "content": system}]
@@ -290,7 +323,9 @@ class ChatModel:
         if self.effort:
             body["reasoning_effort"] = self.effort
         body["messages"] = self.messages(system, turns)
-        d, again = self.http.post("/chat/completions", body)
+        t0 = time.monotonic()
+        d, again = self.http.post("/chat/completions", body, patience=self.patience(rough_tokens(system, turns) + len(json.dumps(body.get("tools") or "")) // 4))
+        took = time.monotonic() - t0
         try:
             choice = d["choices"][0]
         except (KeyError, IndexError):
@@ -311,6 +346,10 @@ class ChatModel:
         u = d.get("usage") or {}
         cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens", 0) or 0
         usage = Usage(u.get("prompt_tokens", 0) or 0, u.get("completion_tokens", 0) or 0, cached)
+        if usage.output and not again:
+            with _pace_lock:
+                p = _pace.setdefault((self.http.base, self.model), [0, 0, 0])
+                p[:] = p[0] + 1, p[1] + usage.output, p[2] + took
         usage.cost = _cost(usage, self.price, self.price_cached)
         raw = {k: m[k] for k in ("reasoning_content", "reasoning_details") if m.get(k)} or None
         return Reply(text, calls, stop, m.get("refusal") or "", usage, raw, self.kind, str(d.get("model") or ""), again)

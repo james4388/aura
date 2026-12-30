@@ -34,9 +34,14 @@ from .trace import Trace, new_id
 if TYPE_CHECKING:
     from .agent import Aura
 
+STOPPED = "Stopped before it was finished. It can be picked up again from here."
 PARALLEL = {"read_file", "list_files", "find_text", "fetch_page"}
 MAX_DEPTH = 2
 MAX_HELPERS = 4
+
+
+class Stopped(ModelError):
+    """The person stopped the run while the model was thinking."""
 
 
 @dataclass
@@ -217,6 +222,8 @@ class Run:
         """Do the job. Never raises: whatever happens is in the outcome and the trace."""
         try:
             status, answer = self._go()
+        except Stopped:
+            status, answer = "stopped", STOPPED
         except ModelError as e:
             status, answer = ("budget", f"Stopped: {e}.") if e.kind == "limit" else ("failed", f"The model stopped answering: {e}")
             self.model_error = e.kind
@@ -258,7 +265,7 @@ class Run:
         checks, cut, empty = 0, 0, 0
         while True:
             if self.stop_event.is_set():
-                return "stopped", "Stopped before it was finished. It can be picked up again from here."
+                return "stopped", STOPPED
             if self.steps >= self.cfg.max_steps:
                 return "stuck", f"Stopped after {self.steps} steps without finishing.\n\n{self._progress()}"
             if not self._within_budget():
@@ -359,8 +366,10 @@ class Run:
         for attempt in range(2):
             try:
                 t0 = time.monotonic()
-                reply = self.model.complete(self._system, self.turns, [t.spec() for t in self.tools.values()])
+                reply = self._ask(self.model, self._system, self.turns, [t.spec() for t in self.tools.values()])
                 break
+            except Stopped:
+                raise
             except ModelError as e:
                 if e.kind == "too_long" and attempt == 0:
                     self._fresh_start(can_ask=False)
@@ -375,12 +384,42 @@ class Run:
         return reply
 
     _last_input = 0
+    waiting = 0.0           # since when the model has been thinking, while it is
+    longest = 0.0           # the longest it took to answer so far
+
+    def _ask(self, model: Model, system: str, turns: list[Turn], tools: list[Any], after: bool = False) -> Reply:
+        """The model's answer, which can take minutes. A stop doesn't wait for it. ``after``: the run may have been stopped already, and this is wanted all the same."""
+        got: list[Reply | BaseException] = []
+        done = threading.Event()
+
+        def ask() -> None:
+            try:
+                got.append(model.complete(system, turns, tools))
+            except BaseException as e:  # noqa: BLE001 - it is raised again below, in the run's own thread
+                got.append(e)
+            done.set()
+
+        after = after and self.stop_event.is_set()
+        self.waiting = time.monotonic()
+        threading.Thread(target=ask, name=f"aura-model-{self.id}", daemon=True).start()
+        try:
+            while not done.wait(0.25):
+                if self.stop_event.is_set() and not after:
+                    raise Stopped("the person stopped the run", "stopped")
+            self.longest = max(self.longest, time.monotonic() - self.waiting)
+        finally:
+            self.waiting = 0.0
+        if isinstance(got[0], BaseException):
+            raise got[0]
+        return got[0]
 
     def ask_model(self, role: str, model: Model, system: str, turns: list[Turn], tools: list[Any]) -> Reply:
         """A call beside the work itself (a hand-over, a second look, learning), counted and timed like the rest."""
         t0 = time.monotonic()
         try:
-            r = model.complete(system, turns, tools)
+            r = self._ask(model, system, turns, tools, after=True)
+        except Stopped:
+            raise
         except ModelError as e:
             self.trace.add("model_call", role=role, error=str(e), what=e.kind, seconds=round(time.monotonic() - t0, 2))
             raise

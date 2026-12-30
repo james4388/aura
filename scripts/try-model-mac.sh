@@ -12,7 +12,7 @@
 #   --repeats 3 --prove
 #
 # Aura and its Python go in this folder (.venv). Its settings and results go in ~/.aura, so that models can be
-# compared later. The jobs work the mouse now and then, so leave the Mac alone until it says that the
+# compared later. Ctrl+C stops it: what is done is kept, and the same command goes on from there. The jobs work the mouse now and then, so leave the Mac alone until it says that the
 # mouse is yours again. The Mac stays awake until it's done.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -44,4 +44,5 @@ if [ -n "$missing" ]; then
   echo "Without it, the two desktop jobs are left out."
   read -r -p "Press Return to go on without it, or Ctrl+C to stop. " _
 fi
-exec caffeinate -di "$aura" lab bench --report "$here/aura-bench-$(date +%Y%m%d-%H%M).json" "$@"
+caffeinate -di -w $$ &           # it keeps the Mac awake until this is done, and Ctrl+C doesn't reach it
+exec "$aura" lab bench --report "$here/aura-bench-$(date +%Y%m%d-%H%M).json" "$@"
