@@ -1,4 +1,5 @@
 import json
+import threading
 import time
 
 from helpers import FakeModel, call, last_results
@@ -182,11 +183,13 @@ def test_unclear_check_is_unknown_not_a_pass(make):
 
 
 def test_helpers_work_at_the_same_time_and_report(make):
+    together = threading.Barrier(3, timeout=20)          # opens only when all three are at work at once
+
     def model(turns):
         first = turns[0].text
         if first.startswith("piece"):
             if len(turns) == 1:
-                time.sleep(0.3)
+                together.wait()
                 return call("write_file", path="out.txt", text=first[:7])
             return "made " + first[:7]
         if len(turns) == 1:
@@ -197,9 +200,7 @@ def test_helpers_work_at_the_same_time_and_report(make):
 
     a = make()
     a.model().steps = [model] * 20
-    t = time.monotonic()
     o = a.do("split")
-    assert time.monotonic() - t < 0.8
     assert all(f"made piece {n}" in o.answer for n in range(3))
     assert len(list((a.cfg.workspace / "helpers" / o.run).glob("*/out.txt"))) == 3
     assert o.usage.input == 100 * 9

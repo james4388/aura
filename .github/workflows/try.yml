@@ -44,14 +44,16 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(startsWith(github.ref_name, 'try/windows') && '["windows-latest"]' || startsWith(github.ref_name, 'try/mac') && '["macos-latest"]' || '["windows-latest", "macos-latest"]') }}
+        part: ["tests/test_lab.py", "tests --ignore=tests/test_lab.py"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@v6
-      - run: uv run --python 3.12 pytest -q -n 4 --tb=short
+      - run: uv run --python 3.12 pytest -q -n 4 --tb=short ${{ matrix.part }}
       - name: Real windows
-        if: always()
-        run: uv run --python 3.12 pytest -q -rP --tb=short tests/test_desktop_real.py
+        if: ${{ !cancelled() && matrix.part != 'tests/test_lab.py' }}
+        # no faulthandler: it prints every error that Windows' own reading code raises and handles inside
+        run: uv run --python 3.12 pytest -q -p no:faulthandler --tb=short tests/test_desktop_real.py
         env: { AURA_TRY_DESKTOP: "1", AURA_TRY_APPS: "1" }

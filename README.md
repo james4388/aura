@@ -71,7 +71,7 @@ With a paid model it first says what it may cost, waits for your yes, and stops 
 | | |
 |---|---|
 | On Linux, for real | The browser part on Chromium, the desktop part on a small GTK app, the sandbox, the window, the lab |
-| On Windows, for real | A clean Windows Server 2025 PC that GitHub lends out: reading a window, clicking, typing and saving in the practice app, the browser jobs in Chrome, and the test script below |
+| On Windows, for real | A clean Windows Server 2025 PC that GitHub lends out: reading a window, clicking, typing and saving in the practice app, writing in Notepad, the browser jobs in Chrome, and the test script below |
 | With made-up systems only | Reading and working Mac apps, and the Mac and Docker walls around commands. The code is written and its logic is tested, but it has not met a real Mac yet |
 | With a stand-in program only | Every job, lesson and score. **No real AI model has run it yet**, so nothing here says how well a model does |
 
