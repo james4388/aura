@@ -320,6 +320,8 @@ def cmd_bench(a: argparse.Namespace) -> int:
         got = bench.tools(lab, jobs, max(repeats, bench.AT_LEAST) if a.what == "bench" else repeats)
         by = bench.tools(lab, beside, 3) if beside else {}
         good = [j for j in jobs if all(r.ok for r in got[j.name])]
+        if getattr(lab.aura.desktop, "again", 0):
+            print(f"(A program was too busy to answer {lab.aura.desktop.again} times, and answered when asked again.)")
         main = aura.model("main")
         if a.what == "tools":
             rep = bench.report(lab, main, {**got, **by}, [], 0)

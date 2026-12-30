@@ -217,6 +217,7 @@ def test_a_busy_program_is_not_taken_for_a_closed_window(make):
         b.skip = skip
         d.type(r, ref(t, '"Name:"'), f"Ann {skip}")
         assert b.did[-1] == ("AXValue", f"Ann {skip}")
+    assert d.again == 3
     b.skip = 10 ** 6
     with pytest.raises(ToolError, match="open but can't be seen now"):
         d.control(r, ref(t, '"Name:"'))

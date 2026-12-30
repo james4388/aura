@@ -76,6 +76,7 @@ class Desktop:
         self.refs: dict[tuple[str, str], str] = {}
         self.seen: dict[str, Seen] = {}
         self.views: dict[str, View] = {}
+        self.again = 0                               # how often a window that seemed gone was there when asked again
         self._mouse: tuple[int, int] | None = None   # where the pointer was after Aura's last step
         self._lock = threading.RLock()
         self._owner: "Run | None" = None
@@ -171,6 +172,7 @@ class Desktop:
         """A window Aura knew, as it is now. One that is missing once may only belong to a program too busy to answer, so ask again before calling it closed."""
         for n in range(6):
             if (w := next((x for x in self.windows() if x.window_id == window_id), None)) is not None:
+                self.again += n > 0
                 return w
             gone = self.sys.closed(window_id)
             if gone or gone is None and n:
@@ -187,7 +189,9 @@ class Desktop:
         """What is in a window, with the same patience."""
         for n in range(4):
             try:
-                return self.sys.tree(window_id)
+                root = self.sys.tree(window_id)
+                self.again += n > 0
+                return root
             except KeyError:
                 if n == 3 or self._find(window_id) is None:
                     break
