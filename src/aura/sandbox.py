@@ -43,6 +43,16 @@ def clean_env(home: str) -> dict[str, str]:
     return env
 
 
+def _tool_folders() -> list[str]:
+    """Folders in the home folder that hold programs, which a walled-in command may read: this Python's own and the usual version managers."""
+    home, out = Path.home(), []
+    for f in (sys.prefix, sys.base_prefix, home / ".local/share/uv", home / ".pyenv", home / ".nvm"):
+        for p in (Path(f), Path(f).resolve()):
+            if p.is_dir() and any(h in p.parents for h in (home, home.resolve())) and str(p) not in out:
+                out.append(str(p))
+    return out
+
+
 def _works(cmd: list[str], timeout: float = 15) -> bool:
     try:
         return subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout).returncode == 0
@@ -98,7 +108,7 @@ class Sandbox:
 
     def seatbelt_profile(self, network: bool, scratch: str) -> str:
         home = str(Path.home().resolve())
-        allow_read = [str(self.workspace), scratch, f"{home}/.local/share/uv", f"{home}/.pyenv", f"{home}/.nvm"]
+        allow_read = [str(self.workspace), scratch, *_tool_folders()]
         allow_write = [str(self.workspace), scratch, "/dev"]
         q = lambda p: '"' + p.replace("\\", "\\\\").replace('"', '\\"') + '"'       # noqa: E731
         lines = ["(version 1)", "(allow default)",
@@ -121,9 +131,8 @@ class Sandbox:
             cmd = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]
             if home != "/":
                 cmd += ["--tmpfs", home]
-            for tools in (f"{home}/.local/share/uv", f"{home}/.pyenv", f"{home}/.nvm"):
-                if os.path.isdir(tools):
-                    cmd += ["--ro-bind", tools, tools]
+            for tools in _tool_folders():
+                cmd += ["--ro-bind", tools, tools]
             cmd += ["--bind", ws, ws, "--bind", scratch, scratch, "--unshare-pid", "--unshare-ipc", "--die-with-parent",
                     "--new-session", "--chdir", str(cwd)]
             if not network:

@@ -47,7 +47,10 @@ def test_the_systems_own_text_editor(desktop, make):
                 return ref(hit[0], role)
         raise LookupError(page)
 
-    t = go(a, call("desktop_open", what=app), *([call("desktop_press", keys="cmd+n")] if sys.platform == "darwin" else []), call("desktop_look", window=app if sys.platform == "win32" else "Untitled"),
+    def new(t):                                 # TextEdit may start with a list of files instead of an empty page
+        return call("desktop_look") if "] text_field " in t[-1].text or "] document " in t[-1].text else call("desktop_press", keys="ctrl+n" if sys.platform == "win32" else "cmd+n")
+
+    t = go(a, call("desktop_open", what=app), new,
            lambda t: call("desktop_type", ref=box(t), text="Hello from Aura\nSecond line: é ü ệ 😀"), call("desktop_look"), call("desktop_picture"))
     for x in t:
         print(x.text, "\n----")

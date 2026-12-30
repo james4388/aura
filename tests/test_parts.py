@@ -1,6 +1,7 @@
 """The gate's rules, the sandbox, skills, add-ons and settings."""
 
 import sys
+from pathlib import Path
 import textwrap
 
 import pytest
@@ -49,6 +50,18 @@ def test_sandbox_keeps_writes_and_network_inside(tmp_path):
     assert not (tmp_path / "out.txt").exists()          # refused, or kept in a throwaway folder
     r = sb.run([sys.executable, "-c", "import socket; socket.create_connection(('1.1.1.1', 53), 2)"], cwd=ws)
     assert r.code != 0
+
+
+def test_the_sandbox_runs_this_python_from_inside_the_home_folder(tmp_path, monkeypatch):
+    home = Path(sys.prefix).parent
+    if len(home.parts) < 3:
+        pytest.skip("this Python isn't in a folder of its own")
+    monkeypatch.setenv("HOME", str(home))
+    sb = Sandbox(tmp_path, "auto", "")
+    if not sb.confined or sb.kind == "docker":
+        pytest.skip("no sandbox on this machine")
+    r = sb.run([sys.executable, "-c", "import PIL; print(6 * 7)"])
+    assert r.code == 0 and "42" in r.output, r.output
 
 
 def test_settings_round_trip(tmp_path, monkeypatch):
