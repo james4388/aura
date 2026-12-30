@@ -56,7 +56,8 @@ def test_a_job_through_the_page(app, make, tmp_path):
     def until(words, wait=15):
         end = time.monotonic() + wait
         while not p.js("has", words):
-            assert time.monotonic() < end, (words, p.js("view", 20000)["lines"])
+            if time.monotonic() > end:
+                pytest.fail(f"no {words!r} on the page:\n" + "\n".join(p.js("view", 20000)["lines"]) + f"\nwaiting: {a.window.cards}")
             time.sleep(0.05)
 
     def tap(words):
