@@ -127,14 +127,19 @@ def test_a_stop_does_not_wait_for_the_model(make):
 def test_a_line_says_what_is_going_on(make):
     gate, out = threading.Event(), io.StringIO()
     a = make()
-    lab = Lab(a, lambda j, s, k: FakeModel(lambda t: gate.wait(30) and "Done."), model_name="slow", limit=0)
+    lab = Lab(a, lambda j, s, k: FakeModel(lambda t: "Done." if gate.wait(30) else "Nobody said go."), model_name="slow", limit=0)
     lab.explain, w = False, Watch(out, quiet=0.3)
     w.every, lab.say = 0.1, w.say
     settings = next(j for j in lab.jobs if j.name == "settings/practice")
-    threading.Timer(2.6, gate.set).start()
+
+    def go():
+        while "waiting 2 s" not in out.getvalue() and not lab.stopping:
+            time.sleep(0.05)
+        gate.set()
+    threading.Thread(target=go, daemon=True).start()
     with w.over(lab):
         bench.model(lab, [settings], 1)
-    assert re.search(r"\.\.\. 1 of 1, settings/practice: \d s, step 1, waiting 2 s for the model", out.getvalue()), out.getvalue()
+    assert re.search(r"\.\.\. 1 of 1, settings/practice: \d+ s, step 1, waiting 2 s for the model", out.getvalue()), out.getvalue()
     assert not lab.now and lab.longest > 2
     assert [span(x) for x in (5, 65, 3700)] == ["5 s", "1 min 05 s", "1 h 01 min"]
 

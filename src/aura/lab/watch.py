@@ -45,7 +45,8 @@ class Watch:
     def line(self, lab: "Lab") -> str:
         now, said = time.monotonic(), []
         for note, run, since in list(lab.now.values()):
-            wait = now - run.waiting if run.waiting else 0.0
+            began = run.waiting                  # read once: the answer may come at any moment
+            wait = now - began if began else 0.0
             longest = max(lab.longest, run.longest)
             said.append(f"{note}: {span(now - since)}, step {run.steps + 1}" + (f", waiting {span(wait)} for the model" if wait >= 2 else "")
                         + (f" (its longest answer so far took {span(longest)})" if wait >= LONG and longest else ""))
