@@ -158,11 +158,41 @@ class Desktop:
 
     def _tree(self, w: WindowInfo) -> list[tuple[WindowInfo, Node]]:
         """The window, after any open menu or list that floats over it."""
-        try:
-            out = [(p, self.sys.tree(p.window_id)) for p in self.windows() if p.popup and p.pid == w.pid]
-            return [*out, (w, self.sys.tree(w.window_id))]
-        except KeyError:
-            raise ToolError("that window has closed. Look again with desktop_look") from None
+        out = []
+        for p in self.windows():
+            if p.popup and p.pid == w.pid:
+                try:
+                    out.append((p, self.sys.tree(p.window_id)))
+                except KeyError:
+                    pass                             # the menu closed by itself meanwhile
+        return [*out, (w, self._controls(w.window_id))]
+
+    def _find(self, window_id: str) -> WindowInfo | None:
+        """A window Aura knew, as it is now. One that is missing once may only belong to a program too busy to answer, so ask again before calling it closed."""
+        for n in range(6):
+            if (w := next((x for x in self.windows() if x.window_id == window_id), None)) is not None:
+                return w
+            gone = self.sys.closed(window_id)
+            if gone or gone is None and n:
+                return None
+            time.sleep(0.2)
+        return None
+
+    def _lost(self, window_id: str) -> ToolError:
+        if self.sys.closed(window_id) is False:
+            return ToolError("that window is open but can't be seen now: it may be hidden or on another desktop, or its program is busy. Wait a moment, then look again with desktop_look")
+        return ToolError("that window has closed. Look again with desktop_look")
+
+    def _controls(self, window_id: str) -> Node:
+        """What is in a window, with the same patience."""
+        for n in range(4):
+            try:
+                return self.sys.tree(window_id)
+            except KeyError:
+                if n == 3 or self._find(window_id) is None:
+                    break
+                time.sleep(0.15)
+        raise self._lost(window_id) from None
 
     def _ref(self, w: WindowInfo, n: Node, name: str) -> str:
         key = (w.window_id, n.node_id)
@@ -268,10 +298,10 @@ class Desktop:
             only = None
             if part:
                 s = self._known(part)
-                w = next((x for x in self.windows() if x.window_id == s.window), None)
+                w = self._find(s.window)
                 if w is None:
-                    raise ToolError("that window has closed")
-                root = self.sys.tree(w.window_id)
+                    raise self._lost(s.window)
+                root = self._controls(w.window_id)
                 only = root.find(s.node)
                 if only is None:
                     raise ToolError(f"{part} isn't there any more. Look again with desktop_look")
@@ -325,6 +355,8 @@ class Desktop:
         self._done()
         wins = self.windows()
         here = next((w for w in wins if w.window_id == old.window.window_id), None)
+        if here is None and (here := self._find(old.window.window_id)) is not None:
+            wins = self.windows()
         front = next((w for w in wins if w.focused and not w.popup), None)
         fresh = [w for w in wins if w.window_id not in old.windows and not w.popup]
         if here is None or fresh and front in fresh:
@@ -349,11 +381,11 @@ class Desktop:
     def control(self, run: "Run", ref: str) -> tuple[WindowInfo, Node, Node, Seen]:
         """A control as it is right now: its window, itself, the whole tree. Refused when it changed."""
         s = self._known(ref)
-        w = next((x for x in self.windows() if x.window_id == s.window), None)
+        w = self._find(s.window)
         if w is None:
-            raise ToolError("that window has closed. Look again with desktop_look")
+            raise self._lost(s.window)
         self._guard(w)
-        root = self.sys.tree(w.window_id)
+        root = self._controls(w.window_id)
         n = root.find(s.node)
         gone = n is None or n.role is not s.role
         if not gone and n is not None and n.name and " ".join(n.name.split()) != s.name:
@@ -414,7 +446,7 @@ class Desktop:
     def press_risk(self, run: "Run", keys: str) -> tuple[str, set[str], str]:
         w = self.window(run)
         self._guard(w)
-        root = self.sys.tree(w.window_id)
+        root = self._controls(w.window_id)
         f = next((x for x in root.walk() if x.state.focused and not x.children), None)
         near, modal = self.around(w, root, f)
         try:
@@ -446,7 +478,7 @@ class Desktop:
             for w in self.windows():
                 if w.app != target.get("app") or w.minimized:
                     continue
-                self.render(w, root := self.sys.tree(w.window_id))
+                self.render(w, root := self._controls(w.window_id))
                 got = [r for x in root.walk() if (r := self.refs.get((w.window_id, x.node_id))) and x.role.value == target["role"] and self.seen[r].name == target["name"]]
                 if got:
                     k = target.get("nth", 0)
@@ -469,7 +501,7 @@ class Desktop:
         if Action.SCROLL_INTO_VIEW in n.actions and (n.state.offscreen or w.bounds and n.bounds and not w.bounds.contains_point(*n.bounds.center)):
             self.sys.perform(w.window_id, node_id, Action.SCROLL_INTO_VIEW)
         time.sleep(0.08)
-        fresh = self.sys.tree(w.window_id).find(node_id)
+        fresh = self._controls(w.window_id).find(node_id)
         if fresh is None or fresh.bounds is None or fresh.bounds.area == 0:
             raise ToolError("it has no place on the screen to click")
         x, y = fresh.bounds.center

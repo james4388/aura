@@ -302,7 +302,7 @@ class Lab:
         """The trial jobs this lesson, script or skill would come up in, and why there are none."""
         kind, name = item.split(":", 1)
         if kind == "change":
-            jobs = apart().get(name, [])
+            jobs = [j for j in apart().get(name, []) if self._can(j)]
             return jobs, "" if jobs else f"there is no change named {name}"
         born = ""
         if kind == "lesson":

@@ -321,10 +321,12 @@ def test_a_big_folder_is_cut_to_what_changed_last(tmp_path):
     assert t.startswith("sub/\nf21.txt") and "f59.txt" in t and "f20.txt" not in t and "21 more" in t and "hidden" not in t
 
 
-def test_the_tools_alone_do_the_jobs_kept_apart(make):
-    from aura.lab.jobs import apart
-    lab = Lab(make(), limit=0)
-    for j in apart()["look-around"]:
+@pytest.mark.parametrize("change", ["look-around", pytest.param("stale-refs", marks=WEB)])
+def test_the_tools_alone_do_the_jobs_kept_apart(make, change):
+    lab = Lab(make(browser={"path": chrome_path()}), limit=0)
+    jobs, _ = lab.fitting(f"change:{change}")
+    assert jobs
+    for j in jobs:
         assert j not in lab.jobs
         for seed in range(6):
             r = lab.tools_alone(j, seed)
@@ -340,6 +342,13 @@ def test_a_change_is_tried_with_and_without(make):
     assert sides["plain-sum"]["with end"] == sides["plain-sum"]["with n"] > 0 and sides["visits"]["without end"] < sides["visits"]["without n"]
     off = [json.loads(r["data"])["off"] for r in a.store.all("SELECT data FROM lab_runs WHERE side='without'")]
     assert off and all(x == ["look-around"] for x in off) and lab.test("change:nothing")[0] == "untested"
+
+
+@WEB
+def test_a_better_answer_about_an_old_ref_is_tried_with_and_without(make):
+    lab = Lab(make(browser={"path": chrome_path()}), lambda j, s, k: StandIn(f"{j.name}/{s}", luck=0), model_name="stand-in", standin=True, limit=0, workers=4)
+    status, why, t = lab.test("change:stale-refs", max_pairs=20, seed=1)
+    assert status == "kept" and not t.losses, why
 
 
 @WEB

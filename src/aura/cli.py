@@ -294,7 +294,6 @@ PROOF_PAIRS = 12
 def cmd_bench(a: argparse.Namespace) -> int:
     """The tools alone, then a model, on the same jobs."""
     from .lab import bench
-    from .lab.jobs import apart
     from .lab.mine import records
     from .lab.run import Lab, longer
     from .lab.stats import Tally
@@ -310,8 +309,12 @@ def cmd_bench(a: argparse.Namespace) -> int:
         lab = Lab(aura, limit=a.limit or 0, workers=a.workers, say=print, **({"make_model": lambda j, s, k: StandIn(f"{j.name}/{s}"), "model_name": "stand-in", "standin": True} if a.what == "tools" or a.standin else {}))
         lab.explain = True
         jobs = [j for j in lab.jobs if (not a.family or j.family in a.family) and (j.split == a.set or j.mine)]
-        changes = [c for c in CHANGES if a.prove]
-        beside = [j for c, js in apart().items() if c in changes or a.what == "tools" and not a.family for j in js]
+        known = {r["item"]: r["status"] for r in lab.store.all("SELECT item, status FROM verdicts WHERE kind='change' AND model=?", (lab.model_name,))}
+        changes = [c for c in CHANGES if a.prove and known.get(c) not in ("kept", "dropped")]
+        for c, how in known.items() if a.prove else ():
+            if c in CHANGES and c not in changes:
+                print(f"({c} is known already: with this model it {'helps' if how == 'kept' else 'hurts'}.)")
+        beside = [j for c in CHANGES if c in changes or a.what == "tools" and not a.family for j in lab.fitting(f"change:{c}")[0]]
         repeats = a.repeats or (3 if a.what == "tools" else 1)
         print(f"\n{BOLD}1. The tools alone{OFF}, no model. Every job should be right every time.")
         got = bench.tools(lab, jobs, max(repeats, bench.AT_LEAST) if a.what == "bench" else repeats)
@@ -323,11 +326,12 @@ def cmd_bench(a: argparse.Namespace) -> int:
         else:
             lo, hi = bench.cost(lab, main, {j.name: got[j.name] for j in good}, repeats)
             proof = 2 * longer(PROOF_PAIRS, Tally(wins=9)) * len(changes)
-            if changes:
-                more = bench.cost(lab, main, by, proof // len(beside))
+            for c in changes:
+                js = lab.fitting(f"change:{c}")[0]
+                more = bench.cost(lab, main, {j.name: by[j.name] for j in js}, proof // len(changes) // len(js))
                 lo, hi = lo + more[0] * 0.4, hi + more[1]
-            print(f"\n{BOLD}2. {lab.model_name}{OFF}: {len(good)} kinds of job, {len(good) * repeats} runs" + (f", then up to {proof} short ones to see if the newest change to Aura helps" if proof else "")
-                  + "." + (f" That takes {t}." if (t := bench.minutes(lab, [(j, repeats) for j in good] + [(j, proof // len(beside)) for j in beside])) else "") + (" It costs nothing per run." if not hi else
+            print(f"\n{BOLD}2. {lab.model_name}{OFF}: {len(good)} kinds of job, {len(good) * repeats} runs" + (f", then up to {proof} more to see if {'a change' if len(changes) == 1 else 'some changes'} to Aura {'helps' if len(changes) == 1 else 'help'}" if proof else "")
+                  + "." + (f" That takes {t}." if (t := bench.minutes(lab, [(j, repeats) for j in good] + [(j, 2 * longer(PROOF_PAIRS, Tally(wins=9)) // len(js)) for c in changes for js in [lab.fitting(f"change:{c}")[0]] for j in js])) else "") + (" It costs nothing per run." if not hi else
                   f" Likely ${lo:.2f} to ${hi:.2f}. It stops by itself before ${lab.limit:.2f}."))
             if not hi and not a.standin and describe(main)["provider"] not in ("this computer", "own network"):
                 print(f"There is no price for {lab.model_name} in the settings (price_in, price_out), so a spending limit couldn't hold. Nothing was run.")

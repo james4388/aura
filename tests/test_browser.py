@@ -171,7 +171,7 @@ def test_word_of_a_new_tab_that_comes_late(web, site, monkeypatch):
 def test_covered_and_stale_controls_are_refused(web, site):
     t = go(web(), call("browser_open", url=site + "/cover"), lambda t: call("browser_click", ref=ref(t[0].text, "Target")), call("browser_open", url=site + "/two"),
            lambda t: call("browser_click", ref="e77"))
-    assert "covered by" in t[1].text and "isn't on the page" in t[3].text
+    assert "covered by" in t[1].text and "isn't on this page" in t[3].text
 
 
 def test_waits_for_slow_content(web, site):
@@ -211,3 +211,23 @@ def test_two_runs_have_their_own_tabs(web, site):
     a.browser.page(r1).goto(site + "/")
     a.browser.page(r2).goto(site + "/two")
     assert "Tea shop" in a.browser.page(r1).look() and "Second page here" in a.browser.page(r2).look()
+
+
+def test_refs_are_never_used_twice_and_a_stale_one_says_what_to_use(web, site):
+    a = web()
+    t = go(a, call("browser_open", url=site + "/"), call("browser_open", url=site + "/two"), lambda t: call("browser_click", ref=ref(t[0].text, "Second page")), call("browser_click", ref="Second page"), call("browser_open", url=site + "/"),
+           call("browser_click", ref="Second page"), lambda t: call("browser_click", ref=ref(t[0].text, "Second page")))
+    import re
+    one, two, three = (set(re.findall(r"\[(e\d+)\]", t[k].text)) for k in (0, 1, 4))
+    assert one and three and not one & two and not one & three and not two & three
+    old = ref(t[0].text, "Second page")
+    assert not t[2].ok and f'{old} isn\'t on this page. It was link "Second page"' in t[2].text and "where you can use" in t[2].text and "<outside" in t[2].text
+    assert "isn't a ref" in t[3].text and "isn't a ref" in t[5].text and f'Here it is now:' in t[5].text and f'[{ref(t[4].text, "Second page")}] link "Second page"' in t[5].text
+    assert "It was link" in t[6].text and f'Here it is now' in t[6].text
+
+
+def test_the_short_answer_when_that_is_switched_off(web, site):
+    a = web()
+    a.cfg.off = frozenset({"stale-refs"})
+    t = go(a, call("browser_open", url=site + "/"), call("browser_open", url=site + "/two"), lambda t: call("browser_click", ref=ref(t[0].text, "Second page")))
+    assert t[2].text.endswith("isn't on the page any more. Look again with browser_look")

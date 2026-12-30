@@ -12,6 +12,7 @@ import base64
 import difflib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -53,6 +54,9 @@ def find_chrome(given: str = "") -> str:
         if os.path.exists(s):
             return s
     raise ToolError("I found no Chrome, Edge, Brave or Chromium on this computer. Install one, or set browser.path in the settings")
+
+
+_CONTROL = re.compile(r'\[(e\d+)\] ([\w ]+ "[^"]*")')
 
 
 class Browser:
@@ -204,6 +208,8 @@ class Page:
         self.news: list[str] = []                    # things that happened since the model last looked
         self.dialog: dict[str, Any] | None = None    # an alert/confirm/prompt that is open now
         self.lines: list[str] = []                   # the page as the model last saw it
+        self.controls: dict[str, str] = {}           # its refs, and what each one is
+        self.title = ""
         self.url = ""
         self.typed = False
         self._world = 0
@@ -332,7 +338,7 @@ class Page:
         self.settle()
         if self.dialog:
             return self._news()
-        v = self.js("view", size)
+        v = self._view(size)
         self.lines, self.url = v["lines"], v["url"]
         self._tag()
         head = f"{v['title'] or '(no title)'}\n{v['url']}"
@@ -357,7 +363,7 @@ class Page:
         if self.dialog:
             return f"{did}\n{self._news()}"
         before, old_url = self.lines, self.url
-        v = self.js("view", 14_000)
+        v = self._view(14_000)
         if v["url"].split("#")[0] != old_url.split("#")[0] or not before:
             return f"{did} The page changed:\n{self.look()}"
         self.lines, self.url = v["lines"], v["url"]
@@ -372,8 +378,42 @@ class Page:
     def about(self, ref: str) -> dict[str, Any]:
         a = self.js("about", ref)
         if a is None:
-            raise ToolError(f"{ref} isn't on the page any more. Look again with browser_look")
+            raise self._stale(ref)
         return a
+
+    def _view(self, size: int) -> dict[str, Any]:
+        refs = self.run.refs
+        v = self.js("view", size, refs.next)
+        refs.next = max(refs.next, v.get("next") or 1)
+        self.controls = {}
+        for line in v["lines"]:
+            for m in _CONTROL.finditer(line):
+                self.controls[m[1]] = refs.seen[m[1]] = m[2]
+        self.title = v["title"] or v["url"]
+        for ref in self.controls:
+            refs.where[ref] = self.title
+        return v
+
+    def _stale(self, ref: str) -> ToolError:
+        """Why a ref doesn't work, and what can be used instead, so the next step needn't be another look."""
+        if "stale-refs" in self.run.cfg.off:
+            return ToolError(f"{ref} isn't on the page any more. Look again with browser_look")
+        refs = self.run.refs
+        try:
+            self.settle(2)
+            self._view(14_000)
+        except ToolError:
+            return ToolError(f"{ref} isn't on the page any more. Look again with browser_look")
+        what = refs.seen.get(ref)
+        if what is None and not re.fullmatch(r"e\d+", ref):
+            same = [f"[{k}] {v}" for k, v in self.controls.items() if f'"{ref.strip(chr(34)).lower()}"' in v.lower()]
+            said = f"{clip(ref, 60)!r} isn't a ref. A ref is the short code in front of a control, like e12."
+        else:
+            same = [f"[{k}] {v}" for k, v in self.controls.items() if v == what]
+            said = f"{ref} isn't on this page." + (f" It was {what}" + (f" on another page, {clip(refs.where[ref], 80)!r}" if refs.where.get(ref) not in (None, self.title) else "") + "." if what else "")
+        there = same if len(same) == 1 else [f"[{k}] {v}" for k, v in list(self.controls.items())[:30]]
+        lead = "Here it is now:" if len(same) == 1 else f"You are on {clip(self.title, 80)!r}, where you can use:"
+        return ToolError(f"{said} {lead}\n" + self.run.outside(self.url, "\n".join(there) or "(no controls)"))
 
     def find_again(self, target: dict[str, Any]) -> str:
         """The ref of a control described by an earlier run. Waits a little for slow pages."""
@@ -415,7 +455,7 @@ class Page:
         for _ in range(3):
             s = self.js("spot", ref)
             if s.get("gone"):
-                raise ToolError(f"{ref} isn't on the page any more. Look again with browser_look")
+                raise self._stale(ref)
             if "x" in s:
                 break
             time.sleep(0.2)                          # something may still be moving out of the way

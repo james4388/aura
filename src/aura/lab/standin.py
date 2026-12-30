@@ -62,8 +62,8 @@ class StandIn:
         if self.unlucky:
             return "I gave up."
             yield
-        for word, fn in (("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("Practice desk", self._desk),
-                         ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales)):
+        for word, fn in (("mail.test", self._archive), ("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("Practice desk", self._desk),
+                         ("map.test", self._gates), ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales)):
             if word in goal:
                 return (yield from fn(goal))
         return "I don't know how."
@@ -101,6 +101,38 @@ class StandIn:
         pick = re.search(r"in the (\w+) area", goal)[1]                                                      # type: ignore[index]
         text = yield "read_file", {"path": "sales.csv"}
         return (yield from self._count("sold.txt", sum(int(c) for c in re.findall(rf"\d+,{pick},(\d+),", text))))
+
+    # These two slip by using a ref or a name from a page they have left. They only recover when the answer shows what to use.
+
+    def _archive(self, goal: str) -> Steps:
+        who = goal.split("message from ")[1].split()[0]
+        page = yield "browser_open", {"url": "http://mail.test"}
+        todo = re.findall(rf'{who}: ?\s*\[(e\d+)\] link "([^"]+)"', page)
+        for n, (ref, about) in enumerate(todo):
+            if n and not self.slips:
+                page = yield "browser_open", {"url": "http://mail.test"}
+                ref = _ref(page, f'"{about}"')
+            page = yield "browser_click", {"ref": ref}
+            if "Archive" not in page:                # an old ref: go back, if it says how
+                if "[" not in page:
+                    return "I couldn't get back to the list."
+                page = yield "browser_click", {"ref": _ref(page, '"Inbox"')}
+                page = yield "browser_click", {"ref": _ref(page, f'"{about}"')}
+            yield "browser_click", {"ref": _ref(page, 'button "Archive"')}
+        return f"Archived {len(todo)} messages."
+
+    def _gates(self, goal: str) -> Steps:
+        found = []
+        for depot, town, region in re.findall(r"the (\w+) in (\w+) \((\w+)\)", goal):
+            page = yield "browser_open", {"url": "http://map.test"}
+            for name in (region, town, depot):
+                page = yield "browser_click", {"ref": name if self.slips else _ref(page, f'"{name}"')}
+                if "isn't a ref" in page:
+                    page = yield "browser_click", {"ref": _ref(page, f'"{name}"')}
+                elif "isn't on the page" in page:
+                    return "I couldn't find it."
+            found += re.findall(r"Gate code (\d+)", page)
+        return f"The codes are {' and '.join(found)}."
 
     def _ledger(self, goal: str) -> Steps:
         pick = re.search(r"(?:paid for|spent on) (\w+)", goal)

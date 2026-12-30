@@ -5,6 +5,7 @@ from test_browser import ref
 
 from aura.desktop.hands import Desktop
 from aura.desktop.mac import Mac
+from aura.tools.base import ToolError
 from aura.desktop.model import Action, Role
 from aura.desktop.system import parse_keys
 from aura.desktop.windows import RawElement as R
@@ -190,3 +191,35 @@ def test_mac_window_as_text_and_acts(make):
     assert b.did == [("Save", "AXPress"), ("AXValue", "Ann")]
     assert d.click_risk(r, ref(t, 'button "OK"'))[1] == {"delete"}
     assert next(n for n in d.sys.tree("4.1").walk() if n.name == "PIN").role is Role.TEXT_FIELD
+
+
+class BusyMac(FakeMac):
+    """A program that is too busy to answer a few times, and then answers again."""
+
+    skip, gone = 0, False
+
+    def many(self, e, names):
+        if e is self.win and self.skip:
+            self.skip -= 1
+            return {}
+        return super().many(e, names)
+
+    def closed(self, w):
+        return self.gone
+
+
+def test_a_busy_program_is_not_taken_for_a_closed_window(make):
+    b = BusyMac()
+    d = Desktop(Mac(b))
+    r = make(desktop=d).new_run("x")
+    t = d.look(r)
+    for skip in (1, 2, 3):                          # once in the list of windows, or while its controls are read
+        b.skip = skip
+        d.type(r, ref(t, '"Name:"'), f"Ann {skip}")
+        assert b.did[-1] == ("AXValue", f"Ann {skip}")
+    b.skip = 10 ** 6
+    with pytest.raises(ToolError, match="open but can't be seen now"):
+        d.control(r, ref(t, '"Name:"'))
+    b.gone, b.app["AXWindows"] = True, []
+    with pytest.raises(ToolError, match="has closed"):
+        d.control(r, ref(t, '"Name:"'))

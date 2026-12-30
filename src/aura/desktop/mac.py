@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from PIL.Image import Image
 
 MAX_NODES = 3000
+BUSY, GONE = -25204, -25202          # what the Accessibility API says when a program doesn't answer, and when the thing asked about no longer exists
 ATTRS = ("AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXValue", "AXPosition", "AXSize", "AXEnabled", "AXFocused", "AXSelected", "AXExpanded",
          "AXIdentifier", "AXPlaceholderValue", "AXHelp", "AXDisclosing", "AXChildren", "AXVisibleRows", "AXMenuItemMarkChar")
 VERBS = {Action.INVOKE: ("AXPress", "AXConfirm", "AXOpen", "AXPick"), Action.TOGGLE: ("AXPress",), Action.SCROLL_INTO_VIEW: ("AXScrollToVisible",),
@@ -40,6 +41,7 @@ class Mac(System):
         self.ax = backend or AXBackend()
         self._live: dict[str, dict[str, Any]] = {}
         self._tops: dict[str, tuple[Any, Any]] = {}      # window id -> (window, its app)
+        self._ever: dict[str, Any] = {}                  # the same for windows that were open before, to ask about one that is missing
 
     def problem(self) -> str:
         return self.ax.problem()
@@ -59,6 +61,7 @@ class Mac(System):
                     continue
                 wid = f"{pid}.{self.ax.number(w)}"
                 self._tops[wid] = (w, app)
+                self._ever[wid] = w
                 title = str(a.get("AXTitle") or "") or app_name
                 sub = str(a.get("AXSubrole") or "")
                 out.append(WindowInfo(wid, title, app_called(app_name, title), b, focused=pid == front and (main is None or self.ax.same(w, main)),
@@ -66,6 +69,10 @@ class Mac(System):
         order = self.ax.order()
         out.sort(key=lambda w: (w.minimized, not w.focused, order.get(w.window_id, 999)))
         return out
+
+    def closed(self, window_id: str) -> bool | None:
+        w = self._ever.get(window_id)
+        return None if w is None else self.ax.closed(w)
 
     def tree(self, window_id: str) -> Node:
         if window_id not in self._tops:
@@ -318,12 +325,27 @@ class AXBackend:
     def same(a: Any, b: Any) -> bool:
         return a == b
 
+    @staticmethod
+    def _ask(fn: Any, *args: Any) -> tuple[int, Any]:
+        """Ask a program something. A busy one answers -25204 at once; it gets two more chances. One that let the time run out doesn't."""
+        for n in range(3):
+            t0 = time.monotonic()
+            err, v = fn(*args, None)
+            if err != BUSY or time.monotonic() - t0 > 0.5 or n == 2:
+                break
+            time.sleep(0.05)
+        return err, v
+
+    def closed(self, w: Any) -> bool | None:
+        err, _ = self._ask(self.AS.AXUIElementCopyAttributeValue, w, "AXRole")
+        return False if not err or err == BUSY else True if err == GONE else None
+
     def get(self, el: Any, name: str) -> Any:
-        err, v = self.AS.AXUIElementCopyAttributeValue(el, name, None)
+        err, v = self._ask(self.AS.AXUIElementCopyAttributeValue, el, name)
         return None if err else self._plain(v)
 
     def many(self, el: Any, names: tuple[str, ...]) -> dict[str, Any]:
-        err, vals = self.AS.AXUIElementCopyMultipleAttributeValues(el, list(names), 0, None)
+        err, vals = self._ask(self.AS.AXUIElementCopyMultipleAttributeValues, el, list(names), 0)
         if err or vals is None:
             return {}
         return {n: p for n, v in zip(names, vals) if (p := self._plain(v)) is not None}
@@ -359,7 +381,7 @@ class AXBackend:
 
     def do(self, el: Any, verb: str) -> None:
         err = self.AS.AXUIElementPerformAction(el, verb)
-        if err and err != -25204:                    # -25204: no answer yet, as when the press opened a dialog
+        if err and err != BUSY:                    # -25204: no answer yet, as when the press opened a dialog
             raise RuntimeError(f"the app refused ({err})")
 
     def raise_window(self, w: Any, app: Any, pid: int) -> None:

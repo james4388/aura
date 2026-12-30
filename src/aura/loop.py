@@ -54,6 +54,15 @@ class Outcome:
     used_script: str = ""
 
 
+class Refs:
+    """The refs one run was shown, over all its tabs. A number is never used twice."""
+
+    def __init__(self) -> None:
+        self.next = 1
+        self.seen: dict[str, str] = {}
+        self.where: dict[str, str] = {}              # and the page each was on
+
+
 def folder_note(folder: Path, most: int = 40) -> str:
     """What is in a folder, one level deep. When there is a lot, the part that changed last."""
     try:
@@ -92,6 +101,7 @@ class Run:
         self.touched: list[Path] = []
         self.used_skills: set[str] = set()
         self.read_outside = False
+        self.refs = Refs()
         self.acted = False
         self.tags: set[str] = set()
         self.children: dict[str, tuple[Run, threading.Thread, list[Outcome]]] = {}
@@ -545,6 +555,7 @@ class Run:
         self.turns = self.trace.turns()
         rows = self.trace.rows()
         self.steps = sum(1 for r in rows if r["kind"] == "think")
+        self.refs.next = 1 + max((int(n) for t in self.turns for r in t.results for n in re.findall(r"\[e(\d+)\]", r.text)), default=0)      # don't use a number again
         for r in rows:
             if r["kind"] in ("think", "model_call") and r.get("usage"):
                 self.usage.add(Usage(**r["usage"]))

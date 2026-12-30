@@ -37,7 +37,8 @@ and anything the person should know, such as what you could not do or check. Nev
 """
 
 #: Newer ways of working that can be switched off, so the lab can run the same jobs with and without them.
-CHANGES = {"look-around": "it is told what else is in its folder, and not to guess what a mark, code or label means; the second look sees what was never opened"}
+CHANGES = {"look-around": "it is told what else is in its folder, and not to guess what a mark, code or label means; the second look sees what was never opened",
+           "stale-refs": "when it uses a control that isn't there any more, it is told what that was, where it is now, and what it can use instead"}
 
 LOOK_AROUND = """
 - When you don't know for sure what a column, mark, unit, code or label means, don't guess: look at what is around it, such as the \

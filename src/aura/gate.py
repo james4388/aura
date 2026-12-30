@@ -19,7 +19,7 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator, Protocol
+from typing import Iterator, Protocol
 
 MONEY, SEND, DELETE, SIGN_IN, TERMS = "money", "send", "delete", "sign_in", "terms"
 INSTALL, SETTINGS = "install", "settings"

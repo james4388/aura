@@ -60,6 +60,10 @@ class System:
         """Open windows, the front one first."""
         raise NotImplementedError
 
+    def closed(self, window_id: str) -> bool | None:
+        """Whether a window that isn't listed is really gone. None when the system can't tell that from a program too busy to answer."""
+        return None
+
     def tree(self, window_id: str) -> Node:
         raise NotImplementedError
 

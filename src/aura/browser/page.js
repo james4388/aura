@@ -160,13 +160,14 @@
 
   globalThis.__aura = {
     state: () => ({ ready: document.readyState, changes, quiet: performance.now() - lastChange, url: location.href }),
-    view: (max) => {
+    view: (max, from) => {
+      next = Math.max(next, from || 1);           // refs go on counting from page to page, so an old one can never mean something else
       const d = openDialog();
-      if (d) return { title: document.title, url: location.href, lines: ['A dialog is open over the page:', ...walk(d, 0)], cut: false };
+      if (d) return { title: document.title, url: location.href, lines: ['A dialog is open over the page:', ...walk(d, 0)], cut: false, next };
       let lines = document.body ? walk(document.body, 0) : [], cut = false;
       if (lines.join('\n').length > max) { cut = true; lines = walk(document.body, innerHeight * 0.75); }
       const el = document.scrollingElement || document.documentElement;
-      return { title: document.title, url: location.href, lines, cut, at: Math.round(100 * (el.scrollTop + innerHeight) / Math.max(el.scrollHeight, 1)) };
+      return { title: document.title, url: location.href, lines, cut, next, at: Math.round(100 * (el.scrollTop + innerHeight) / Math.max(el.scrollHeight, 1)) };
     },
     text: () => squash(document.title) + '\n' + ((document.querySelector('main,article,[role=main]') || document.body || {}).innerText || ''),
     has: (s) => (document.body ? document.body.innerText : '').toLowerCase().includes(s.toLowerCase()),

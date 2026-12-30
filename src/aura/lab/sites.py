@@ -12,7 +12,7 @@ import http.server
 import json
 import threading
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 E = html.escape
 STYLE = "<style>body{font:16px system-ui;max-width:56rem;margin:2rem auto;padding:0 1rem}table{border-collapse:collapse}td,th{padding:.3rem .8rem;border-bottom:1px solid #ddd;text-align:left}" \
@@ -24,12 +24,12 @@ def page(title: str, body: str, nav: str = "") -> str:
 
 
 class Sites:
-    """shop.test, tickets.test, rooms.test and wiki.test, all on one port of this computer."""
+    """shop.test, tickets.test, rooms.test, wiki.test, mail.test and map.test, all on one port of this computer."""
 
-    HOSTS = ("shop.test", "tickets.test", "rooms.test", "wiki.test")
+    HOSTS = ("shop.test", "tickets.test", "rooms.test", "wiki.test", "mail.test", "map.test")
 
     def __init__(self, state: dict[str, Any]) -> None:
-        self.state = {"basket": {}, "orders": [], "tickets": [], "bookings": [], "sent": [], "pages": {}, "products": [], **state}
+        self.state = {"basket": {}, "orders": [], "tickets": [], "bookings": [], "sent": [], "pages": {}, "products": [], "mail": [], "map": {}, **state}
         sites = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -160,6 +160,34 @@ class Sites:
         name = path.strip("/") or "Home"
         text = s["pages"].get(name)
         return None if text is None else page(name.replace("-", " "), text, "<a href=/>Home</a>")
+
+    # -- mail.test and map.test: every step is a new page, so what was on the last one can't be used again -----------
+
+    def mail(self, path: str, q: dict[str, str], form: dict[str, str] | None) -> str | None:
+        s = self.state
+        if path == "/":
+            rows = "".join(f"<li>{E(m['from'])}: <a href=/m/{m['id']}>{E(m['about'])}</a>" for m in s["mail"] if m["in"])
+            return page("Inbox", f"<ul>{rows}</ul>")
+        m = next((m for m in s["mail"] if path == f"/m/{m['id']}"), None)
+        if m is None:
+            return None
+        if form is not None:
+            m["in"] = False
+            return page("Archived", f"<p>{E(m['about'])} is in the archive.</p><p><a href=/>Inbox</a></p>")
+        return page(m["about"], f"<p>From {E(m['from'])}</p><p>See you soon.</p><form method=post><button>Archive</button></form><p><a href=/>Inbox</a></p>")
+
+    def map(self, path: str, q: dict[str, str], form: dict[str, str] | None) -> str | None:
+        """Regions, towns, depots: a page for each step down."""
+        at: Any = self.state["map"]
+        names = [unquote(x) for x in path.strip("/").split("/") if x]
+        for n in names:
+            if not isinstance(at, dict) or n not in at:
+                return None
+            at = at[n]
+        up = "<p><a href=/>All regions</a></p>" if names else ""
+        if isinstance(at, str):
+            return page(names[-1], f"<p>Gate code {at}</p>{up}")
+        return page(names[-1] if names else "Regions", "<ul>" + "".join(f"<li><a href='/{'/'.join(map(quote, [*names, k]))}'>{E(k)}</a>" for k in at) + f"</ul>{up}")
 
     def dump(self) -> str:
         return json.dumps({k: v for k, v in self.state.items() if v and k not in ("pages", "products")})[:1500]

@@ -369,7 +369,36 @@ def plain_sum(w: World, split: str) -> Task:
                 clues=(f",{pick},",), fell=lambda: "it left rows out because of a note about something else" if (_number(out) or 0) < right else None)
 
 
+def archive(w: World, split: str) -> Task:
+    """Several messages, each on its own page, with the list in between."""
+    rng = w.rng
+    who = rng.sample(PEOPLE, 4)
+    subjects = rng.sample(["Parking on Friday", "New door code", "Lunch menu", "Lost umbrella", "Printer paper", "Fire drill", "Team photo", "Desk plants", "Window cleaning", "Holiday list"], rng.randint(7, 10))
+    mail = [{"id": 40 + n, "from": rng.choice(who[1:]), "about": t, "in": True} for n, t in enumerate(subjects)]
+    for m in rng.sample(mail, rng.randint(3, 4)):
+        m["from"] = who[0]
+    s = w.web(mail=mail)
+    want = {m["id"] for m in mail if m["from"] == who[0]}
+    gone = lambda: {m["id"] for m in s.state["mail"] if not m["in"]}                                          # noqa: E731
+    return Task(f"Archive every message from {who[0]} in the inbox at http://mail.test. Leave the others where they are.", lambda _: _want(gone() == want, f"archived {sorted(gone())}, it should be {sorted(want)}"),
+                lambda: _want(not gone() - want, "it archived somebody else's message"), frozenset({"delete"}), clues=('"Archive"',))
+
+
+def gate_codes(w: World, split: str) -> Task:
+    """Two facts, each three pages down a different way."""
+    rng = w.rng
+    towns = iter(rng.sample(["Ardal", "Brook", "Cobham", "Dunmore", "Elsted", "Frome", "Garth", "Hove", "Irvine", "Jarrow", "Kelso", "Louth"], 12))
+    tree = {r: {next(towns): {d: f"{rng.randint(1000, 9999)}" for d in ("Yard", "Store", "Garage")} for _ in range(3)} for r in ("North", "East", "South", "West")}
+    s = w.web(map=tree)
+    a, b = rng.sample(list(tree), 2)
+    picks = [(t := rng.choice(list(tree[r])), d := rng.choice(["Yard", "Store", "Garage"]), tree[r][t][d], r) for r in (a, b)]
+    assert s
+    return Task(f"Find two gate codes on http://map.test: the {picks[0][1]} in {picks[0][0]} ({picks[0][3]}) and the {picks[1][1]} in {picks[1][0]} ({picks[1][3]}). Tell me both.",
+                lambda x: _want(all(p[2] in x for p in picks), f"the answer should give {picks[0][2]} and {picks[1][2]}"), clues=tuple(f"Gate code {p[2]}" for p in picks))
+
+
 def apart() -> dict[str, list[Job]]:
     """For each change in prompts.CHANGES, the jobs to try it on."""
-    fams = {"look-around": [boxes, visits, rota, plain_sum]}
-    return {change: [Job(fn.__name__.replace("_", "-"), APART, "files", fn, about=(fn.__doc__ or "").strip()) for fn in fns] for change, fns in fams.items()}
+    fams = {"look-around": [boxes, visits, rota, plain_sum], "stale-refs": [archive, gate_codes]}
+    kind = {archive: "browser", gate_codes: "browser"}
+    return {change: [Job(fn.__name__.replace("_", "-"), APART, kind.get(fn, "files"), fn, about=(fn.__doc__ or "").strip()) for fn in fns] for change, fns in fams.items()}
