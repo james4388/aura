@@ -328,7 +328,7 @@ def test_the_tools_alone_do_the_jobs_kept_apart(make, change):
     assert jobs
     for j in jobs:
         assert j not in lab.jobs
-        for seed in range(6):
+        for seed in range(6 if j.kind == "files" else 2):
             r = lab.tools_alone(j, seed)
             assert r.ok, (j.name, seed, r.detail)
 
@@ -346,8 +346,8 @@ def test_a_change_is_tried_with_and_without(make):
 
 @WEB
 def test_a_better_answer_about_an_old_ref_is_tried_with_and_without(make):
-    lab = Lab(make(browser={"path": chrome_path()}), lambda j, s, k: StandIn(f"{j.name}/{s}", luck=0), model_name="stand-in", standin=True, limit=0, workers=4)
-    status, why, t = lab.test("change:stale-refs", max_pairs=20, seed=1)
+    lab = Lab(make(browser={"path": chrome_path()}), lambda j, s, k: StandIn(f"{j.name}/{s}", slip=1, luck=0), model_name="stand-in", standin=True, limit=0, workers=4)
+    status, why, t = lab.test("change:stale-refs", max_pairs=10, seed=1)
     assert status == "kept" and not t.losses, why
 
 

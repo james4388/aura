@@ -44,7 +44,9 @@ Your own jobs keep the same.
 
 When a failure is Aura's fault, the fix is a guess as well, however sensible it sounds. So such a change can be switched off, and `aura lab bench --prove` runs jobs with it and without it, on the same seeds, by the same rules as a lesson. Those jobs are kept apart: they are never the ones that led to the change, and one of them has nothing to find, to see that the change does no harm there.
 
-The one there is now is `look-around`. Aura tells the model what else is in its folder, and to find out what a mark, unit or label means instead of guessing. The second look also sees which files were never opened. `off = ["look-around"]` in the settings switches it off.
+There are two now. With `look-around`, Aura tells the model what else is in its folder, and to find out what a mark, unit or label means instead of guessing. The second look also sees which files were never opened. With `stale-refs`, a control that is no longer on the page gets an answer that says what it was, where it is now, or what can be used instead, where it used to say only that it was gone.
+
+`off = ["look-around"]` in the settings switches one off. A change that a model's runs have settled isn't tried again with that model.
 
 With `--report`, the bench also writes a zip with the full record of every run of that model, without names, folders or addresses, for someone else to read.
 

@@ -59,7 +59,7 @@ Files it changes are copied to `~/.aura/backups` first. Settings are in `~/.aura
 ```bash
 aura lab tools           # every practice job with the tools alone, no model: should be right every time
 aura lab bench           # the same jobs with your model, after the tools passed
-aura lab bench --prove   # and then other jobs, with and without the newest change to Aura itself
+aura lab bench --prove   # and then other jobs, with and without the newest changes to Aura itself
 aura lab compare         # all the models and versions you ran, side by side, on the jobs they share
 aura lab selftest        # does the lab itself work? No model needed
 aura lab practice        # do practice jobs and collect lessons
@@ -83,7 +83,7 @@ With a paid model it first says what it may cost, waits for your yes, and stops 
 | On a Mac, for real | A clean Mac that GitHub lends out: the same, with TextEdit, and the wall around commands. On a MacBook with an M1 chip in daily use, all 14 parts of the test script below |
 | With made-up systems only | The Docker wall that Windows uses. Without Docker running, Windows has no wall, so Aura asks before each command |
 | With the tools alone, no model | All ten kinds of practice job on GitHub's Windows PC and Mac, right in 50 of 50 runs on each. On Linux, the eight kinds that don't need a desktop app |
-| With a real model | One local model, Gemma 4 31B (4-bit, in Ollama on another computer), from a MacBook, once through the ten kinds of job: 8 of 10 right, at no cost, about a minute each. It said both wrong ones were done. One was partly the practice page's fault, for a badly named field, which is fixed. In the other it never opened the file that explains the data, and Aura hadn't told it the file was there. It does now, but **whether that helps a real model is not proven yet**. One run of each is too few to say how good a model is |
+| With a real model | Two local models. Gemma 4 31B (4-bit, in Ollama on another computer), from a MacBook, five times through the ten kinds of job: 39 of 50 right, about a minute each. The small Gemma 4 E4B got 27 of 45. Both were wrong every time in the job where another file explains the data; Aura hadn't told them that file was there. It does now, and says more when a model uses a button from a page it has left. **Whether those two changes help a real model is not proven yet.** Those runs had no second look at finished work, and 25 of the 29 wrong ones were called done |
 | With a stand-in program only | Lessons, scores, and saying whose fault a failure was, tried with faults planted on purpose |
 
 To try it on a computer without installing anything, and get a report you can send back:
