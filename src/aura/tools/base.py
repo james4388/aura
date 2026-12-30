@@ -1,0 +1,123 @@
+"""What a tool is, and what every tool can reach."""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable
+
+from ..models import Image, ToolSpec
+
+if TYPE_CHECKING:
+    from ..loop import Run
+
+
+class ToolError(Exception):
+    """A step that didn't work. The message goes to the model, so it says what to do next."""
+
+
+@dataclass
+class Out:
+    """A tool's answer."""
+
+    text: str
+    images: list[Image] = field(default_factory=list)
+    #: How to find the thing this step touched again on a later run (role, name, nearby label).
+    #: Refs change between runs; these don't.
+    target: dict[str, Any] | None = None
+
+
+@dataclass
+class Tool:
+    name: str
+    description: str
+    params: dict[str, Any]                       # JSON schema properties
+    fn: Callable[..., Any]                       # fn(run, **args) -> str | Out
+    required: list[str] = field(default_factory=list)
+    #: reads only: may run beside other reads, and is left out of saved scripts
+    reads: bool = False
+    #: "ui" steps stop the rest of their batch when one fails
+    group: str = ""
+    #: args -> (what it will do, risks, details)
+    risk: Callable[["Run", dict[str, Any]], tuple[str, set[str], str]] | None = None
+
+    def spec(self) -> ToolSpec:
+        return ToolSpec(self.name, self.description, {
+            "type": "object", "properties": self.params, "required": self.required, "additionalProperties": False})
+
+
+S, I, B = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
+
+
+def s(text: str, **kw: Any) -> dict[str, Any]:
+    return {"type": "string", "description": text, **kw}
+
+
+def i(text: str) -> dict[str, Any]:
+    return {"type": "integer", "description": text}
+
+
+def b(text: str) -> dict[str, Any]:
+    return {"type": "boolean", "description": text}
+
+
+_TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "array": list, "object": dict}
+
+
+def fix_args(tool: Tool, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """Check arguments against the schema, forgiving the slips small models make ("5" for 5)."""
+    out: dict[str, Any] = {}
+    for k, v in args.items():
+        p = tool.params.get(k)
+        if p is None:
+            return args, f"{tool.name} has no argument {k!r}. It takes: {', '.join(tool.params) or 'nothing'}"
+        if v is None:
+            continue
+        want = p.get("type")
+        if want in ("integer", "number") and isinstance(v, str):
+            try:
+                v = int(v) if want == "integer" else float(v)
+            except ValueError:
+                pass
+        elif want == "integer" and isinstance(v, float) and v.is_integer():
+            v = int(v)
+        elif want == "boolean" and isinstance(v, str) and v.lower() in ("true", "false"):
+            v = v.lower() == "true"
+        elif want == "string" and isinstance(v, (int, float)) and not isinstance(v, bool):
+            v = str(v)
+        elif want == "array" and isinstance(v, str):
+            v = [v]
+        if want and (not isinstance(v, _TYPES[want]) or (want in ("integer", "number") and isinstance(v, bool))):
+            return args, f"{k!r} must be {want}, not {type(v).__name__}"
+        if "enum" in p and v not in p["enum"]:
+            return args, f"{k!r} must be one of: {', '.join(map(str, p['enum']))}"
+        out[k] = v
+    missing = [r for r in tool.required if r not in out]
+    if missing:
+        return args, f"{tool.name} also needs: {', '.join(missing)}"
+    return out, ""
+
+
+def clip(text: str, limit: int = 12_000, *, saved: str = "") -> str:
+    """Keep the start and the end, and say what was left out."""
+    if len(text) <= limit:
+        return text
+    head, tail = text[: limit * 2 // 3], text[-limit // 3:]
+    where = f" The whole text is in {saved}." if saved else ""
+    return f"{head}\n\n[... {len(text) - len(head) - len(tail):,} characters left out.{where}]\n\n{tail}"
+
+
+class Shared:
+    """Things one run tree shares: the desktop can only have one driver at a time."""
+
+    def __init__(self) -> None:
+        self.desktop_lock = threading.RLock()
+        self.desktop_owner = ""
+
+
+def rel(path: Path, root: Path) -> str:
+    try:
+        return path.relative_to(root).as_posix() or "."
+    except ValueError:
+        return str(path)

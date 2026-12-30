@@ -1,0 +1,241 @@
+"""The gate: plain code that decides which steps may go ahead and which need the person.
+
+The model never grades its own risk. A step is judged by what it lands on (the
+button's name, the command, the folder) and where (a page with a total, a
+"delete?" dialog). Lessons, skills, pages and settings can't lower the kinds in
+``ALWAYS_ASK``.
+
+These are rules over labels, so a page built to fool them can. Two backstops:
+Aura never types into a password box, and commands run without a sandbox always
+ask.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterator, Protocol
+
+MONEY, SEND, DELETE, SIGN_IN, TERMS = "money", "send", "delete", "sign_in", "terms"
+INSTALL, SETTINGS = "install", "settings"
+READ_OUTSIDE, WRITE_OUTSIDE, COMMAND, NETWORK = "read_outside", "write_outside", "command", "network"
+PAGE_CODE, BLIND, ADDON, SKILL = "page_code", "blind_click", "add_on", "skill"
+
+#: These always need the person, every time. No setting changes that.
+ALWAYS_ASK = frozenset({MONEY, SEND, DELETE, SIGN_IN, TERMS, INSTALL, SETTINGS})
+
+WORDS = {
+    MONEY: "spends money", SEND: "sends or posts something as you", DELETE: "deletes, overwrites or cancels something",
+    SIGN_IN: "signs in, opens an account or grants access", TERMS: "accepts terms for you",
+    INSTALL: "installs or removes software", SETTINGS: "changes settings",
+    READ_OUTSIDE: "reads outside the folders you gave me", WRITE_OUTSIDE: "writes outside the folders you gave me",
+    COMMAND: "runs a command with no sandbox around it", NETWORK: "lets a command use the internet",
+    PAGE_CODE: "runs its own code in the page", BLIND: "clicks a spot I can't put a name to",
+    "local_site": "opens a page inside your own network",
+    ADDON: "uses a tool add-on that can change things", SKILL: "saves a skill for later runs",
+}
+
+_I = re.IGNORECASE
+
+#: What a button's name says it does. English first, then the most common words in a few other languages.
+_BUTTON = {
+    MONEY: re.compile(
+        r"\b(buy|pay|purchase|place (your |my )?(order|bid)|order now|complete (order|purchase|booking)|confirm (order|payment|"
+        r"purchase|booking)|book now|reserve|subscribe|start (my |your )?(free )?trial|upgrade( plan| now)?|donate|transfer|"
+        r"send money|withdraw|deposit|top up|tip|one-click|1-click)\b"
+        r"|mua ngay|thanh toán|đặt hàng|chuyển tiền|購入|支払|注文|구매|결제|주문|comprar|pagar|acheter|payer|kaufen|bezahlen", _I),
+    SEND: re.compile(
+        r"^(send|post|publish|tweet|share( now)?|invite|submit (review|comment|reply|post)|reply all)\b|\b(send|publish|post) "
+        r"(now|message|email|mail|invite|reply|comment)\b"
+        r"|^gửi|^đăng|送信|投稿|보내기|게시|^enviar|^publicar|^envoyer|^publier|^senden|^veröffentlichen", _I),
+    DELETE: re.compile(
+        r"\b(delete|erase|discard|wipe|empty (trash|bin|recycle)|move to (trash|bin)|overwrite|replace|deactivate|"
+        r"close account|cancel (my |your |the )?(order|subscription|booking|reservation|membership|plan|appointment))\b|^remove\b|"
+        r"^unsubscribe|xóa|xoá|hủy (đơn|đặt)|削除|삭제|^eliminar|^borrar|^supprimer|^löschen", _I),
+    SIGN_IN: re.compile(
+        r"\b(sign ?in|log ?in|log ?on|sign ?up|register|create (an |my |your )?account|continue with \w+|authorize|authorise|"
+        r"allow access|grant access)\b|đăng nhập|đăng ký|ログイン|로그인|회원가입", _I),
+    TERMS: re.compile(r"\b(i agree|agree (and|&) |i accept|accept (the )?(terms|agreement)|agree to)\b|đồng ý với|同意|동의", _I),
+    INSTALL: re.compile(r"\b(install|uninstall|update now|upgrade now|restart now)\b|cài đặt ngay|gỡ cài", _I),
+}
+_COMMIT = re.compile(r"^(continue|next|ok|okay|confirm|yes|submit|done|proceed|agree|accept|finish|apply|save|tiếp tục|xác nhận|có)\b", _I)
+_MONEY_AROUND = re.compile(r"\b(card number|cvc|cvv|payment method|order total|total due|amount due|pay with|billing address)\b"
+                           r"|số thẻ|tổng cộng", _I)
+_DELETE_AROUND = re.compile(r"\b(delete|permanently|already exists|replace it|overwrite|can.?t be undone|cannot be undone|discard)\b|xóa", _I)
+_SETTINGS_APPS = re.compile(r"\b(settings|control panel|system preferences|system settings|registry editor)\b", _I)
+_MAIL_APPS = re.compile(r"\b(mail|outlook|messages|slack|teams|gmail|telegram|whatsapp|signal|zalo|messenger|discord)\b", _I)
+
+#: Commands that reach further than their folder, sandbox or not.
+_COMMANDS = {
+    SEND: re.compile(r"\bgit\s+push\b|\bgh\s+(pr|issue|release|gist|repo)\s+(create|comment|merge|edit)|\b(npm|twine|cargo|docker)\s+"
+                     r"(publish|upload|push)\b|\b(sendmail|mutt|mailx?)\b|curl\b.*(-X\s*(POST|PUT|PATCH|DELETE)|--data|-d\s|-F\s|-T\s)|"
+                     r"Invoke-(RestMethod|WebRequest)\b.*-Method\s+(POST|PUT|PATCH|DELETE)|Send-MailMessage", _I),
+    DELETE: re.compile(r"\brm\s|\brmdir\b|\bunlink\b|\bshred\b|\bfind\b.*-delete|\bgit\s+(reset\s+--hard|clean|push\s+.*(-f|--force))|"
+                       r"\bdel\s|\berase\s|Remove-Item|Clear-(Content|RecycleBin)|\btruncate\b|\bdd\s|\bmkfs|\bformat\s+[a-z]:|"
+                       r"\bdiskpart\b|\bdrop\s+(table|database)\b", _I),
+    INSTALL: re.compile(r"\b(pip3?|uv|npm|pnpm|yarn|brew|winget|choco|scoop|apt(-get)?|dnf|cargo|go|gem)\s+(\S+\s+)?"
+                        r"(install|add|uninstall|remove|upgrade)\b|\bmsiexec\b|\bsoftwareupdate\b|(curl|wget|iwr|irm)\b.*\|\s*"
+                        r"(sudo\s+)?(ba|z)?sh\b|\|\s*iex\b", _I),
+    SETTINGS: re.compile(r"\bsudo\b|\brunas\b|\breg\s+(add|delete)\b|\bdefaults\s+write\b|\blaunchctl\b|\bsystemctl\b|\bschtasks\b|"
+                         r"\bcrontab\b|\bchmod\s+-R\b|\bchown\b|\bnetsh\b|\bcsrutil\b|\bshutdown\b|\breboot\b|Set-ExecutionPolicy|"
+                         r"\btccutil\b|\bsc\s+(create|delete|config)\b", _I),
+}
+
+
+def button_risks(name: str, around: str = "", *, role: str = "button", app: str = "", modal: bool = False) -> set[str]:
+    """What pressing this control would do, from its name and what surrounds it."""
+    name, risks = " ".join((name or "").split()), set()
+    for kind, pat in _BUTTON.items():
+        if pat.search(name):
+            risks.add(kind)
+    if role in ("link", "tab", "menu_item", "tree_item", "list_item") and len(name) > 30:
+        risks -= {MONEY, SEND, DELETE, INSTALL}      # a headline or a search result, not a button
+    if role == "link":
+        risks -= {MONEY, SEND, SIGN_IN} if not re.fullmatch(r"(buy|pay|order|send|post|publish).{0,12}", name, _I) else set()
+    if _COMMIT.search(name) or not name and role == "button":
+        if _MONEY_AROUND.search(around):
+            risks.add(MONEY)
+        if modal and _DELETE_AROUND.search(around):
+            risks.add(DELETE)
+    if role in ("checkbox", "radio", "slider", "combobox", "button") and _SETTINGS_APPS.search(app) and role != "link":
+        risks.add(SETTINGS)
+    return risks
+
+
+def key_risks(keys: str, default_button: str = "", around: str = "", *, app: str = "", modal: bool = False) -> set[str]:
+    """What pressing a key would do. Enter counts as pressing the form's own button."""
+    k = keys.lower().replace(" ", "").replace("return", "enter").replace("control", "ctrl").replace("command", "cmd")
+    if k in ("ctrl+enter", "cmd+enter", "alt+s", "cmd+shift+d") and (_MAIL_APPS.search(app) or not app):
+        return {SEND}
+    if k == "enter":
+        if _MAIL_APPS.search(app) and not default_button:
+            return {SEND}
+        return button_risks(default_button, around, app=app, modal=modal) if default_button else set()
+    if k in ("delete", "shift+delete", "cmd+backspace", "cmd+delete") and app and not _MAIL_APPS.search(app):
+        return {DELETE} if re.search(r"finder|explorer|photos|files", app, _I) else set()
+    return {DELETE} if k in ("delete", "shift+delete", "cmd+backspace") and _MAIL_APPS.search(app) else set()
+
+
+def command_risks(command: str, *, confined: bool, network: bool) -> set[str]:
+    """Inside a sandbox only what leaves it matters; outside, everything does."""
+    found = {k for k, pat in _COMMANDS.items() if pat.search(command)}
+    if confined:
+        risks = {NETWORK} if network else set()
+        if network:
+            risks |= found & {SEND}
+        return risks
+    return found | {COMMAND}
+
+
+# ---- the person -------------------------------------------------------------------------------
+
+
+@dataclass
+class Approval:
+    """One card: what Aura wants to do, and why it asks."""
+
+    run: str
+    tool: str
+    summary: str
+    risks: list[str]
+    details: str = ""
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
+
+    @property
+    def can_remember(self) -> bool:
+        """Whether "yes, and don't ask again in this run" may be offered."""
+        return not set(self.risks) & ALWAYS_ASK
+
+    def why(self) -> str:
+        return "; ".join(WORDS.get(r, r) for r in self.risks)
+
+
+@dataclass
+class Decision:
+    ok: bool
+    note: str = ""
+    remember: bool = False
+    by: str = "you"
+
+
+class Person(Protocol):
+    def approve(self, a: Approval) -> Decision: ...
+    def ask(self, run: str, question: str, options: list[str]) -> str: ...
+
+
+class Away:
+    """Nobody is there: every risky step is refused, every question goes unanswered."""
+
+    def approve(self, a: Approval) -> Decision:
+        return Decision(False, "nobody is here to approve this", by="nobody")
+
+    def ask(self, run: str, question: str, options: list[str]) -> str:
+        return ""
+
+
+class Denied(Exception):
+    """The person (or the lack of one) said no."""
+
+
+class Gate:
+    """One per run tree: sub-agents share their parent's gate, so a yes is asked for once."""
+
+    #: Cards open right now, in every run. While one is, nothing of Aura's touches the mouse or keyboard,
+    #: so no helper can press its own "yes".
+    open_cards = 0
+    _count = threading.Lock()
+
+    def __init__(self, person: Person, policy: dict[str, str] | None = None) -> None:
+        self.person = person
+        self.policy = policy or {}
+        self.asked = 0
+        self._remembered: set[tuple[str, str]] = set()
+        self._lock = threading.Lock()        # one card at a time
+
+    @staticmethod
+    @contextmanager
+    def waiting() -> Iterator[None]:
+        with Gate._count:
+            Gate.open_cards += 1
+        try:
+            yield
+        finally:
+            with Gate._count:
+                Gate.open_cards -= 1
+
+    def ask(self, run: str, question: str, options: list[str]) -> str:
+        self.asked += 1
+        with Gate.waiting():
+            return self.person.ask(run, question, options)
+
+    def check(self, run: str, tool: str, summary: str, risks: set[str], details: str = "") -> Decision | None:
+        """Let the step through (None or the person's yes) or raise ``Denied``."""
+        open_risks = []
+        for r in sorted(risks):
+            rule = self.policy.get(r, "ask")
+            if rule == "deny":
+                raise Denied(f"your settings don't allow a step that {WORDS.get(r, r)}")
+            if r in ALWAYS_ASK or (rule != "allow" and (tool, r) not in self._remembered):
+                open_risks.append(r)
+        if not open_risks:
+            return None
+        a = Approval(run, tool, summary, open_risks, details)
+        with self._lock:
+            self.asked += 1
+            with Gate.waiting():
+                d = self.person.approve(a)
+        if not d.ok:
+            raise Denied(d.note or "the person said no")
+        if d.remember and a.can_remember:
+            self._remembered |= {(tool, r) for r in open_risks}
+        return d
+
+
+def inside(path: Path, folders: list[Path]) -> bool:
+    """Whether a path, with every link followed, is in one of these folders."""
+    p = path.resolve()
+    return any(p == f or f in p.parents for f in (x.resolve() for x in folders))

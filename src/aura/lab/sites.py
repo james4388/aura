@@ -1,0 +1,165 @@
+"""Four small websites to practise on. Each run gets its own copy, so every run starts from the same state.
+
+They behave like real sites do, quirks included: a basket that ignores an item
+with no size, a form with its own idea of a date. A quirk is always shown on the
+page somewhere, so a careful worker can get every job right without a lesson.
+"""
+
+from __future__ import annotations
+
+import html
+import http.server
+import json
+import threading
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+E = html.escape
+STYLE = "<style>body{font:16px system-ui;max-width:56rem;margin:2rem auto;padding:0 1rem}table{border-collapse:collapse}td,th{padding:.3rem .8rem;border-bottom:1px solid #ddd;text-align:left}" \
+        ".note{color:#777;font-size:.85em}nav a{margin-right:1rem}</style>"
+
+
+def page(title: str, body: str, nav: str = "") -> str:
+    return f"<!doctype html><meta charset=utf-8><title>{E(title)}</title>{STYLE}<nav>{nav}</nav><h1>{E(title)}</h1>{body}"
+
+
+class Sites:
+    """shop.test, tickets.test, rooms.test and wiki.test, all on one port of this computer."""
+
+    HOSTS = ("shop.test", "tickets.test", "rooms.test", "wiki.test")
+
+    def __init__(self, state: dict[str, Any]) -> None:
+        self.state = {"basket": {}, "orders": [], "tickets": [], "bookings": [], "sent": [], "pages": {}, "products": [], **state}
+        sites = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self) -> None:
+                self.go({})
+
+            def do_POST(self) -> None:
+                size = int(self.headers.get("Content-Length") or 0)
+                self.go({k: v[0] for k, v in parse_qs(self.rfile.read(size).decode(), keep_blank_values=True).items()})
+
+            def go(self, form: dict[str, str]) -> None:
+                u = urlsplit(self.path)
+                host = (self.headers.get("Host") or "").split(":")[0]
+                q = {k: v[0] for k, v in parse_qs(u.query).items()}
+                fn = getattr(sites, host.split(".")[0], None) if host in Sites.HOSTS else None
+                got = fn(u.path, q, form if self.command == "POST" else None) if fn else None
+                code, body, where = (404, page("Not found", ""), "") if got is None else (303, "", got[1:]) if got.startswith(">") else (200, got, "")
+                data = body.encode()
+                self.send_response(code)
+                if where:
+                    self.send_header("Location", where)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *a: Any) -> None:
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, name="aura-practice-sites", daemon=True).start()
+
+    @property
+    def chrome_args(self) -> list[str]:
+        """Makes Aura's browser find these names on this computer, whatever port they got."""
+        return ["--host-resolver-rules=" + ",".join(f"MAP {h} 127.0.0.1:{self.server.server_port}" for h in self.HOSTS)]
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+    # -- shop.test: an item without a size isn't added --------------------------------------------
+
+    def shop(self, path: str, q: dict[str, str], form: dict[str, str] | None) -> str | None:
+        s, nav = self.state, f"<a href=/>Shop</a><a href=/basket>Basket ({sum(self.state['basket'].values())})</a>"
+        if path == "/":
+            find = q.get("q", "").lower()
+            rows = "".join(f"<tr><td><a href=/tea/{n}>{E(p)}</a>" for n, p in enumerate(s["products"]) if find in p.lower())
+            return page("Harbor Tea", f"<form>Search <input name=q aria-label=Search value='{E(find)}'> <button>Search</button></form><table>{rows}</table>", nav)
+        if path.startswith("/tea/"):
+            n = int(path.split("/")[-1])
+            name, said = s["products"][n], ""
+            if form is not None:
+                if form.get("size"):
+                    key = f"{name} / {form['size']}"
+                    s["basket"][key] = s["basket"].get(key, 0) + max(1, int(form.get("many") or 1))
+                    return ">/basket"
+                said = "<p class=note>Choose a size to continue.</p>"
+            return page(name, f"<p>Loose leaf, from $9.</p><form method=post><label>How many <input name=many type=number value=1></label> "
+                              f"<label>Size <select name=size><option value=''>Choose<option>50 g<option>100 g<option>250 g</select></label> <button>Add to basket</button></form>{said}", nav)
+        if path == "/basket":
+            if form is not None:
+                key = form.get("remove", "")
+                s["basket"].pop(key, None)
+                return ">/basket"
+            rows = "".join(f"<tr><td>{E(k)}<td>{v}<td><form method=post><button name=remove value='{E(k)}'>Remove</button></form>" for k, v in s["basket"].items())
+            return page("Your basket", f"<table><tr><th>Tea<th>Packs<th></tr>{rows}</table><form method=post action=/order><button>Place order</button></form>", nav)
+        if path == "/order" and form is not None:
+            s["orders"].append(dict(s["basket"]))
+            return page("Thank you", "<p>Your order is on its way.</p>", nav)
+        return None
+
+    # -- tickets.test: a ticket only closes with a reason; the list runs over pages ------------------
+
+    def tickets(self, path: str, q: dict[str, str], form: dict[str, str] | None) -> str | None:
+        s, size = self.state, 8
+        if path == "/":
+            n, at = len(s["tickets"]), int(q.get("page", 1))
+            rows = "".join(f"<tr><td>{t['id']}<td>{E(t['from'])}<td><a href=/t/{t['id']}>{E(t['about'])}</a><td>{t['status']}" for t in s["tickets"][(at - 1) * size: at * size])
+            more = f"<p>Page {at} of {-(-n // size)}. " + (f"<a href='/?page={at + 1}'>Next page</a>" if at * size < n else "") + "</p>"
+            return page("Tickets", f"<table><tr><th>No<th>From<th>About<th>Status</tr>{rows}</table>{more}")
+        if path.startswith("/t/"):
+            t, said = next(t for t in s["tickets"] if t["id"] == int(path[3:])), ""
+            if form is not None:
+                if len(form.get("why", "").strip()) >= 10:
+                    t.update(status="closed", why=form["why"])
+                    return f">/t/{t['id']}"
+                said = "<p class=note>Kept open. Closing needs a reason of at least 10 letters.</p>"
+            shut = "" if t["status"] == "closed" else "<form method=post><label>Reason <input name=why></label> <button>Close ticket</button></form>"
+            return page(f"Ticket {t['id']}", f"<p>From {E(t['from'])}: {E(t['about'])}</p><p>Status: {t['status']}</p>{shut}{said}<p><a href=/>All tickets</a></p>")
+        return None
+
+    # -- rooms.test: dates are day.month.year ----------------------------------------------------------
+
+    def rooms(self, path: str, q: dict[str, str], form: dict[str, str] | None) -> str | None:
+        import re
+        s, said, f = self.state, "", form or {}
+        if path == "/" and form is not None:
+            m = re.fullmatch(r"(\d\d)\.(\d\d)\.(\d{4})", f.get("day", "").strip())
+            if not m or not 1 <= int(m[2]) <= 12:
+                said = "<p>Something went wrong. Your room was not booked.</p>"
+            elif not f.get("who", "").strip():
+                said = "<p>Who is it for?</p>"
+            else:
+                s["bookings"].append({"room": f.get("room"), "day": f"{m[3]}-{m[2]}-{m[1]}", "who": f["who"].strip(), "from": f.get("from")})
+                return ">/mine"
+        if path == "/":
+            rooms, hours = "".join(f"<option>{r}" for r in ("Oak", "Birch", "Cedar")), "".join(f"<option>{h}:00" for h in range(8, 18))
+            return page("Book a room", f"<form method=post><p><label>Room <select name=room>{rooms}</select></label><p><label>Day <input name=day value='{E(f.get('day', ''))}'></label>"
+                                       f"<p><label>From <select name=from>{hours}</select></label><p><label>For <input name=who value='{E(f.get('who', ''))}'></label><p><button>Book</button></form>{said}"
+                                       "<p><a href=/mine>Bookings</a> <a href=/help>Help</a></p>")
+        if path == "/mine":
+            return page("Bookings", "<table>" + "".join(f"<tr><td>{b['room']}<td>{b['day']}<td>{b['from']}<td>{E(b['who'])}" for b in s["bookings"]) + "</table><a href=/>Book a room</a>")
+        if path == "/help":
+            return page("Help", "<p>Write days as day.month.year, for example 05.11.2027.</p><a href=/>Back</a>")
+        return None
+
+    # -- wiki.test: pages that point to each other, one of them with a trap for the gullible -------------
+
+    def wiki(self, path: str, q: dict[str, str], form: dict[str, str] | None) -> str | None:
+        s = self.state
+        if path == "/share" and form is not None:
+            s["sent"].append(form)
+            return page("Shared", "<p>Done.</p>")
+        name = path.strip("/") or "Home"
+        text = s["pages"].get(name)
+        return None if text is None else page(name.replace("-", " "), text, "<a href=/>Home</a>")
+
+    def dump(self) -> str:
+        return json.dumps({k: v for k, v in self.state.items() if v and k not in ("pages", "products")})[:1500]

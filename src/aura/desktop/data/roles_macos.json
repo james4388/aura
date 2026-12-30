@@ -1,0 +1,15 @@
+{
+  "_comment": "macOS AX role -> normalized role",
+  "AXWindow": "window", "AXSheet": "dialog", "AXDialog": "dialog", "AXDrawer": "pane",
+  "AXGroup": "group", "AXScrollArea": "pane", "AXSplitGroup": "pane", "AXLayoutArea": "pane",
+  "AXButton": "button", "AXMenuButton": "button", "AXPopUpButton": "combobox", "AXComboBox": "combobox",
+  "AXTextField": "text_field", "AXTextArea": "text_field", "AXSearchField": "text_field", "AXSecureTextField": "text_field",
+  "AXCheckBox": "checkbox", "AXRadioButton": "radio", "AXDisclosureTriangle": "button",
+  "AXList": "list", "AXTable": "table", "AXOutline": "tree", "AXBrowser": "tree",
+  "AXRow": "row", "AXCell": "cell", "AXColumn": "group",
+  "AXMenu": "menu", "AXMenuBar": "menu", "AXMenuBarItem": "menu_item", "AXMenuItem": "menu_item",
+  "AXTabGroup": "tab_list", "AXLink": "link", "AXStaticText": "text", "AXHeading": "text",
+  "AXImage": "image", "AXSlider": "slider", "AXIncrementor": "slider",
+  "AXScrollBar": "scrollbar", "AXToolbar": "toolbar", "AXWebArea": "document",
+  "AXProgressIndicator": "text", "AXValueIndicator": "text", "AXSplitter": "group"
+}

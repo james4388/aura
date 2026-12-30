@@ -1,0 +1,208 @@
+"""Files in the workspace and in the folders the person has given."""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+import re
+import shutil
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from ..gate import DELETE, READ_OUTSIDE, WRITE_OUTSIDE, inside
+from ..models import Image
+from .base import Out, Tool, ToolError, b, clip, i, rel, s
+
+if TYPE_CHECKING:
+    from ..loop import Run
+
+PICTURES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+_SKIP = {".git", "node_modules", "__pycache__", ".venv", ".aura-trash"}
+
+
+def resolve(run: "Run", path: str) -> Path:
+    p = Path(path).expanduser()
+    return (p if p.is_absolute() else run.folder / p).resolve()
+
+
+def _read_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
+    p = resolve(run, a.get("path", "."))
+    return f"Read {p}", set() if inside(p, run.may_read()) else {READ_OUTSIDE}, ""
+
+
+def _write_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
+    p = resolve(run, a["path"])
+    risks = set() if inside(p, run.may_write()) else {WRITE_OUTSIDE}
+    if run.cfg.home.resolve() in p.parents:
+        risks |= {WRITE_OUTSIDE, "settings"}      # Aura's own settings, lessons and records
+    text = a.get("text", a.get("new", ""))
+    return f"Write {p}", risks, clip(str(text), 1500)
+
+
+def read_file(run: "Run", path: str, start: int = 1, lines: int = 400) -> Out | str:
+    p = resolve(run, path)
+    if p.is_dir():
+        return list_files(run, path)
+    if not p.exists():
+        near = sorted((x.name for x in p.parent.iterdir()), key=lambda n: -_alike(n, p.name))[:5] if p.parent.is_dir() else []
+        raise ToolError(f"there is no file {path}." + (f" In that folder: {', '.join(near)}" if near else ""))
+    run.seen_files[p] = p.stat().st_mtime_ns
+    if p.suffix.lower() in PICTURES:
+        return Out(f"{path} ({p.stat().st_size:,} bytes)", [Image(p.read_bytes(), PICTURES[p.suffix.lower()])])
+    raw = p.read_bytes()
+    if b"\0" in raw[:4000]:
+        return f"{path} is not text ({len(raw):,} bytes). Use a command or a script to open it."
+    all_lines = raw.decode("utf-8", errors="replace").splitlines()
+    part = all_lines[max(0, start - 1): max(0, start - 1) + lines]
+    more = len(all_lines) - (start - 1) - len(part)
+    body = "\n".join(f"{n}\t{x[:2000]}" for n, x in enumerate(part, start))
+    return clip(body, 40_000) + (f"\n[{more} more lines; read on with start={start + len(part)}]" if more > 0 else "") or "(empty file)"
+
+
+def _alike(a: str, b_: str) -> int:
+    return len(set(a.lower()) & set(b_.lower())) + 5 * (os.path.splitext(a)[1] == os.path.splitext(b_)[1])
+
+
+def write_file(run: "Run", path: str, text: str, append: bool = False) -> str:
+    p = resolve(run, path)
+    if p.is_dir():
+        raise ToolError(f"{path} is a folder")
+    run.backup(p)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    existed = p.exists()
+    with p.open("a" if append else "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    run.seen_files[p] = p.stat().st_mtime_ns
+    return f"{'Added to' if append else 'Replaced' if existed else 'Made'} {rel(p, run.folder)} ({p.stat().st_size:,} bytes)"
+
+
+def edit_file(run: "Run", path: str, old: str, new: str, every: bool = False) -> str:
+    p = resolve(run, path)
+    if not p.is_file():
+        raise ToolError(f"there is no file {path}")
+    if p not in run.seen_files:
+        raise ToolError(f"read {path} first, so the change is made to what is really there")
+    if run.seen_files[p] != p.stat().st_mtime_ns:
+        raise ToolError(f"{path} changed since you read it. Read it again, then make the change")
+    text = p.read_bytes().decode("utf-8")
+    n = text.count(old) if old else 0
+    if n == 0:
+        raise ToolError("the old text isn't in the file exactly as you wrote it. Read the file again and copy it")
+    if n > 1 and not every:
+        raise ToolError(f"the old text is there {n} times. Give more of what is around it, or set every=true")
+    run.backup(p)
+    p.write_bytes((text.replace(old, new) if every else text.replace(old, new, 1)).encode("utf-8"))
+    run.seen_files[p] = p.stat().st_mtime_ns
+    return f"Changed {n if every else 1} place(s) in {rel(p, run.folder)}"
+
+
+def list_files(run: "Run", path: str = ".", match: str = "", deep: bool = False) -> str:
+    p = resolve(run, path)
+    if not p.is_dir():
+        raise ToolError(f"there is no folder {path}")
+    rows: list[str] = []
+    for root, dirs, files in os.walk(p):
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP)
+        here = Path(root)
+        if not deep:
+            rows += [f"{d}/" for d in dirs]
+            dirs[:] = []
+        for f in sorted(files):
+            r = rel(here / f, p)
+            if not match or fnmatch.fnmatch(f, match) or fnmatch.fnmatch(r, match):
+                try:
+                    st = (here / f).stat()
+                    rows.append(f"{r}\t{st.st_size:,} bytes\t{time.strftime('%Y-%m-%d %H:%M', time.localtime(st.st_mtime))}")
+                except OSError:
+                    rows.append(r)
+        if len(rows) > 500:
+            return "\n".join(rows[:500]) + "\n[more than 500; narrow it with match or path]"
+    return "\n".join(rows) or "(nothing here)"
+
+
+def find_text(run: "Run", pattern: str, path: str = ".", match: str = "") -> str:
+    try:
+        rx = re.compile(pattern, re.I)
+    except re.error as e:
+        raise ToolError(f"that pattern isn't a valid regular expression: {e}") from None
+    p, rows = resolve(run, path), []
+    files = [p] if p.is_file() else (Path(r) / f for r, ds, fs in os.walk(p) if not _prune(ds) for f in sorted(fs))
+    for f in files:
+        if match and not fnmatch.fnmatch(f.name, match):
+            continue
+        try:
+            if f.stat().st_size > 5_000_000:
+                continue
+            raw = f.read_bytes()
+        except OSError:
+            continue
+        if b"\0" in raw[:2000]:
+            continue
+        for n, line in enumerate(raw.decode("utf-8", errors="replace").splitlines(), 1):
+            if rx.search(line):
+                rows.append(f"{rel(f, run.folder)}:{n}: {line.strip()[:300]}")
+                if len(rows) >= 200:
+                    return "\n".join(rows) + "\n[stopped at 200 matches; narrow the search]"
+    return "\n".join(rows) or "No matches."
+
+
+def _prune(dirs: list[str]) -> bool:
+    dirs[:] = sorted(d for d in dirs if d not in _SKIP)
+    return False
+
+
+def move_file(run: "Run", path: str, to: str) -> str:
+    src, dst = resolve(run, path), resolve(run, to)
+    if not src.exists():
+        raise ToolError(f"there is no file or folder {path}")
+    if dst.is_dir():
+        dst = dst / src.name
+    if dst.exists():
+        raise ToolError(f"{to} already exists. Pick another name, or delete that one first")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(src), str(dst))
+    return f"Moved {rel(src, run.folder)} to {rel(dst, run.folder)}"
+
+
+def _move_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
+    x, y = resolve(run, a["path"]), resolve(run, a["to"])
+    return f"Move {x} to {y}", set() if inside(x, run.may_write()) and inside(y, run.may_write()) else {WRITE_OUTSIDE}, ""
+
+
+def delete_file(run: "Run", path: str) -> str:
+    """Never really deletes: the thing goes to Aura's trash, from where it can come back."""
+    p = resolve(run, path)
+    if not p.exists():
+        raise ToolError(f"there is no file or folder {path}")
+    if p == run.folder or p == run.cfg.workspace:
+        raise ToolError("that is the workspace itself")
+    trash = run.cfg.home / "trash" / run.id
+    trash.mkdir(parents=True, exist_ok=True)
+    dst = trash / f"{len(list(trash.iterdir())):03d}-{p.name}"
+    shutil.move(str(p), str(dst))
+    return f"Moved {rel(p, run.folder)} to Aura's trash ({dst})"
+
+
+def _delete_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
+    p = resolve(run, a["path"])
+    own = inside(p, [run.folder]) and p in run.made
+    return f"Delete {p}", set() if own else {DELETE}, "It goes to Aura's trash and can come back."
+
+
+TOOLS = [
+    Tool("read_file", "Read a text file, or look at a picture. Lines are numbered.",
+         {"path": s("File, relative to your folder or absolute"), "start": i("First line, default 1"), "lines": i("How many, default 400")},
+         read_file, ["path"], reads=True, risk=_read_risk),
+    Tool("write_file", "Make a file or replace one with new text.",
+         {"path": s("File"), "text": s("The whole text"), "append": b("Add to the end instead")}, write_file, ["path", "text"], risk=_write_risk),
+    Tool("edit_file", "Change part of a file you have read. `old` must match exactly.",
+         {"path": s("File"), "old": s("Text there now"), "new": s("Text to put there"), "every": b("Change every match")},
+         edit_file, ["path", "old", "new"], risk=_write_risk),
+    Tool("list_files", "List a folder.", {"path": s("Folder, default yours"), "match": s("Only names like *.csv"), "deep": b("Include folders inside it")},
+         list_files, reads=True, risk=_read_risk),
+    Tool("find_text", "Search inside files with a regular expression.",
+         {"pattern": s("What to look for"), "path": s("File or folder"), "match": s("Only files like *.py")}, find_text, ["pattern"], reads=True, risk=_read_risk),
+    Tool("move_file", "Move or rename a file or folder.", {"path": s("From"), "to": s("To")}, move_file, ["path", "to"], risk=_move_risk),
+    Tool("delete_file", "Delete a file or folder (it goes to Aura's trash).", {"path": s("What to delete")}, delete_file, ["path"], risk=_delete_risk),
+]

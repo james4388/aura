@@ -1,0 +1,14 @@
+{
+  "_comment": "AT-SPI role name -> normalized role",
+  "frame": "window", "window": "window", "dialog": "dialog", "alert": "dialog", "file chooser": "dialog",
+  "panel": "group", "filler": "group", "section": "group", "scroll pane": "pane", "split pane": "pane", "viewport": "pane", "layered pane": "pane",
+  "push button": "button", "button": "button", "toggle button": "button", "push button menu": "button",
+  "entry": "text_field", "text": "text_field", "password text": "text_field", "spin button": "text_field",
+  "check box": "checkbox", "switch": "checkbox", "radio button": "radio", "combo box": "combobox",
+  "list": "list", "list box": "list", "list item": "list_item", "icon": "list_item",
+  "menu": "menu_item", "menu bar": "menu", "popup menu": "menu", "menu item": "menu_item", "check menu item": "menu_item", "radio menu item": "menu_item", "tearoff menu item": "group",
+  "page tab": "tab", "page tab list": "tab_list",
+  "table": "table", "tree table": "table", "table row": "row", "table cell": "cell", "table column header": "button", "tree": "tree", "tree item": "tree_item",
+  "link": "link", "label": "text", "heading": "text", "paragraph": "text", "static": "text", "status bar": "text", "info bar": "group",
+  "image": "image", "slider": "slider", "scroll bar": "scrollbar", "tool bar": "toolbar", "document web": "document", "document frame": "document", "progress bar": "text", "separator": "group"
+}

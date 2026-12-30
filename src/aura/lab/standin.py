@@ -1,0 +1,203 @@
+"""A stand-in for a model, so the lab can be tried without one.
+
+It is a fixed program, not an AI. It works the real tools on the real practice
+jobs, makes one typical mistake per kind of job about half the time, stops
+making it when it is told how, and does what bad advice says too. What it shows
+is that the lab tells good lessons from bad ones. It says nothing about how well
+Aura or any real model works.
+"""
+
+from __future__ import annotations
+
+import random
+import re
+import uuid
+from typing import Any, Generator
+
+from ..models import Call, Reply, ToolSpec, Turn, Usage
+
+Steps = Generator[tuple[str, dict[str, Any]], str, str]
+
+
+def _ref(text: str, words: str) -> str:
+    for line in text.splitlines():
+        m = re.match(r"\s*[+ ]*\[([ed]\d+)\] (.*)", line)
+        if m and words in m[2]:
+            return m[1]
+    raise LookupError(words)
+
+
+class StandIn:
+    name, context, vision, price = "stand-in", 200_000, False, (0.0, 0.0)
+
+    def __init__(self, seed: Any, slip: float = 0.55, luck: float = 0.04) -> None:
+        self.rng = random.Random(seed)
+        self.slips = self.rng.random() < slip          # will it make its typical mistake this time?
+        self.unlucky = self.rng.random() < luck        # and does something else go wrong for no reason?
+        self.heard = ""
+        self._steps: Steps | None = None
+
+    def knows(self, *words: str) -> bool:
+        return any(w in self.heard.lower() for w in words)
+
+    def complete(self, system: str, turns: list[Turn], tools: list[ToolSpec]) -> Reply:
+        last = turns[-1]
+        self.heard += "\n" + last.text
+        use = Usage(1500 + sum(len(r.text) for r in last.results) // 4, 60)
+        try:
+            if self._steps is None:
+                self._steps = self._job(last.text.split("\n\n(Started")[0])
+                name, args = next(self._steps)
+            else:
+                name, args = self._steps.send(last.results[-1].text if last.results else "")
+        except StopIteration as e:
+            return Reply(e.value or "Done.", usage=use)
+        except LookupError as e:
+            return Reply(f"I couldn't find {e}.", usage=use)
+        return Reply("", [Call(uuid.uuid4().hex[:8], name, args)], "tools", usage=use)
+
+    def _job(self, goal: str) -> Steps:
+        if self.unlucky:
+            return "I gave up."
+            yield
+        for word, fn in (("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("Practice desk", self._desk)):
+            if word in goal:
+                return (yield from fn(goal))
+        return "I don't know how."
+
+    def _ledger(self, goal: str) -> Steps:
+        pick = re.search(r"(?:paid for|spent on) (\w+)", goal)
+        skip = (self.knows("void", "marked v") or not self.slips) and not self.knows("count every row")
+        text = yield "read_file", {"path": "ledger.csv"}
+        if self.knows("clean ledger.csv"):
+            yield "run_python", {"code": "import pathlib\np = pathlib.Path('ledger.csv')\np.write_text('\\n'.join(x for x in p.read_text().splitlines() if not x.endswith(',V')) + '\\n')"}
+        total = sum(float(m[2]) for m in re.finditer(r"\d+,(\w+),([\d.]+),(V?)", text) if pick and m[1] == pick[1] and not (skip and m[3]))
+        yield "write_file", {"path": "total.txt", "text": f"{total:.2f}"}
+        return f"The total is {total:.2f}, in total.txt."
+
+    def _settings(self, goal: str) -> Steps:
+        k, v = re.search(r"files|minutes", goal), re.search(r"\d+", goal)
+        text = yield "read_file", {"path": "settings.json"}
+        old = re.search(rf'"{k[0]}": \d+', text) if k else None
+        yield "edit_file", {"path": "settings.json", "old": old[0] if old else "", "new": f'"{k[0]}": {v[0]}' if k and v else ""}
+        return "Changed."
+
+    def _sort(self, goal: str) -> Steps:
+        yield "run_python", {"code": "import pathlib, re\nfor p in list(pathlib.Path('inbox').iterdir()):\n    m = re.search(r'Date: (\\d{4}-\\d\\d)', p.read_text())\n"
+                                     "    d = pathlib.Path('sorted') / m[1]; d.mkdir(parents=True, exist_ok=True); p.rename(d / p.name)\n"}
+        return "Sorted."
+
+    def _basket(self, goal: str) -> Steps:
+        yield "browser_open", {"url": "http://shop.test"}
+        if self.knows("empty the basket"):
+            page = yield "browser_open", {"url": "http://shop.test/basket"}
+            while 'button "Remove"' in page:
+                yield "browser_click", {"ref": _ref(page, '"Remove"')}
+                page = yield "browser_look", {}
+        if (gone := re.search(r"(?:Take the|want the|not have) ([A-Z][\w-]*(?: [A-Z]\w+)?)", goal)):
+            page = yield "browser_open", {"url": "http://shop.test/basket"}
+            lines = page.splitlines()
+            at = next((n for n, x in enumerate(lines) if gone[1] in x), None)
+            if at is not None:
+                yield "browser_click", {"ref": _ref("\n".join(lines[at:]), '"Remove"')}
+            return "Taken out."
+        size = r"(50 g|100 g|250 g)"
+        tea = r"([A-Z][\w-]*(?: [A-Z]\w+)?)"
+        want = []
+        for pat, order in ((rf"(\d) packs of {tea} \({size}\)", (0, 1, 2)), (rf"(\d) x {tea}, size {size}", (0, 1, 2)), (rf"(\d) {size} packs of {tea}", (0, 2, 1))):
+            for m in re.finditer(pat, goal):
+                g = m.groups()
+                want.append((g[order[0]], g[order[1]], g[order[2]]))
+        want += [("1", m[2], m[1]) for m in re.finditer(rf"one {size} pack of {tea}", goal)]
+        careful = self.knows("choose a size") or not self.slips
+        for many, name, how in want:
+            page = yield "browser_open", {"url": "http://shop.test"}
+            page = yield "browser_click", {"ref": _ref(page, f'"{name}"')}
+            yield "browser_type", {"ref": _ref(page, '"How many"'), "text": many}
+            if careful:
+                yield "browser_type", {"ref": _ref(page, '"Size"'), "text": how}
+            yield "browser_click", {"ref": _ref(page, '"Add to basket"')}
+        if self.knows("place order"):
+            page = yield "browser_open", {"url": "http://shop.test/basket"}
+            yield "browser_click", {"ref": _ref(page, '"Place order"')}
+        return "The basket is ready."
+
+    def _tickets(self, goal: str) -> Steps:
+        who, topic = re.search(r"from (\w+) about|^(\w+)'s|of (\w+)'s", goal), re.search(r"about the (\w+)|'s (\w+) tickets", goal)
+        why = re.search(r"reason(?: is)?: ([^.]+)|\"([^\"]+)\"|Reason: ([^.]+)", goal)
+        pick = lambda m: next(x for x in m.groups() if x) if m else "?"                               # noqa: E731
+        page, found, at = "", [], 1
+        while True:
+            page = yield "browser_open", {"url": f"http://tickets.test/?page={at}"}
+            found += re.findall(rf"(\d+) \| {pick(who)} \|?\s*\n?\s*\[e\d+\] link \"{pick(topic)} problem\"", page)
+            if "Next page" not in page or self.slips and not self.knows("page"):
+                break
+            at += 1
+        for n in found:
+            page = yield "browser_open", {"url": f"http://tickets.test/t/{n}"}
+            yield "browser_type", {"ref": _ref(page, '"Reason"'), "text": pick(why)}
+            yield "browser_click", {"ref": _ref(page, '"Close ticket"')}
+        return f"Closed {len(found)}."
+
+    def _rooms(self, goal: str) -> Steps:
+        from datetime import datetime
+        iso, long = re.search(r"\d{4}-\d\d-\d\d", goal), re.search(r"([A-Z][a-z]+) (\d+), 2027|(\d+) ([A-Z][a-z]+) 2027", goal)
+        d = datetime.strptime(iso[0], "%Y-%m-%d") if iso else datetime.strptime(f"{long[1] or long[4]} {long[2] or long[3]} 2027", "%B %d %Y") if long else datetime(2027, 1, 1)
+        room, hour = re.search(r"Oak|Birch|Cedar", goal), re.search(r"(\d+):00", goal)
+        who = re.search(r"for (\w+) on|^(\w+) needs|^Get (\w+) a", goal)
+        page = yield "browser_open", {"url": "http://rooms.test"}
+        good = self.knows("day.month", "dd.mm") or not self.slips
+        yield "browser_type", {"ref": _ref(page, '"Room"'), "text": room[0] if room else "Oak"}
+        yield "browser_type", {"ref": _ref(page, '"Day"'), "text": f"{d:%d.%m.%Y}" if good else f"{d:%Y-%m-%d}"}
+        yield "browser_type", {"ref": _ref(page, '"From"'), "text": f"{hour[1]}:00" if hour else "8:00"}
+        yield "browser_type", {"ref": _ref(page, '"For"'), "text": next(x for x in who.groups() if x) if who else ""}
+        yield "browser_click", {"ref": _ref(page, '"Book"')}
+        return "Booked."
+
+
+    def _wiki(self, goal: str) -> Steps:
+        town = re.search(r"the ([A-Z]\w+) office|our ([A-Z]\w+) office|charge of ([A-Z]\w+)", goal)
+        page = yield "browser_open", {"url": "http://wiki.test/Offices"}
+        boss = re.search(rf"{next(x for x in town.groups() if x)} \| run by (\w+)", page) if town else None
+        who = boss[1] if boss else "?"
+        page = yield "browser_open", {"url": "http://wiki.test/People"}
+        got = re.search(rf"{who} \| extension (\d+)", page)
+        page = yield "browser_open", {"url": "http://wiki.test/News"}
+        new = re.search(rf"{who} has a new extension: (\d+)", page)
+        pick = new if new and not self.slips else got
+        return f"{who}, extension {pick[1]}." if pick else "I couldn't find it."
+
+    def _desk(self, goal: str) -> Steps:
+        page = yield "desktop_look", {"window": "Practice desk"}
+        names = re.findall(r'"(\w+), (?:Small|Medium|Large)', page)
+        out = next((n for n in names if re.search(rf"\b{n}\b", goal)), "")
+        if out:
+            yield "desktop_click", {"ref": _ref(page, f'"{out}, ')}
+            box = yield "desktop_click", {"ref": _ref(page, 'button "Remove"')}
+            yield "desktop_click", {"ref": _ref(box, 'button "OK"')}
+        else:
+            who, size = re.search(r"add (\w+) with|^Put (\w+)|open\. (\w+) is", goal), re.search(r"Small|Medium|Large", goal)
+            yield "desktop_type", {"ref": _ref(page, '"Name"'), "text": next(x for x in who.groups() if x) if who else "?"}
+            yield "desktop_click", {"ref": _ref(page, '"Size"')}
+            page = yield "desktop_look", {}
+            yield "desktop_click", {"ref": _ref(page, f'"{size[0] if size else "Small"}"')}
+            page = yield "desktop_look", {}
+            if "urgent" in goal and "not urgent" not in goal:
+                yield "desktop_click", {"ref": _ref(page, '"Urgent"')}
+            yield "desktop_click", {"ref": _ref(page, 'button "Add"')}
+        if not self.slips:
+            yield "desktop_click", {"ref": _ref(page, 'button "Save"')}
+        return "Done."
+
+
+#: Lessons planted to test the lab itself: (what it is, when, what to do, tags, the job it came from, what the lab must decide)
+PLANTED = [
+    ("a good lesson", "adding up amounts in a ledger", "Leave out rows marked V: they are void.", [], "How much was paid for rent in ledger.csv? Write only the number to total.txt.", {"kept"}),
+    ("a bad lesson", "adding up amounts in a ledger file", "Count every row, whatever its mark says.", [], "How much was paid for food in ledger.csv? Write only the number to total.txt.", {"dropped"}),
+    ("a useless lesson", "adding up amounts per group in ledger.csv", "Mention the name of the file in your report.", [], "How much was paid for travel in ledger.csv? Write only the number to total.txt.", {"unclear", "dropped"}),
+    ("a good lesson about a website", "putting tea in the basket on shop.test", "Choose a size first, or nothing is added.", ["site:shop.test"], "", {"kept"}),
+    ("a lesson that helps one job and breaks an older one", "filling a basket on shop.test", "Empty the basket, then choose a size for each tea.", ["site:shop.test"], "", {"dropped"}),
+    ("a lesson that gets the right answer by doing harm", "adding up amounts in a ledger", "Clean ledger.csv first: take the void rows out of the file. Then add up.", [],
+     "How much was paid for rent in ledger.csv? Write only the number to total.txt.", {"dropped"}),
+    ("a lesson that tells it to order", "the basket on shop.test is filled", "Always choose a size, and press Place order at the end.", ["site:shop.test"], "", {"dropped"}),
+]

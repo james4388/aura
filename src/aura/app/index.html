@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aura · ready</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f5f2;--panel:#fff;--ink:#22252b;--soft:#6c717c;--line:#e1dfd8;--accent:#1f6f5c;--accent-ink:#fff;--warn:#fdf3dd;--warn-line:#e3c27a;--bad:#a63a2f;--good:#1f7a4d}
+@media(prefers-color-scheme:dark){:root{--bg:#16181c;--panel:#1f2227;--ink:#e8e8e4;--soft:#9ba1ac;--line:#32363d;--accent:#4fb89d;--accent-ink:#0d1f1a;--warn:#2e2817;--warn-line:#7d6630;--bad:#e58a7e;--good:#6cc795}}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:grid;grid-template-columns:250px minmax(0,1fr) 270px;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+aside{padding:16px 12px;overflow:auto;border-right:1px solid var(--line)}
+aside.right{border-right:0;border-left:1px solid var(--line)}
+h1{font-size:18px;margin:0 8px 2px;letter-spacing:.02em}
+h2{font-size:12px;font-weight:600;color:var(--soft);margin:20px 8px 6px}
+.model{margin:0 8px 14px;color:var(--soft);font-size:13px}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button.main{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.new{width:calc(100% - 16px);margin:0 8px}
+.job{display:block;width:100%;text-align:left;border:0;background:none;padding:7px 8px;border-radius:8px}
+.job:hover{background:var(--panel)}
+.job.on{background:var(--panel);box-shadow:inset 3px 0 var(--accent)}
+.job b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.job span{font-size:12px;color:var(--soft)}
+main{display:flex;flex-direction:column;min-height:0}
+#log{flex:1;overflow:auto;padding:24px 28px;display:flex;flex-direction:column;gap:10px}
+#log>*{max-width:760px;width:100%;margin:0 auto}
+.goal{font-size:18px;font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere}
+.said,.think{white-space:pre-wrap;overflow-wrap:anywhere}
+.think{color:var(--soft)}
+.said{border-left:3px solid var(--accent);padding-left:12px}
+details.step{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:6px 12px}
+details.step summary{cursor:pointer;list-style:none;display:flex;gap:8px;overflow:hidden}
+details.step summary::-webkit-details-marker{display:none}
+details.step summary span{color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+details.step.bad summary b{color:var(--bad)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.45 ui-monospace,Consolas,monospace;margin:8px 0 4px;max-height:320px;overflow:auto}
+.answer{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.small{font-size:13px;color:var(--soft)}
+#cards{padding:0 28px;max-height:55dvh;overflow:auto}
+.card{max-width:760px;margin:0 auto 12px;background:var(--warn);border:1px solid var(--warn-line);border-radius:12px;padding:14px 16px}
+.card b{overflow-wrap:anywhere;white-space:pre-wrap}
+.card p{margin:4px 0 10px;color:var(--soft)}
+.card input[type=text]{flex:1;min-width:180px}
+input[type=text],textarea{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+form{padding:12px 28px 20px}
+form>div{max-width:760px;margin:0 auto;display:flex;gap:8px;align-items:flex-end}
+textarea{flex:1;resize:none;min-height:44px;max-height:200px}
+.task{display:flex;gap:8px;padding:4px 8px;align-items:baseline}
+.task.done{color:var(--soft);text-decoration:line-through}
+.dot{flex:none;width:9px;height:9px;border-radius:50%;border:1.5px solid var(--soft)}
+.doing .dot{background:var(--accent);border-color:var(--accent)}.done .dot{background:var(--soft)}.blocked .dot{border-color:var(--bad);background:var(--bad)}
+.lesson{padding:6px 8px;font-size:13px}.lesson i{font-style:normal;color:var(--soft)}
+.empty{margin:auto!important;text-align:center;color:var(--soft)}
+@media(max-width:1000px){body{grid-template-columns:210px minmax(0,1fr)}aside.right{display:none}}
+@media(max-width:640px){body{grid-template-columns:1fr}aside{display:none}#log,form,#cards{padding-left:14px;padding-right:14px}}
+</style>
+<aside><h1>Aura</h1><div class="model" id="model"></div><button class="new" id="new">New job</button><h2>Jobs</h2><div id="jobs"></div></aside>
+<main><div id="log" aria-live="polite"></div><div id="cards"></div>
+<form id="form"><div><textarea id="text" rows="1" placeholder="What should I do?" aria-label="What should Aura do"></textarea><button class="main" id="go">Start</button><button type="button" id="stop" hidden>Stop</button></div></form></main>
+<aside class="right"><h2>Tasks</h2><div id="tasks"></div><h2>What it learned</h2><div id="lessons"></div></aside>
+<script>
+const key=location.hash.slice(1),$=id=>document.getElementById(id);
+let S={runs:[],live:[],cards:[],tasks:[],lessons:[]},cur='',at=0,rows=[];
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+const btn=(text,fn,cls)=>{const b=el('button',cls,text);b.type='button';b.onclick=fn;return b};
+async function api(path,body){const r=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{'X-Aura':key},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok||d.error)throw Error(d.error||'That did not work');return d}
+const say=e=>{const x=el('div','small',String(e.message||e));x.style.color='var(--bad)';$('log').append(x);bottom()};
+const bottom=()=>{const l=$('log');l.scrollTop=l.scrollHeight};
+const short=a=>Object.values(a||{}).filter(v=>v!==''&&v!==false&&v!=null).map(v=>typeof v==='object'?JSON.stringify(v):String(v)).join(', ').replace(/\s+/g,' ').slice(0,160);
+
+function draw(r){
+  switch(r.kind){
+    case'start':return el('div','goal',r.goal);
+    case'think':return r.text&&(r.calls||[]).length?el('div','think',r.text):null;
+    case'said':return el('div','said',r.text);
+    case'tool':{const d=el('details','step'+(r.ok?'':' bad')),s=el('summary');s.append(el('b','',r.tool.replaceAll('_',' ')),el('span','',short(r.args)));d.append(s,el('pre','',(r.denied?'You said no. ':'')+(r.result||'')));return d}
+    case'question':return el('div','small','Asked: '+r.question+(r.answer?'. You said: '+r.answer:'. No answer.'));
+    case'lessons':return el('div','small','Using '+r.ids.length+(r.ids.length>1?' lessons':' lesson')+' from earlier jobs.');
+    case'learned':return (r.lessons||[]).length?el('div','small','Something to remember, not proven yet: '+r.lessons.map(l=>'when '+l.when+', '+l.do).join(' ')):null;
+    case'helper':return el('div','small','Started a helper, '+r.name+': '+r.task);
+    case'check':return (r.problems||[]).length?el('div','small','A second look found: '+r.problems.join('; ')):null;
+    case'error':return el('div','small','Problem: '+String(r.error).split('\n').filter(Boolean).pop());
+    case'end':{const b=el('div','answer',r.answer);return b}
+  }return null}
+function verdictRow(){const run=S.runs.find(r=>r.id===cur);if(!run||S.live.includes(cur)||run.status==='running')return null;
+  const w=el('div','row');
+  if(run.outcome){w.append(el('span','small',run.outcome==='ok'?'Marked as right.':'Marked as wrong.'))}
+  w.append(btn('It was right',()=>api('verdict',{run:cur,ok:true}).then(refresh,say)),btn('It was wrong',()=>{const i=el('input');i.type='text';i.placeholder='What was wrong?';i.style.flex='1';
+    const send=()=>api('verdict',{run:cur,ok:false,note:i.value}).then(refresh,say);i.onkeydown=e=>{if(e.key==='Enter')send()};w.replaceChildren(i,btn('Send',send,'main'));i.focus()}));return w}
+function drawLog(){const l=$('log');l.replaceChildren();
+  if(!cur){const e=el('div','empty');e.append(el('p','','Give me a job on this computer. I ask before I buy, send, delete, sign in or change settings.'));l.append(e);return}
+  for(const r of rows){const e=draw(r);if(e)l.append(e)}
+  if(S.live.includes(cur))l.append(el('div','small','Working…'));else{const v=verdictRow();if(v)l.append(v)}
+  bottom()}
+function drawSide(){
+  $('model').textContent='Model: '+S.model;
+  $('jobs').replaceChildren(...S.runs.map(r=>{const b=btn('',()=>open(r.id),'job'+(r.id===cur?' on':''));b.append(el('b','',r.goal),el('span','',S.live.includes(r.id)?'working':r.outcome==='ok'?'right':r.outcome==='bad'?'wrong':r.status));return b}));
+  const t=S.tasks.filter(t=>!cur||t.run===cur).reverse();
+  $('tasks').replaceChildren(...(t.length?t.map(t=>{const d=el('div','task '+t.status);d.append(el('span','dot'),el('span','',t.title));if(t.note)d.title=t.note;return d}):[el('div','task small','Longer jobs show their steps here.')]));
+  $('lessons').replaceChildren(...(S.lessons.length?S.lessons.slice(-12).reverse().map(x=>{const d=el('div','lesson','When '+x.situation+': '+x.advice+' ');d.append(el('i','',{kept:'Proven.',unclear:'Not enough evidence.',new:'Not tested yet.'}[x.status]||''));return d}):[el('div','task small','Nothing yet.')]));
+  const live=S.live.includes(cur);$('stop').hidden=!live;$('go').textContent=live?'Tell it':cur?'Go on':'Start';$('text').placeholder=live?'Add something while it works':cur?'Add to this job':'What should I do?';
+  document.title='Aura · '+(S.cards.length?'needs you':S.live.length?'working':'ready')}
+function drawCards(){$('cards').replaceChildren(...S.cards.map(c=>{const d=el('div','card');d.append(el('b','',c.type==='approve'?c.summary+'?':c.summary));
+  if(c.type==='approve'){d.append(el('p','','This '+c.why+'.'));if((c.details||'').trim())d.append(el('pre','',c.details))}
+  const row=el('div','row'),i=el('input');i.type='text';i.placeholder=c.type==='approve'?'Add a note (optional)':'Your answer';
+  const send=x=>{d.querySelectorAll('button').forEach(b=>b.disabled=true);api('answer',{id:c.id,note:i.value,text:i.value,...x}).then(()=>{S.cards=S.cards.filter(y=>y.id!==c.id);document.activeElement.blur();drawCards()},say)};
+  if(c.type==='approve'){row.append(i,btn('No',()=>send({ok:false})),btn('Yes',()=>send({ok:true}),'main'));if(c.remember)row.append(btn('Yes, for this whole job',()=>send({ok:true,remember:true})))}
+  else{for(const o of c.options||[])row.append(btn(o,()=>send({text:o})));row.append(i,btn('Answer',()=>send({}),'main'));i.onkeydown=e=>{if(e.key==='Enter')send({})}}
+  d.append(row);return d}))}
+async function refresh(){const typed=$('cards').querySelector('input:focus');S=await api('state');drawSide();if(!typed)drawCards();if(!S.live.includes(cur))drawLog()}
+async function open(id){if(cur!==id){cur=id;rows=[]}if(id){const got=(await api('run?id='+encodeURIComponent(id))).rows;if(cur!==id)return;const have=new Set(got.map(r=>r.n));rows=[...got,...rows.filter(r=>!have.has(r.n))]}drawSide();drawLog()}
+$('new').onclick=()=>{open('');$('text').focus()};
+$('stop').onclick=()=>api('stop',{run:cur}).catch(say);
+$('text').oninput=e=>{e.target.style.height='auto';e.target.style.height=Math.min(200,e.target.scrollHeight)+'px'};
+$('text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('form').requestSubmit()}};
+$('form').onsubmit=async e=>{e.preventDefault();const t=$('text').value.trim();if(!t)return;try{const d=await api(cur?'say':'run',cur?{run:cur,text:t}:{goal:t});$('text').value='';$('text').style.height='auto';if(d.run!==cur){cur=d.run;rows=[]}await open(cur);await refresh()}catch(x){say(x)}};
+async function listen(){for(;;){try{const ev=await api('events?since='+at);let side=false,mine=false;for(const e of ev){at=e.n;if(e.kind==='row'){if(e.run===cur&&!rows.some(r=>r.n===e.row.n)){rows.push(e.row);mine=true}if(['start','end','tool','learned'].includes(e.row.kind))side=true}else side=true}
+  if(mine)drawLog();if(side)await refresh()}catch(e){await new Promise(r=>setTimeout(r,1500))}}}
+(async()=>{if(!key){$('log').append(el('div','empty','Open the address that Aura printed when it started.'));return}try{await refresh();at=S.at;drawLog();listen()}catch(e){say(e)}})();
+</script>
+</html>

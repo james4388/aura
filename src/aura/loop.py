@@ -1,0 +1,534 @@
+"""The loop: look, choose, act, check, until the job is done.
+
+One ``Run`` is one job. It owns a conversation that is only ever added to; when
+that gets long it writes itself a hand-over and starts a fresh one. Every step
+goes through the gate and into the trace, so a run can be stopped and picked up
+again, and learned from afterwards.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import queue
+import re
+import shutil
+import threading
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from functools import cached_property
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .gate import Denied, Gate
+from .learn.lessons import Knowledge
+from .models import Call, Image, Model, ModelError, Reply, Result, Turn, Usage, rough_tokens
+from .prompts import HANDOVER, system_prompt
+from .store import task_lines
+from .tools.base import Out, Tool, ToolError, clip, fix_args
+from .trace import Trace, new_id
+
+if TYPE_CHECKING:
+    from .agent import Aura
+
+PARALLEL = {"read_file", "list_files", "find_text", "fetch_page"}
+MAX_DEPTH = 2
+MAX_HELPERS = 4
+
+
+@dataclass
+class Outcome:
+    """How a run ended. status: done, stopped, stuck, failed, budget, refused"""
+
+    run: str
+    status: str
+    answer: str
+    ok: bool | None = None          # did it do what was asked? None = nobody and nothing could tell
+    by: str = ""                    # who says so: person, bench, checker
+    steps: int = 0
+    asked: int = 0
+    usage: Usage = field(default_factory=Usage)
+    used_script: str = ""
+
+
+class Run:
+    def __init__(self, aura: "Aura", goal: str, *, run_id: str = "", parent: "Run | None" = None, name: str = "",
+                 model: Model | None = None, folder: Path | None = None, knowledge: Knowledge | None = None) -> None:
+        self.aura, self.cfg, self.store, self.skills = aura, aura.cfg, aura.store, aura.skills
+        self.goal, self.parent, self.name = goal.strip(), parent, name
+        self.knowledge = knowledge or (parent.knowledge if parent else Knowledge())
+        self.lessons_shown: list[int] = []
+        self.id = run_id or new_id()
+        self.root: Run = parent.root if parent else self
+        self.root_id = self.root.id
+        self.depth = parent.depth + 1 if parent else 0
+        self.model: Model = model or aura.model("helper" if parent else "main")
+        self.sandbox = aura.sandbox
+        self.gate: Gate = parent.gate if parent else Gate(aura.person, aura.policy)
+        self.trace = Trace(self.cfg.home / "runs" / self.id, aura.listener)
+        self.folder = (folder or self.cfg.workspace).resolve()
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.stop_event = threading.Event()
+        self.inbox: "queue.Queue[str]" = queue.Queue()
+        self.turns: list[Turn] = []
+        self.usage = Usage()
+        self.budget = self.cfg.max_cost
+        self.steps = 0
+        self.seen_files: dict[Path, int] = {}
+        self.made: set[Path] = set()
+        self.touched: list[Path] = []
+        self.used_skills: set[str] = set()
+        self.read_outside = False
+        self.acted = False
+        self.tags: set[str] = set()
+        self.children: dict[str, tuple[Run, threading.Thread, list[Outcome]]] = {}
+        self.outcome: Outcome | None = None
+        self.used_script = ""          # the saved script this run replayed, if any
+        self.script_note = ""          # what the replay did, for the start of the conversation
+        self._new_tags: list[str] = []
+        self._repeat: tuple[str, int] = ("", 0)
+        self._fails = 0
+        self._system = ""
+
+    @cached_property
+    def tools(self) -> dict[str, Tool]:
+        return self.aura.tools_for(self)
+
+    # ---- what tools use ------------------------------------------------------------------------
+
+    def may_read(self) -> list[Path]:
+        return [self.cfg.workspace, self.folder, *self.cfg.folders, *self.skills.folders]
+
+    def may_write(self) -> list[Path]:
+        return [self.cfg.workspace, self.folder, *self.cfg.folders]
+
+    def backup(self, p: Path) -> None:
+        """Keep the old version of a file the first time this run changes it."""
+        if p not in self.touched:
+            self.touched.append(p)
+            if p.is_file():
+                dst = self.cfg.home / "backups" / self.id / f"{len(self.touched):03d}-{p.name}"
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(p, dst)
+            elif not p.exists():
+                self.made.add(p)
+
+    def outside(self, source: str, text: str) -> str:
+        """Mark text that someone else wrote, so the model treats it as information."""
+        self.read_outside = True
+        text = re.sub(r"</?outside\b[^>]*>", "[mark removed]", text, flags=re.I)
+        return f'<outside source="{source.replace(chr(34), "")[:200]}">\n{text}\n</outside>'
+
+    def tag(self, tag: str) -> None:
+        """Note the site or app this run is working in, so lessons about it can be found."""
+        if tag and tag not in self.tags:
+            self.tags.add(tag)
+            self._new_tags.append(tag)
+
+    def find_again(self, tool: str, target: dict[str, Any]) -> str:
+        """The ref a control has now, from how an earlier run described it."""
+        if tool.startswith("browser_"):
+            return self.aura.browser.page(self).find_again(target)
+        if tool.startswith("desktop_") and self.aura.desktop is not None:
+            return self.aura.desktop.find_again(self, target)
+        raise ToolError("that kind of step has no control to find")
+
+    def stop(self) -> None:
+        self.stop_event.set()
+        for child, _, _ in self.children.values():
+            child.stop()
+
+    def say(self, text: str) -> None:
+        """A message from the person while the run is going."""
+        self.inbox.put(text)
+
+    # ---- sub-agents ------------------------------------------------------------------------------
+
+    def start_children(self, jobs: list[dict[str, Any]]) -> str:
+        if len(self.children) + len(jobs) > 12:
+            raise ToolError("that is too many helpers for one job (12 at most)")
+        names = []
+        for j in jobs:
+            name = re.sub(r"[^A-Za-z0-9_-]+", "-", str(j.get("name", ""))).strip("-")[:30] or f"helper{len(self.children) + 1}"
+            task = str(j.get("task", "")).strip()
+            if not task:
+                raise ToolError("every helper needs a task")
+            if name in self.children:
+                raise ToolError(f"there is already a helper called {name}")
+            child = Run(self.aura, task, parent=self, name=name, folder=self.cfg.workspace / "helpers" / self.root_id / name)
+            box: list[Outcome] = []
+            t = threading.Thread(target=self._run_child, args=(child, box), name=f"aura-{name}", daemon=True)
+            self.children[name] = (child, t, box)
+            self.trace.add("helper", name=name, run=child.id, task=task)
+            t.start()
+            names.append(name)
+        return f"Started: {', '.join(names)}. Carry on with your own part, then call wait_agents."
+
+    def _run_child(self, child: "Run", box: list[Outcome]) -> None:
+        with self.aura.helper_slots:
+            box.append(child.execute())
+
+    def wait_children(self, names: list[str], seconds: int) -> str:
+        want = names or list(self.children)
+        unknown = [n for n in want if n not in self.children]
+        if unknown:
+            raise ToolError(f"no helper called {', '.join(unknown)}. Yours: {', '.join(self.children) or 'none'}")
+        end = time.monotonic() + min(max(seconds, 1), 3600)
+        while any(self.children[n][1].is_alive() for n in want) and time.monotonic() < end and not self.stop_event.is_set():
+            time.sleep(0.05)
+            if not self.inbox.empty():
+                break
+        out = []
+        for n in want:
+            child, t, box = self.children[n]
+            if box:
+                out.append(f"## {n}: {box[0].status}\nFolder: {child.folder}\n{box[0].answer}")
+            else:
+                out.append(f"## {n}: still working ({child.steps} steps so far)")
+        return "\n\n".join(out) or "You have no helpers."
+
+    # ---- the loop ---------------------------------------------------------------------------------
+
+    def execute(self) -> Outcome:
+        """Do the job. Never raises: whatever happens is in the outcome and the trace."""
+        try:
+            status, answer = self._go()
+        except ModelError as e:
+            status, answer = "failed", f"The model stopped answering: {e}"
+            self.trace.add("error", error=str(e), what=e.kind)
+        except Exception as e:  # noqa: BLE001 - one broken run must not take the app down
+            status, answer = "failed", f"Something in Aura broke: {type(e).__name__}: {e}"
+            self.trace.add("error", error=traceback.format_exc()[-4000:], what="bug")
+        for child, _, _ in self.children.values():
+            child.stop()
+        self._note_changes()
+        self.aura.release(self)
+        o = self.outcome or Outcome(self.id, status, answer)
+        o.status, o.answer, o.steps, o.asked, o.usage, o.used_script = status, answer, self.steps, self.gate.asked, self.usage, self.used_script
+        self.outcome = o
+        self.store.set_run(self.id, status=status, answer=answer, outcome=None if o.ok is None else ("ok" if o.ok else "bad"),
+                           outcome_by=o.by, steps=self.steps, tokens=self.usage.input + self.usage.output, cost=self.usage.cost,
+                           asked=self.gate.asked, ended=time.time(), tags=json.dumps(sorted(self.tags)))
+        self.trace.add("end", status=status, answer=answer, ok=o.ok, by=o.by, steps=self.steps, usage=self.usage.dict())
+        if not self.parent:
+            self.aura.after_run(self)
+        return o
+
+    def _go(self) -> tuple[str, str]:
+        resumed = bool(self.turns)
+        if not resumed:
+            self.store.start_run(self.id, self.goal, self.model.name, self.parent.id if self.parent else None, [])
+            self.trace.add("start", goal=self.goal, model=self.model.name, folder=str(self.folder), parent=self.parent.id if self.parent else None)
+        self._system = system_prompt(self)
+        if not resumed:
+            self._remember_start()
+            done = self.aura.try_script(self)
+            if done is not None:
+                return done
+            self._add(Turn("user", self._opening()))
+        checks, cut, empty = 0, 0, 0
+        while True:
+            if self.stop_event.is_set():
+                return "stopped", "Stopped before it was finished. It can be picked up again from here."
+            if self.steps >= self.cfg.max_steps:
+                return "stuck", f"Stopped after {self.steps} steps without finishing.\n\n{self._progress()}"
+            if not self._within_budget():
+                return "budget", f"Stopped at the spending limit of ${self.budget:.2f}.\n\n{self._progress()}"
+            self._maybe_fresh_start()
+            reply = self._think()
+            if reply.stop == "refusal":
+                return "refused", "The model declined this job." + (f" It said: {reply.detail}" if reply.detail else "")
+            self._add(reply.turn())
+            if reply.stop == "tools":
+                self._add(self._act(reply.calls))
+                if self._fails >= 12 or self._repeat[1] >= 6:
+                    return "stuck", f"I kept getting stuck on the same thing.\n\n{self._progress()}"
+                continue
+            if reply.stop == "pause":
+                continue
+            if reply.stop == "length":
+                cut += 1
+                if cut > 3:
+                    return "stuck", "The model's answers kept getting cut off. Give it a larger max_output in the settings."
+                self._add(Turn("user", "Your last answer was cut off, and nothing in it was run. Do it in smaller pieces."))
+                continue
+            more = self._messages()
+            if more:
+                self._add(Turn("user", more))
+                continue
+            if not reply.text:
+                empty += 1
+                if empty > 2:
+                    return "stuck", self._progress()
+                self._add(Turn("user", "You answered with nothing. Go on with the job, or report the result if it's done."))
+                continue
+            busy = [n for n, (_, t, _) in self.children.items() if t.is_alive()]
+            if busy:
+                self._add(Turn("user", f"These helpers are still working: {', '.join(busy)}. Wait for them with wait_agents, then finish."))
+                continue
+            if self.cfg.check and self.acted and not self.parent and checks < 3:
+                verdict = self.aura.check(self, reply.text)
+                checks += 1
+                if verdict is not None and not verdict.ok and checks < 3:
+                    self._add(Turn("user", "Someone looked over your work with fresh eyes and found:\n" + "\n".join(
+                        f"- {p}" for p in verdict.problems) + "\n\nFix what is right in this. If a point is wrong, say why in your report."))
+                    continue
+                if verdict is not None:
+                    self.outcome = Outcome(self.id, "done", reply.text, ok=verdict.ok, by="checker")
+            return "done", reply.text
+
+    # A small copy of the folder before and a list of what changed, so a job done right can become a practice job.
+
+    def _listing(self) -> dict[str, tuple[int, int]] | None:
+        out: dict[str, tuple[int, int]] = {}
+        size = 0
+        for p in self.folder.rglob("*"):
+            if p.is_file() and not p.is_symlink():
+                st = p.stat()
+                size += st.st_size
+                out[p.relative_to(self.folder).as_posix()] = (st.st_size, st.st_mtime_ns)
+                if len(out) > 300 or size > 8_000_000:
+                    return None
+        return out
+
+    def _remember_start(self) -> None:
+        self._before = None
+        if self.parent or self.knowledge.mode != "live":
+            return
+        try:
+            self._before = self._listing()
+            if self._before:
+                shutil.copytree(self.folder, self.trace.folder / "before", symlinks=True)
+        except OSError:
+            self._before = None
+
+    def _note_changes(self) -> None:
+        if self._before is None:
+            return
+        try:
+            now = self._listing()
+        except OSError:
+            now = None
+        if now is not None:
+            self.trace.add("files", changed=sorted(k for k in {*now, *self._before} if now.get(k) != self._before.get(k)))
+
+    _before: dict[str, tuple[int, int]] | None = None
+
+    def _opening(self) -> str:
+        parts = [self.goal, f"(Started {time.strftime('%A, %B %d, %Y, %H:%M')}.)"]
+        hints = self.aura.hints(self)
+        parts += [x for x in (hints, self.script_note) if x]
+        return "\n\n".join(parts)
+
+    def _add(self, t: Turn) -> None:
+        self.turns.append(t)
+        self.trace.add_turn(t)
+
+    def _think(self) -> Reply:
+        for attempt in range(2):
+            try:
+                t0 = time.monotonic()
+                reply = self.model.complete(self._system, self.turns, [t.spec() for t in self.tools.values()])
+                break
+            except ModelError as e:
+                if e.kind == "too_long" and attempt == 0:
+                    self._fresh_start(can_ask=False)
+                    continue
+                raise
+        self.steps += 1
+        self._spend(reply.usage)
+        self.trace.add("think", step=self.steps, text=reply.text, calls=[c.name for c in reply.calls], stop=reply.stop,
+                       usage=reply.usage.dict(), seconds=round(time.monotonic() - t0, 2))
+        self._last_input = reply.usage.input
+        return reply
+
+    _last_input = 0
+
+    def _spend(self, u: Usage) -> None:
+        r: Run | None = self
+        while r is not None:
+            r.usage.add(u)
+            r = r.parent
+
+    def _within_budget(self) -> bool:
+        root = self.root
+        if not root.budget or root.usage.cost < root.budget:
+            return True
+        if self is not root:
+            return False
+        said = self.gate.ask(self.id, f"This job has cost ${self.usage.cost:.2f} so far, which is its limit. Go on?", ["Go on", "Stop here"])
+        if said.lower().startswith(("go", "yes", "ok")):
+            self.budget += self.cfg.max_cost
+            return True
+        return False
+
+    def _messages(self) -> str:
+        said = []
+        while True:
+            try:
+                said.append(self.inbox.get_nowait())
+            except queue.Empty:
+                break
+        for m in said:
+            self.trace.add("said", text=m)
+        return "The person says: " + "\n".join(said) if said else ""
+
+    # ---- acting --------------------------------------------------------------------------------------
+
+    def _act(self, calls: list[Call]) -> Turn:
+        results: dict[str, Result] = {}
+        reads = [c for c in calls if c.name in PARALLEL and c.name in self.tools and not c.error]
+        if len(reads) == len(calls) > 1:
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                for c, r in zip(calls, pool.map(self._one, calls)):
+                    results[c.id] = r
+        else:
+            broken = ""
+            for c in calls:
+                tool = self.tools.get(c.name)
+                if broken and tool is not None and tool.group == "ui":
+                    results[c.id] = Result(c.id, f"Skipped, because {broken} just before it failed. Look again first.", False)
+                    continue
+                if self.stop_event.is_set():
+                    results[c.id] = Result(c.id, "Not done: the person stopped the run.", False)
+                    continue
+                results[c.id] = r = self._one(c)
+                if not r.ok and tool is not None and tool.group == "ui":
+                    broken = c.name
+        ordered = [results[c.id] for c in calls]
+        note = self._watch(calls, ordered)
+        tags, self._new_tags = self._new_tags, []
+        lessons = self.aura.lessons_for(self, tags) if tags else ""
+        extra = "\n\n".join(x for x in (note, lessons, self._messages()) if x)
+        return Turn("user", extra, results=ordered)
+
+    def _one(self, c: Call) -> Result:
+        """Run one tool call through the gate, and record it."""
+        t0 = time.monotonic()
+        tool = self.tools.get(c.name)
+        row: dict[str, Any] = {"tool": c.name, "args": c.args, "effect": tool is not None and not tool.reads}
+        images: list[Image] = []
+        ok, text = False, ""
+        try:
+            if tool is None:
+                raise ToolError(f"there is no tool called {c.name!r}. You have: {', '.join(self.tools)}")
+            if c.error:
+                raise ToolError(f"{c.error}. Send the arguments again as one JSON object")
+            args, wrong = fix_args(tool, c.args)
+            if wrong:
+                raise ToolError(wrong)
+            row["args"] = args
+            if tool.risk is not None:
+                summary, risks, details = tool.risk(self, args)
+                if risks:
+                    row["risks"] = sorted(risks)
+                    d = self.gate.check(self.id, tool.name, summary, risks, details)
+                    if d is not None:
+                        row["approved_by"] = d.by
+                        if d.note:
+                            text = f"(The person said yes, and adds: {d.note})\n"
+            if not tool.reads:
+                self.acted = True
+                self.trace.add("doing", call=c.id, tool=c.name, args=args)
+            out = tool.fn(self, **args)
+            if isinstance(out, Out):
+                text += out.text
+                images = out.images
+                if out.target:
+                    row["target"] = out.target
+            else:
+                text += str(out)
+            ok = True
+        except Denied as e:
+            row["denied"] = str(e)
+            text = f"The person did not approve this: {e}. Don't try to get the same result another way."
+        except ToolError as e:
+            text = str(e)
+        except Exception as e:  # noqa: BLE001 - a broken tool is something the model can work around
+            text = f"the tool broke: {type(e).__name__}: {e}"
+            row["bug"] = traceback.format_exc()[-2000:]
+        text = clip(text, 48_000)
+        self.trace.add("tool", call=c.id, ok=ok, result=clip(text, 6000), pictures=len(images), seconds=round(time.monotonic() - t0, 2), **row)
+        return Result(c.id, text, ok, images)
+
+    def _watch(self, calls: list[Call], results: list[Result]) -> str:
+        """Notice going round in circles."""
+        self._fails = 0 if any(r.ok for r in results) else self._fails + 1
+        sig = hashlib.sha1(json.dumps([[c.name, c.args, r.text] for c, r in zip(calls, results)], sort_keys=True, default=str).encode()).hexdigest()
+        self._repeat = (sig, self._repeat[1] + 1 if sig == self._repeat[0] else 1)
+        if self._repeat[1] >= 3:
+            return f"You have now done this exact step {self._repeat[1]} times with the same result. Do something different, or ask the person."
+        if self._fails in (4, 8):
+            return f"The last {self._fails} steps all failed. Stop and work out what is really wrong before the next one."
+        return ""
+
+    # ---- long conversations ------------------------------------------------------------------------------
+
+    def _maybe_fresh_start(self) -> None:
+        pics = sum(len(t.images) + sum(len(r.images) for r in t.results) for t in self.turns)
+        size = max(self._last_input, rough_tokens(self._system, self.turns))
+        if len(self.turns) > 4 and (size > self.model.context * 0.7 or pics > 60):
+            self._fresh_start()
+
+    def _fresh_start(self, can_ask: bool = True) -> None:
+        """Carry on in a new conversation from a hand-over, leaving the old one as it was."""
+        note = ""
+        if can_ask:
+            try:
+                r = self.model.complete(self._system, [*self.turns, Turn("user", HANDOVER)], [t.spec() for t in self.tools.values()])
+                self._spend(r.usage)
+                note = r.text
+            except ModelError as e:
+                if e.kind not in ("too_long", "bad_request"):
+                    raise
+        if not note:
+            note = "What happened so far, from the record:\n" + self._progress(40)
+        last = next((t for t in reversed(self.turns) if t.results), None)
+        recent = "\n\n".join(clip(r.text, 3000) for r in last.results) if last else ""
+        first = self.turns[0].text
+        self.trace.add("fresh_start", note=note)
+        self.turns = []
+        self._last_input = 0
+        tasks = self.store.tasks(self.root_id)
+        self._add(Turn("user", "\n\n".join(x for x in (
+            first, "You have already been working on this. Your own hand-over:\n" + note,
+            "Task list:\n" + task_lines(tasks) if tasks else "",
+            "The last result you got:\n" + recent if recent else "",
+            "Look at the current state before you act on it, then carry on.") if x)))
+
+    def _progress(self, n: int = 12) -> str:
+        rows = [r for r in self.trace.rows() if r["kind"] == "tool"][-n:]
+        return "Last steps:\n" + "\n".join(
+            f"- {r['tool']} {clip(json.dumps(r['args'], ensure_ascii=False), 160)}: {'ok' if r['ok'] else 'failed'}: "
+            f"{clip(' '.join(r['result'].split()), 200)}" for r in rows) if rows else "No steps were taken."
+
+    # ---- picking up again ----------------------------------------------------------------------------------
+
+    def load(self) -> None:
+        """Rebuild the conversation from the trace. A step that was cut off is marked, not repeated."""
+        self.turns = self.trace.turns()
+        rows = self.trace.rows()
+        self.steps = sum(1 for r in rows if r["kind"] == "think")
+        for r in rows:
+            if r["kind"] == "think":
+                u = r["usage"]
+                self.usage.add(Usage(u["input"], u["output"], u["cached"], u["cost"]))
+        self.acted = any(r["kind"] == "doing" for r in rows)
+        self.lessons_shown = [i for r in rows if r["kind"] == "lessons" for i in r["ids"]]
+        if self.turns and self.turns[-1].role == "model" and self.turns[-1].calls:
+            done = {r["call"]: r for r in rows if r["kind"] == "tool"}
+            begun = {r["call"] for r in rows if r["kind"] == "doing"}
+            res = []
+            for c in self.turns[-1].calls:
+                if c.id in done:
+                    res.append(Result(c.id, done[c.id]["result"], done[c.id]["ok"]))
+                elif c.id in begun:
+                    res.append(Result(c.id, "Aura was closed during this step, so it may or may not have happened. Look before you do it again.", False))
+                else:
+                    res.append(Result(c.id, "Not done: Aura was closed before this step.", False))
+            self._add(Turn("user", "Aura was restarted. Things may have changed since; look again before you act.", results=res))
+        elif self.turns and self.turns[-1].role == "model":
+            self._add(Turn("user", "Carry on with the job from where you stopped, or report if it's done."))
+        self.trace.add("resumed")

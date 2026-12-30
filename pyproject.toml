@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aura"
+version = "0.1.0"
+description = "Aura: a desktop agent for your own Mac or PC that works with any model and keeps only the lessons that prove themselves."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "anthropic>=2.0,<3",      # Claude; also brings httpx2, used for every other model server
+  "httpx2>=2.0,<3",
+  "websockets>=14",         # talks to Chrome
+  "pillow>=11",             # screenshots
+  "comtypes>=1.4; sys_platform == 'win32'",                          # reads Windows apps
+  "pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'",  # reads Mac apps
+  "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
+  "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",
+]
+
+[project.scripts]
+aura = "aura.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"aura.browser" = ["*.js"]
+"aura.app" = ["*.html"]
+"aura.desktop" = ["data/*.json"]
+"aura.lab.practice_app" = ["*.ps1"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

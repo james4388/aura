@@ -1,0 +1,177 @@
+"""Settings: ``~/.aura/config.toml``, ``~/.aura/.env`` for keys, and environment variables.
+
+    AURA_HOME        where Aura keeps its settings, records and lessons (default ~/.aura)
+    AURA_WORKSPACE   the folder Aura may freely work in (default ~/Aura)
+    AURA_MODEL       use this model for everything in this run, by its name in config.toml
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .models import ChatModel, ClaudeModel, Model, ModelError, ResponsesModel
+
+#: Jobs a model can be picked for. Anything not set falls back to "main".
+ROLES = {
+    "main": "does the work",
+    "helper": "sub-agents",
+    "checker": "looks at finished work with fresh eyes",
+    "learner": "turns a run into lessons",
+}
+
+#: Starting points for `aura setup`. Local servers need no key.
+PRESETS: dict[str, dict[str, Any]] = {
+    "claude": {"kind": "claude", "model": "claude-opus-5-6", "key_env": "ANTHROPIC_API_KEY", "context": 1_000_000,
+               "price_in": 4.0, "price_out": 20.0},
+    "openai": {"kind": "openai", "model": "gpt-6.3-astra", "key_env": "OPENAI_API_KEY", "context": 1_050_000,
+               "price_in": 8.0, "price_out": 40.0},
+    "ollama": {"kind": "chat", "model": "qwen3.8:27b", "base_url": "http://127.0.0.1:11434/v1", "context": 32_000},
+    "lmstudio": {"kind": "chat", "model": "local-model", "base_url": "http://127.0.0.1:1234/v1", "context": 32_000},
+    "vllm": {"kind": "chat", "model": "local-model", "base_url": "http://127.0.0.1:8000/v1", "context": 32_000},
+    "openrouter": {"kind": "chat", "model": "pick-a-model", "base_url": "https://openrouter.ai/api/v1",
+                   "key_env": "OPENROUTER_API_KEY", "context": 200_000, "vision": True},
+    "gemini": {"kind": "chat", "model": "pick-a-model", "key_env": "GEMINI_API_KEY", "context": 1_000_000, "vision": True,
+               "base_url": "https://generativelanguage.googleapis.com/v1beta/openai"},
+}
+
+
+def home() -> Path:
+    return Path(os.environ.get("AURA_HOME") or Path.home() / ".aura").expanduser()
+
+
+def load_env(path: Path) -> None:
+    """Read KEY=value lines. A variable that is already set wins."""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$", line)
+        if m and not line.lstrip().startswith("#"):
+            os.environ.setdefault(m.group(1), m.group(2).strip("'\""))
+
+
+@dataclass
+class Config:
+    home: Path
+    workspace: Path
+    folders: list[Path] = field(default_factory=list)      # other folders Aura may read and write
+    models: dict[str, dict[str, Any]] = field(default_factory=dict)
+    roles: dict[str, str] = field(default_factory=dict)
+    max_steps: int = 150
+    max_cost: float = 5.0                                  # US dollars for one run, 0 = no limit
+    check: bool = True                                     # a fresh model checks finished work
+    learn: bool = True
+    unproven: bool = True                                  # show lessons the lab hasn't tested yet, marked as such
+    sandbox: str = "auto"                                  # auto, docker, none
+    docker_image: str = "python:3.12-slim"
+    browser: dict[str, Any] = field(default_factory=dict)  # attach, path, headless
+    mcp: dict[str, dict[str, Any]] = field(default_factory=dict)
+    skill_folders: list[Path] = field(default_factory=list)
+
+    @classmethod
+    def load(cls, home_dir: Path | None = None) -> "Config":
+        h = Path(home_dir) if home_dir else home()
+        load_env(h / ".env")
+        d: dict[str, Any] = {}
+        if (h / "config.toml").exists():
+            try:
+                d = tomllib.loads((h / "config.toml").read_text(encoding="utf-8"))
+            except tomllib.TOMLDecodeError as e:
+                raise SystemExit(f"{h / 'config.toml'} has a mistake: {e}") from None
+        ws = os.environ.get("AURA_WORKSPACE") or d.get("workspace") or str(Path.home() / "Aura")
+        limits = d.get("limits", {})
+        c = cls(home=h, workspace=Path(ws).expanduser().resolve(),
+                folders=[Path(p).expanduser().resolve() for p in d.get("folders", [])],
+                models=d.get("models", {}), roles=d.get("roles", {}),
+                max_steps=int(limits.get("steps", 150)), max_cost=float(limits.get("dollars", 5.0)),
+                check=bool(d.get("check", True)), learn=bool(d.get("learn", True)), unproven=bool(d.get("unproven_lessons", True)),
+                sandbox=d.get("sandbox", {}).get("kind", "auto"),
+                docker_image=d.get("sandbox", {}).get("image", "python:3.12-slim"),
+                browser=d.get("browser", {}), mcp=d.get("mcp", {}),
+                skill_folders=[Path(p).expanduser() for p in d.get("skill_folders", [])])
+        return c
+
+    def ensure(self) -> None:
+        for p in (self.home, self.home / "runs", self.home / "skills", self.workspace):
+            p.mkdir(parents=True, exist_ok=True)
+
+    def model_name(self, role: str = "main") -> str:
+        name = os.environ.get("AURA_MODEL") or self.roles.get(role) or self.roles.get("main")
+        if not name and self.models:
+            name = next(iter(self.models))
+        if not name:
+            raise ModelError("no model is set up yet. Run: aura setup", "auth")
+        if name not in self.models:
+            raise ModelError(f"there is no model named {name!r} in {self.home / 'config.toml'}", "not_found")
+        return name
+
+    def model(self, role: str = "main") -> Model:
+        name = self.model_name(role)
+        return build_model(name, self.models[name])
+
+
+def build_model(name: str, d: dict[str, Any]) -> Model:
+    kind = d.get("kind", "chat")
+    key_env = d.get("key_env", "")
+    key = os.environ.get(key_env) if key_env else None
+    kw: dict[str, Any] = {"name": name, "api_key": key, "price": (float(d.get("price_in", 0)), float(d.get("price_out", 0)))}
+    for k in ("context", "max_output", "effort", "vision", "timeout"):
+        if k in d:
+            kw[k] = d[k]
+    if kind == "claude":
+        # With no key set, Anthropic's SDK looks for its own sign-in (`ant auth login`).
+        return ClaudeModel(d["model"], base_url=d.get("base_url"), **kw)
+    if key_env and not key:
+        raise ModelError(f"{name} needs a key: put {key_env}=... in {home() / '.env'}", "auth")
+    if kind == "openai":
+        if d.get("base_url"):
+            kw["base_url"] = d["base_url"]
+        return ResponsesModel(d["model"], **kw)
+    if kind == "chat":
+        return ChatModel(d["model"], base_url=d["base_url"], tools=d.get("tools", "native"), extra=d.get("extra"), **kw)
+    raise ModelError(f"model {name!r} has an unknown kind {kind!r} (use claude, openai or chat)", "bad_request")
+
+
+def _toml(v: Any) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return str(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml(x) for x in v) + "]"
+    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def write_config(home_dir: Path, workspace: Path, models: dict[str, dict[str, Any]], roles: dict[str, str]) -> Path:
+    lines = ["# Aura's settings. Keys never go here: they go in the .env file next to it.", "",
+             "# The folder Aura may freely work in, and other folders you let it use.",
+             f"workspace = {_toml(str(workspace))}", "folders = []", "",
+             "check = true    # a fresh model checks finished work", "learn = true    # learn from each run",
+             "unproven_lessons = true   # show lessons the lab has not tested yet, marked as not proven", "",
+             "[limits]        # for one run", "steps = 150", "dollars = 5.0", "",
+             "[sandbox]", "kind = \"auto\"   # auto, docker or none", "",
+             "[browser]", "# attach = \"http://127.0.0.1:9222\"   # use a Chrome you started yourself", "",
+             "[roles]         # which model does what; unset ones use main"]
+    lines += [f"{r} = {_toml(m)}" for r, m in roles.items()]
+    for name, d in models.items():
+        lines += ["", f"[models.{_toml(name)}]"] + [f"{k} = {_toml(v)}" for k, v in d.items() if not isinstance(v, dict)]
+    path = home_dir / "config.toml"
+    home_dir.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def save_key(home_dir: Path, var: str, value: str) -> None:
+    """Add or replace one key in the .env file, readable only by its owner."""
+    path = home_dir / ".env"
+    old = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    keep = [x for x in old if not re.match(rf"\s*(export\s+)?{re.escape(var)}\s*=", x)]
+    home_dir.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("\n".join(keep + [f"{var}={value}"]) + "\n")
+    os.environ[var] = value

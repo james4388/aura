@@ -1,0 +1,240 @@
+"""Aura's window: a small page served to this computer only.
+
+Everything goes through one secret that is made fresh each time. Without it a
+request gets nothing, so another website open in the same browser can't start a
+job or press yes. The page's title starts with "Aura · ", and Aura's own hands
+refuse to work any window that does (see ``desktop/hands.py``).
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import queue
+import secrets
+import threading
+import time
+import uuid
+import webbrowser
+from importlib import resources
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+from ..agent import Aura
+from ..config import Config
+from ..gate import Approval, Decision
+from ..models import ModelError
+from ..trace import Trace
+
+
+class Window:
+    """The person, through the page. Also collects what the page has to show."""
+
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+        self.cards: dict[str, dict[str, Any]] = {}
+        self._answers: dict[str, "queue.Queue[dict[str, Any]]"] = {}
+        self._new = threading.Condition()
+
+    def push(self, kind: str, **data: Any) -> None:
+        with self._new:
+            self.events.append({"n": len(self.events) + 1, "kind": kind, **data})
+            self._new.notify_all()
+
+    def listen(self, run: str, row: dict[str, Any]) -> None:
+        if row["kind"] not in ("turn", "doing"):
+            self.push("row", run=run, row=slim(row))
+
+    def since(self, n: int, wait: float) -> list[dict[str, Any]]:
+        with self._new:
+            if len(self.events) <= n:
+                self._new.wait(wait)
+            return self.events[n: n + 500]
+
+    def _card(self, card: dict[str, Any]) -> dict[str, Any]:
+        box: "queue.Queue[dict[str, Any]]" = queue.Queue()
+        self.cards[card["id"]], self._answers[card["id"]] = card, box
+        self.push("card", card=card)
+        got = box.get()
+        self.cards.pop(card["id"], None)
+        self._answers.pop(card["id"], None)
+        self.push("card_done", id=card["id"], answer=got)
+        return got
+
+    def answer(self, card: str, got: dict[str, Any]) -> bool:
+        box = self._answers.get(card)
+        if box is None or not box.empty():
+            return False
+        box.put(got)
+        return True
+
+    def drop_all(self) -> None:
+        for c in list(self._answers):
+            self.answer(c, {"ok": False, "note": "the window was closed", "text": ""})
+
+    def approve(self, a: Approval) -> Decision:
+        got = self._card({"id": a.id, "type": "approve", "run": a.run, "summary": a.summary, "why": a.why(), "details": a.details, "remember": a.can_remember})
+        return Decision(bool(got.get("ok")), str(got.get("note", ""))[:2000], bool(got.get("remember")) and a.can_remember)
+
+    def ask(self, run: str, question: str, options: list[str]) -> str:
+        return str(self._card({"id": uuid.uuid4().hex[:8], "type": "ask", "run": run, "summary": question, "options": options}).get("text", ""))[:4000]
+
+
+def slim(row: dict[str, Any]) -> dict[str, Any]:
+    """A trace row without what the page doesn't show."""
+    keep = {k: v for k, v in row.items() if k in ("n", "t", "kind", "text", "calls", "tool", "args", "ok", "result", "status", "answer", "steps", "goal", "name", "task", "lessons",
+                                                   "ids", "by", "error", "question", "denied", "note", "usage", "problems", "run")}
+    if "result" in keep:
+        keep["result"] = keep["result"][:1500]
+    if "args" in keep:
+        keep["args"] = {k: (v if len(str(v)) < 300 else str(v)[:300] + "…") for k, v in keep["args"].items()}
+    return keep
+
+
+class App:
+    def __init__(self, cfg: Config, **kw: Any) -> None:
+        self.window = Window()
+        self.aura = Aura(cfg, self.window, self.window.listen, **kw)
+        self.secret = secrets.token_urlsafe(24)
+        self.live: dict[str, Any] = {}
+
+    def start(self, run: Any) -> str:
+        self.live[run.id] = run
+
+        def go() -> None:
+            run.execute()
+            self.live.pop(run.id, None)
+            self.window.push("changed")
+        threading.Thread(target=go, name=f"aura-run-{run.id}", daemon=True).start()
+        return run.id
+
+    def state(self) -> dict[str, Any]:
+        st = self.aura.store
+        try:
+            model = self.aura.cfg.model_name() if not self.aura._models else self.aura.model().name
+        except ModelError as e:
+            model = f"none ({e})"
+        return {"model": model, "live": list(self.live), "cards": list(self.window.cards.values()), "at": len(self.window.events),
+                "runs": st.all("SELECT id,goal,status,outcome,steps,cost,started FROM runs WHERE parent IS NULL ORDER BY started DESC LIMIT 40"),
+                "tasks": st.all("SELECT * FROM tasks ORDER BY id DESC LIMIT 100"), "lessons": [
+                    {k: x[k] for k in ("id", "situation", "advice", "status", "why")} for x in self.aura.lessons.all(model) if x["status"] != "dropped"]}
+
+    def do(self, what: str, d: dict[str, Any]) -> dict[str, Any]:
+        run = self.live.get(str(d.get("run", "")))
+        if what == "run":
+            goal = str(d.get("goal", "")).strip()
+            if not goal:
+                return {"error": "Say what to do first."}
+            self.aura.model("main")                  # a missing model or key shows at once
+            return {"run": self.start(self.aura.new_run(goal))}
+        if what == "say":
+            if run:
+                run.say(str(d["text"]))
+                return {"run": run.id}
+            return {"run": self.start(self.aura.resume(str(d["run"]), str(d["text"])))}
+        if what == "stop":
+            if run:
+                run.stop()
+                for c in list(self.window.cards.values()):
+                    self.window.answer(c["id"], {"ok": False, "note": "the person stopped the job", "text": ""})
+            return {}
+        if what == "answer":
+            return {"ok": self.window.answer(str(d["id"]), d)}
+        if what == "verdict":
+            rid, ok, note = str(d["run"]), bool(d["ok"]), str(d.get("note", ""))
+            threading.Thread(target=lambda: (self.aura.verdict(rid, ok, note), self.window.push("changed")), daemon=True).start()
+            return {}
+        if what == "drop_lesson":
+            self.aura.lessons.drop(int(d["id"]))
+            return {}
+        if what == "task":
+            self.aura.store.set_task(int(d["id"]), str(d["status"]))
+            return {}
+        return {"error": "unknown"}
+
+
+def handler(app: App) -> type[http.server.BaseHTTPRequestHandler]:
+    page = resources.files("aura.app").joinpath("index.html").read_text(encoding="utf-8")
+
+    class H(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def _ok(self) -> bool:
+            """This computer's own address, and the secret: against other sites and against names that lead here."""
+            return self._here() and secrets.compare_digest((self.headers.get("X-Aura") or "").encode(), app.secret.encode())
+
+        def _here(self) -> bool:
+            return (self.headers.get("Host") or "").rsplit(":", 1)[0] in ("127.0.0.1", "localhost")
+
+        def _send(self, code: int, data: bytes, kind: str) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _json(self, d: Any, code: int = 200) -> None:
+            self._send(code, json.dumps(d, default=str).encode(), "application/json")
+
+        def do_GET(self) -> None:
+            u = urlsplit(self.path)
+            q = parse_qs(u.query)
+            if u.path == "/" and self._here():       # an empty page: the secret is after the #, which browsers don't send
+                return self._send(200, page.encode(), "text/html; charset=utf-8")
+            if not self._ok():
+                return self._json({"error": "no"}, 403)
+            if u.path == "/api/state":
+                return self._json(app.state())
+            if u.path == "/api/events":
+                return self._json(app.window.since(int(q.get("since", ["0"])[0]), 20))
+            if u.path == "/api/run":
+                row = app.aura.store.get_run(q.get("id", [""])[0])
+                if row is None:
+                    return self._json({"error": "no such run"}, 404)
+                rows = [slim(r) for r in Trace(app.aura.cfg.home / "runs" / row["id"]).rows() if r["kind"] not in ("turn", "doing")]
+                return self._json({"run": row, "rows": rows})
+            self._json({"error": "no such page"}, 404)
+
+        def do_POST(self) -> None:
+            size = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(min(size, 2_000_000))
+            if not self._ok():
+                return self._json({"error": "no"}, 403)
+            try:
+                self._json(app.do(self.path.removeprefix("/api/"), json.loads(body or b"{}")))
+            except (ModelError, KeyError, ValueError) as e:
+                self._json({"error": str(e.args[0] if e.args else e)}, 400)
+
+        def log_message(self, *a: Any) -> None:
+            pass
+    return H
+
+
+def start(app: App, port: int = 0) -> http.server.ThreadingHTTPServer:
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler(app))
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, name="aura-window", daemon=True).start()
+    return srv
+
+
+def serve(cfg: Config, port: int = 0, open_it: bool = True) -> int:
+    app = App(cfg)
+    srv = start(app, port)
+    url = f"http://127.0.0.1:{srv.server_port}/#{app.secret}"
+    print(f"Aura's window: {url}\nKeep this address to yourself. Ctrl+C here closes Aura.")
+    if open_it:
+        webbrowser.open(url)
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print("\nClosing...")
+    finally:
+        app.window.drop_all()
+        app.aura.close()
+        srv.shutdown()
+    return 0

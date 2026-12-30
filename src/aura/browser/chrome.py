@@ -1,0 +1,495 @@
+"""Aura's own Chrome window, and the pages in it.
+
+Aura starts Chrome with a profile of its own, so your everyday tabs and sign-ins
+stay out of reach; sign in once in Aura's window for the sites it should use.
+With ``attach`` in the settings it works in a Chrome you started yourself, and
+only ever in tabs it opened.
+"""
+
+from __future__ import annotations
+
+import base64
+import difflib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from importlib import resources
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import httpx2
+
+from ..models import Image
+from ..tools.base import ToolError, clip
+from .cdp import CDP, CDPError
+
+if TYPE_CHECKING:
+    from ..config import Config
+    from ..loop import Run
+
+VIEW = (1280, 860)
+PAGE_JS = resources.files("aura.browser").joinpath("page.js").read_text(encoding="utf-8")
+
+
+def find_chrome(given: str = "") -> str:
+    env = os.environ.get
+    if given:
+        return given
+    if sys.platform == "darwin":
+        spots = [f"{root}/Applications/{a}" for root in ("", str(Path.home())) for a in (
+            "Google Chrome.app/Contents/MacOS/Google Chrome", "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "Chromium.app/Contents/MacOS/Chromium", "Brave Browser.app/Contents/MacOS/Brave Browser")]
+    elif sys.platform == "win32":
+        roots = [env("PROGRAMFILES", r"C:\Program Files"), env("PROGRAMFILES(X86)", r"C:\Program Files (x86)"), env("LOCALAPPDATA", "")]
+        spots = [os.path.join(r, p) for p in (r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe",
+                                              r"BraveSoftware\Brave-Browser\Application\brave.exe") for r in roots if r]
+    else:
+        spots = [p for n in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge") if (p := shutil.which(n))]
+    for s in spots:
+        if os.path.exists(s):
+            return s
+    raise ToolError("I found no Chrome, Edge, Brave or Chromium on this computer. Install one, or set browser.path in the settings")
+
+
+class Browser:
+    def __init__(self, cfg: "Config") -> None:
+        self.cfg = cfg
+        self.set = cfg.browser
+        self._lock = threading.RLock()
+        self._cdp: CDP | None = None
+        self._proc: subprocess.Popen | None = None
+        self.pages: dict[str, list[Page]] = {}       # run id -> its tabs, the current one last
+
+    # -- starting and stopping ---------------------------------------------------------
+
+    @property
+    def cdp(self) -> CDP:
+        with self._lock:
+            if self._cdp is None or self._cdp.closed:
+                self.pages.clear()
+                self._cdp = CDP(self._attach(self.set["attach"]) if self.set.get("attach") else self._start())
+                self._cdp.listen(self._event)
+                self._cdp.call("Target.setDiscoverTargets", {"discover": True})
+            return self._cdp
+
+    @staticmethod
+    def _attach(url: str) -> str:
+        if url.startswith("ws"):
+            return url
+        try:
+            return httpx2.get(url.rstrip("/") + "/json/version", timeout=10, trust_env=False).json()["webSocketDebuggerUrl"]
+        except (httpx2.HTTPError, KeyError, ValueError):
+            raise ToolError(f"no Chrome answers at {url}. Start it with --remote-debugging-port, or take browser.attach out of the settings") from None
+
+    def _start(self) -> str:
+        profile = self.cfg.home / "browser"
+        profile.mkdir(parents=True, exist_ok=True)
+        port_file = profile / "DevToolsActivePort"
+        port_file.unlink(missing_ok=True)
+        args = [find_chrome(self.set.get("path", "")), "--remote-debugging-port=0", f"--user-data-dir={profile}", "--no-first-run",
+                "--no-default-browser-check", "--disable-features=Translate", f"--window-size={VIEW[0]},{VIEW[1] + 90}", "--disable-session-crashed-bubble",
+                *self.set.get("args", [])]
+        if self.set.get("headless"):
+            args += ["--headless=new", "--hide-scrollbars", "--disable-gpu"]
+        if sys.platform.startswith("linux") and os.geteuid() == 0:
+            args.append("--no-sandbox")              # Chrome refuses to start as root otherwise
+        self._proc = subprocess.Popen([*args, "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=os.name == "posix")
+        end = time.monotonic() + 30
+        while time.monotonic() < end:
+            if port_file.exists():
+                lines = port_file.read_text().splitlines()
+                if len(lines) >= 2:
+                    return f"ws://127.0.0.1:{lines[0]}{lines[1]}"
+            if self._proc.poll() is not None:
+                raise ToolError("Chrome closed as soon as it started. Is Aura's Chrome window already open from another Aura?")
+            time.sleep(0.05)
+        raise ToolError("Chrome didn't start within 30 seconds")
+
+    def close(self) -> None:
+        with self._lock:
+            if self._cdp is not None and not self._cdp.closed:
+                try:
+                    if self._proc is not None:
+                        self._cdp.call("Browser.close", timeout=5)
+                    else:
+                        for run in list(self.pages):
+                            self.close_tabs(run)
+                except CDPError:
+                    pass
+                self._cdp.close()
+            if self._proc is not None:
+                try:
+                    self._proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    self._proc.kill()
+            self._cdp = self._proc = None
+
+    # -- tabs ----------------------------------------------------------------------------
+
+    def page(self, run: "Run") -> "Page":
+        """The run's current tab, opened if it has none."""
+        with self._lock:
+            tabs = [p for p in self.pages.get(run.id, []) if not p.gone]
+            self.pages[run.id] = tabs
+            return tabs[-1] if tabs else self.open_tab(run)
+
+    def open_tab(self, run: "Run") -> "Page":
+        with self._lock:
+            t = self.cdp.call("Target.createTarget", {"url": "about:blank", "width": VIEW[0], "height": VIEW[1]})["targetId"]
+            page = Page(self, t, run)
+            self.pages.setdefault(run.id, []).append(page)
+            return page
+
+    def tabs(self, run: "Run") -> list["Page"]:
+        with self._lock:
+            return [p for p in self.pages.get(run.id, []) if not p.gone]
+
+    def use(self, run: "Run", n: int) -> "Page":
+        with self._lock:
+            tabs = sorted(self.tabs(run), key=lambda p: p.born)
+            if not 1 <= n <= len(tabs):
+                raise ToolError(f"there is no tab {n}; you have {len(tabs)}")
+            page = tabs[n - 1]
+            self.pages[run.id] = [p for p in self.pages[run.id] if p is not page] + [page]
+            return page
+
+    def close_tabs(self, run_id: str) -> None:
+        with self._lock:
+            for p in self.pages.pop(run_id, []):
+                p.close()
+
+    def _event(self, method: str, p: dict[str, Any], session: str) -> None:
+        if method == "Target.targetCreated" and p["targetInfo"].get("openerId") and p["targetInfo"]["type"] == "page":
+            info = p["targetInfo"]
+            with self._lock:
+                for tabs in self.pages.values():
+                    opener = next((t for t in tabs if t.target == info["openerId"]), None)
+                    if opener is not None and all(t.target != info["targetId"] for t in tabs):
+                        page = Page(self, info["targetId"], opener.run)
+                        tabs.append(page)            # a link opened a new tab: go there
+                        opener.news.append("A new tab opened, and you are in it now.")
+                        return
+        elif method in ("Target.targetDestroyed", "Target.targetCrashed"):
+            for tabs in list(self.pages.values()):
+                for t in tabs:
+                    if t.target == p["targetId"]:
+                        t.gone = True
+        elif session:
+            for tabs in list(self.pages.values()):
+                for t in tabs:
+                    if t.session == session:
+                        t.event(method, p)
+
+
+class Page:
+    def __init__(self, browser: Browser, target: str, run: "Run") -> None:
+        self.browser, self.target, self.run = browser, target, run
+        self.born = time.monotonic()
+        self.gone = False
+        self.news: list[str] = []                    # things that happened since the model last looked
+        self.dialog: dict[str, Any] | None = None    # an alert/confirm/prompt that is open now
+        self.lines: list[str] = []                   # the page as the model last saw it
+        self.url = ""
+        self.typed = False
+        self._world = 0
+        self._loading: set[str] = set()
+        c = browser._cdp
+        assert c is not None
+        self.c = c
+        self.session = c.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
+        for m, a in (("Page.enable", {}), ("Runtime.enable", {}), ("Network.enable", {}),
+                     ("Emulation.setFocusEmulationEnabled", {"enabled": True})):
+            self.cmd(m, a)
+        if browser.set.get("headless"):
+            self.cmd("Emulation.setDeviceMetricsOverride", {"width": VIEW[0], "height": VIEW[1], "deviceScaleFactor": 1, "mobile": False})
+        down = run.folder / "downloads"
+        try:
+            c.call("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(down), "eventsEnabled": True})
+        except CDPError:
+            pass
+
+    def cmd(self, method: str, params: dict[str, Any] | None = None, timeout: float = 30) -> dict[str, Any]:
+        return self.c.call(method, params, self.session, timeout)
+
+    def input(self, method: str, params: dict[str, Any]) -> None:
+        if not self.dialog and not self.gone:
+            try:
+                self.c.call(method, params, self.session, 30, until=lambda: self.dialog or self.gone)
+            except CDPError:
+                if not self.gone:                    # a click can close its own tab
+                    raise
+
+    def close(self) -> None:
+        if not self.gone:
+            self.gone = True
+            try:
+                self.c.call("Target.closeTarget", {"targetId": self.target}, timeout=5)
+            except CDPError:
+                pass
+
+    def event(self, method: str, p: dict[str, Any]) -> None:
+        if method == "Page.javascriptDialogOpening":
+            if p["type"] == "alert":
+                self.news.append(f'The page showed a message: "{clip(p["message"], 500)}"')
+                self.cmd("Page.handleJavaScriptDialog", {"accept": True})
+            elif p["type"] == "beforeunload":
+                self.cmd("Page.handleJavaScriptDialog", {"accept": True})
+            else:
+                self.dialog = p
+        elif method == "Page.javascriptDialogClosed":
+            self.dialog = None
+        elif method == "Runtime.executionContextsCleared":
+            self._world = 0
+        elif method == "Network.requestWillBeSent" and p.get("type") in ("Document", "XHR", "Fetch", "Script"):
+            self._loading.add(p["requestId"])
+        elif method in ("Network.loadingFinished", "Network.loadingFailed"):
+            self._loading.discard(p["requestId"])
+        elif method == "Page.downloadWillBegin":
+            self.news.append(f"Downloading {p.get('suggestedFilename', 'a file')} into your downloads folder.")
+
+    # -- talking to page.js ----------------------------------------------------------------
+
+    def _ready(self) -> int:
+        if not self._world:
+            frame = self.cmd("Page.getFrameTree")["frameTree"]["frame"]["id"]
+            self._world = self.cmd("Page.createIsolatedWorld", {"frameId": frame, "worldName": "aura"})["executionContextId"]
+            self.cmd("Runtime.evaluate", {"expression": PAGE_JS, "contextId": self._world})
+        return self._world
+
+    def js(self, fn: str, *args: Any, raw: bool = False) -> Any:
+        """Call one of page.js's functions. Tries again when the page changed under it."""
+        if self.dialog:
+            raise ToolError(f'the page is waiting for an answer to: "{clip(self.dialog["message"], 300)}". Use browser_dialog')
+        for attempt in range(4):
+            try:
+                world = self._ready()
+                r = self.cmd("Runtime.evaluate", {"expression": f"__aura.{fn}({', '.join(json.dumps(a) for a in args)})", "contextId": world,
+                                                  "returnByValue": not raw})
+                if "exceptionDetails" in r:
+                    e = r["exceptionDetails"]
+                    text = (e.get("exception") or {}).get("description") or e.get("text", "")
+                    if "__aura is not defined" in text or "null" in text and attempt < 2:
+                        self._world = 0
+                        time.sleep(0.1)
+                        continue
+                    raise ToolError(f"the page couldn't do that: {clip(text, 300)}")
+                return r["result"] if raw else r["result"].get("value")
+            except CDPError as e:
+                if attempt == 3 or "closed" in str(e):
+                    raise ToolError(f"the browser stopped answering: {e}") from None
+                self._world = 0
+                time.sleep(0.15)
+        raise ToolError("the page kept reloading and couldn't be read")
+
+    # -- waiting ------------------------------------------------------------------------------
+
+    def settle(self, longest: float = 8.0) -> None:
+        """Wait until the page has loaded and stopped changing, not a fixed time."""
+        end, start = time.monotonic() + longest, time.monotonic()
+        time.sleep(0.06)
+        while time.monotonic() < end and not self.dialog and not self.gone:
+            s = self.js("state")
+            busy = self._loading and time.monotonic() - start < longest / 2
+            if s["ready"] == "complete" and s["quiet"] > 180 and not busy:
+                return
+            time.sleep(0.05)
+
+    # -- looking --------------------------------------------------------------------------------
+
+    def _tag(self) -> None:
+        from urllib.parse import urlsplit
+        host = urlsplit(self.url).netloc
+        if host:
+            self.run.tag(f"site:{host}")
+
+    def _news(self) -> str:
+        out, self.news = self.news, []
+        if self.dialog:
+            kind = "question" if self.dialog["type"] == "confirm" else "box to type in"
+            out.append(f'The page shows a {kind} and waits: "{clip(self.dialog["message"], 500)}". Answer it with browser_dialog.')
+        return "\n".join(out)
+
+    def look(self, size: int = 14_000) -> str:
+        """The page as text, with a ref for each control."""
+        self.settle()
+        if self.dialog:
+            return self._news()
+        v = self.js("view", size)
+        self.lines, self.url = v["lines"], v["url"]
+        self._tag()
+        head = f"{v['title'] or '(no title)'}\n{v['url']}"
+        if v["cut"]:
+            head += f"\n(A long page: this is the part around where you are, {min(100, v.get('at', 0))}% down. Scroll for more, or browser_read for all its text.)"
+        body = clip("\n".join(self.lines) or "(an empty page)", size + 4000)
+        news = self._news()
+        return (news + "\n" if news else "") + self.run.outside(v["url"], head + "\n\n" + body)
+
+    def changed(self, did: str) -> str:
+        """What is different after a step. Much shorter than the whole page again."""
+        page = self.browser.page(self.run)
+        if page is not self:
+            news = "\n".join(self.news)
+            self.news = []
+            return f"{did}\n{news}\n{page.look()}"
+        self.settle()
+        if self.dialog:
+            return f"{did}\n{self._news()}"
+        before, old_url = self.lines, self.url
+        v = self.js("view", 14_000)
+        if v["url"].split("#")[0] != old_url.split("#")[0] or not before:
+            return f"{did} The page changed:\n{self.look()}"
+        self.lines, self.url = v["lines"], v["url"]
+        news = self._news()
+        strip = lambda x: x.replace(", focused", "").replace("(focused)", "").rstrip()               # noqa: E731
+        diff = [d for d in difflib.unified_diff([strip(x) for x in before], [strip(x) for x in self.lines], lineterm="", n=0) if not d.startswith(("---", "+++", "@@"))]
+        if len(diff) > 120 and len(diff) > len(self.lines) * 0.6:
+            return f"{did}\n{news}\n{self.look()}"
+        body = self.run.outside(v["url"], clip("\n".join(diff), 9000)) if diff else "Nothing on the page changed."
+        return "\n".join(x for x in (did, news, body) if x)
+
+    def about(self, ref: str) -> dict[str, Any]:
+        a = self.js("about", ref)
+        if a is None:
+            raise ToolError(f"{ref} isn't on the page any more. Look again with browser_look")
+        return a
+
+    def find_again(self, target: dict[str, Any]) -> str:
+        """The ref of a control described by an earlier run. Waits a little for slow pages."""
+        end = time.monotonic() + 5
+        while True:
+            self.settle(3)
+            r = self.js("find", target)
+            if r["n"] == 1:
+                return r["id"]
+            if time.monotonic() > end:
+                raise ToolError("it isn't on the page" if not r["n"] else f"there are {r['n']} like it")
+            time.sleep(0.25)
+
+    # -- acting -----------------------------------------------------------------------------------
+
+    def goto(self, url: str) -> None:
+        self.dialog = None
+        self._world = 0
+        try:
+            r = self.cmd("Page.navigate", {"url": url}, timeout=45)
+        except CDPError as e:
+            raise ToolError(f"couldn't open {url}: {e}") from None
+        if r.get("errorText") and "ERR_ABORTED" not in r["errorText"]:
+            raise ToolError(f"couldn't open {url}: {r['errorText'].replace('net::', '')}")
+        self.lines = []
+        self.settle(20)
+
+    def _mouse(self, kind: str, x: float, y: float, **kw: Any) -> None:
+        self.input("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, **kw})
+
+    def click(self, ref: str, button: str = "left", times: int = 1) -> None:
+        s: dict[str, Any] = {}
+        for _ in range(3):
+            s = self.js("spot", ref)
+            if s.get("gone"):
+                raise ToolError(f"{ref} isn't on the page any more. Look again with browser_look")
+            if "x" in s:
+                break
+            time.sleep(0.2)                          # something may still be moving out of the way
+        if "x" not in s:
+            raise ToolError(f"{ref} can't be clicked: {s['why']}")
+        self._mouse("mouseMoved", s["x"], s["y"])
+        for n in range(1, times + 1):
+            self._mouse("mousePressed", s["x"], s["y"], button=button, clickCount=n)
+            self._mouse("mouseReleased", s["x"], s["y"], button=button, clickCount=n)
+
+    def type(self, ref: str, text: str, append: bool = False) -> str:
+        a = self.about(ref)
+        if a["secret"]:
+            raise ToolError("that box takes a password, code or card number, which I never type. Use hand_over so the person fills it in")
+        if a["role"] == "combobox" and a["type"].startswith("select") or a["type"] in ("date", "time", "datetime-local", "month", "week", "color", "range"):
+            wrong = self.js("set", ref, text)
+            if wrong:
+                hint = " Dates go in as YYYY-MM-DD, times as HH:MM." if a["type"] in ("date", "time", "datetime-local") else ""
+                raise ToolError(f"{a['name']!r} didn't take {text!r}: {wrong}.{hint}")
+            return self.js("value", ref)
+        if a["type"] == "file":
+            raise ToolError("that is a file picker. Use browser_upload")
+        if a["role"] in ("button", "link", "checkbox", "radio"):
+            raise ToolError(f"{ref} is a {a['role']}, not a box to type in")
+        self.click(ref)
+        self.js("end" if append else "focus", ref)
+        if not append and not text:
+            self.press("Backspace")
+        elif text:
+            self.input("Input.insertText", {"text": text})
+        self.typed = True
+        time.sleep(0.05)
+        now = self.js("value", ref)
+        return "" if now is None else str(now)
+
+    KEYS = {"enter": ("Enter", "Enter", 13, "\r"), "tab": ("Tab", "Tab", 9, ""), "escape": ("Escape", "Escape", 27, ""), "esc": ("Escape", "Escape", 27, ""),
+            "backspace": ("Backspace", "Backspace", 8, ""), "delete": ("Delete", "Delete", 46, ""), "space": (" ", "Space", 32, " "),
+            "up": ("ArrowUp", "ArrowUp", 38, ""), "down": ("ArrowDown", "ArrowDown", 40, ""), "left": ("ArrowLeft", "ArrowLeft", 37, ""), "right": ("ArrowRight", "ArrowRight", 39, ""),
+            "home": ("Home", "Home", 36, ""), "end": ("End", "End", 35, ""), "pageup": ("PageUp", "PageUp", 33, ""), "pagedown": ("PageDown", "PageDown", 34, "")}
+
+    def press(self, keys: str) -> None:
+        *mods, key = [k.strip() for k in keys.replace("Arrow", "").split("+")] if keys != "+" else ["+"]
+        flags = 0
+        for m in mods:
+            bit = {"alt": 1, "option": 1, "ctrl": 2, "control": 2, "cmd": 4, "meta": 4, "command": 4, "shift": 8}.get(m.lower())
+            if bit is None:
+                raise ToolError(f"I don't know the key {m!r}")
+            flags |= bit
+        k = self.KEYS.get(key.lower())
+        if k is None and key[:1].upper() == "F" and key[1:].isdigit():
+            k = (key.upper(), key.upper(), 111 + int(key[1:]), "")
+        if k is None and len(key) == 1:
+            k = (key, f"Key{key.upper()}" if key.isalpha() else "", ord(key.upper()), key)
+        if k is None:
+            raise ToolError(f"I don't know the key {key!r}. Try Enter, Tab, Escape, Down, or a letter with Ctrl+")
+        name, code, num, text = k
+        p: dict[str, Any] = {"key": name, "code": code, "windowsVirtualKeyCode": num, "modifiers": flags}
+        if text and not flags & 7:
+            p["text"] = text
+        if flags & 6 and key.lower() == "a":
+            p["commands"] = ["selectAll"]
+        self.input("Input.dispatchKeyEvent", {"type": "keyDown" if "text" in p else "rawKeyDown", **p})
+        self.input("Input.dispatchKeyEvent", {"type": "keyUp", **{x: y for x, y in p.items() if x not in ("text", "commands")}})
+
+    def picture(self, ref: str = "") -> Image:
+        p: dict[str, Any] = {"format": "jpeg", "quality": 80}
+        if ref:
+            r = self.js("rect", ref)
+            if r is None:
+                raise ToolError(f"{ref} isn't on the page any more")
+            m = self.cmd("Page.getLayoutMetrics")["cssVisualViewport"]
+            p["clip"] = {"x": max(0, r["x"] + m["pageX"] - 8), "y": max(0, r["y"] + m["pageY"] - 8), "width": min(r["width"] + 16, 1400), "height": min(r["height"] + 16, 1400),
+                         "scale": 2 if max(r["width"], r["height"]) < 600 else 1}
+        try:
+            return Image(base64.b64decode(self.cmd("Page.captureScreenshot", p)["data"]), "image/jpeg")
+        except CDPError as e:
+            raise ToolError(f"couldn't take the picture: {e}") from None
+
+    def upload(self, ref: str, files: list[Path]) -> None:
+        r = self.js("element", ref, raw=True)
+        if not r.get("objectId"):
+            raise ToolError(f"{ref} isn't on the page any more")
+        try:
+            self.cmd("DOM.setFileInputFiles", {"files": [str(f) for f in files], "objectId": r["objectId"]})
+        except CDPError as e:
+            raise ToolError(f"{ref} doesn't take files ({e}). Look for the control marked file") from None
+
+    def answer(self, accept: bool, text: str) -> None:
+        if not self.dialog:
+            raise ToolError("the page isn't asking anything now")
+        self.dialog = None
+        self.cmd("Page.handleJavaScriptDialog", {"accept": accept, **({"promptText": text} if text else {})})
+
+    def run_code(self, code: str) -> str:
+        """The model's own code, in the page itself."""
+        r = self.cmd("Runtime.evaluate", {"expression": f"(async () => {{ {code}\n }})()", "awaitPromise": True, "returnByValue": True, "userGesture": True}, timeout=30)
+        if "exceptionDetails" in r:
+            e = r["exceptionDetails"]
+            raise ToolError(f"the code failed: {clip((e.get('exception') or {}).get('description') or e.get('text', ''), 1000)}")
+        v = r["result"].get("value")
+        return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)
