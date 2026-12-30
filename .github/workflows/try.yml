@@ -1,60 +1,19 @@
-# Tries Aura on a real Windows PC and a real Mac. Runs only when asked, or for a branch named try/...
-# (try/windows... and try/mac... run only that one).
-name: Try on Windows and Mac
+name: Loop
 on:
-  workflow_dispatch:
   push:
-    branches: ["try/**"]
+    branches: ["try/windows-loop"]
 permissions:
   contents: read
-concurrency:
-  group: try-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
-  windows:
-    if: ${{ !startsWith(github.ref_name, 'try/mac') }}
+  loop:
     runs-on: windows-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - name: The test script
-        shell: cmd
-        run: powershell -ExecutionPolicy Bypass -File scripts\test-windows.ps1
-      - name: Its report
-        shell: pwsh
-        run: |
-          Get-Content -Raw aura-report-windows.json
-          if ((Get-Content -Raw aura-report-windows.json | ConvertFrom-Json).failed) { exit 1 }
-  mac:
-    if: ${{ !startsWith(github.ref_name, 'try/windows') }}
-    runs-on: macos-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - name: The test script
-        # with nothing but what macOS itself brings
-        run: env -i HOME="$HOME" TMPDIR="$TMPDIR" PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash scripts/test-mac.sh
-      - name: Its report
-        run: |
-          cat aura-report-mac.json
-          python3 -c "import json,sys; sys.exit(bool(json.load(open('aura-report-mac.json'))['failed']))"
-  tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(startsWith(github.ref_name, 'try/windows') && '["windows-latest"]' || startsWith(github.ref_name, 'try/mac') && '["macos-latest"]' || '["windows-latest", "macos-latest"]') }}
-        part: ["tests/test_lab.py", "tests --ignore=tests/test_lab.py"]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 11
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@v6
-      - run: uv run --frozen pytest -q -n 4 --tb=short ${{ matrix.part }}
-      - name: Real windows
-        if: ${{ !cancelled() && matrix.part != 'tests/test_lab.py' }}
-        # no faulthandler: it prints every error that Windows' own reading code raises and handles inside
-        run: uv run --frozen pytest -q -p no:faulthandler --tb=short tests/test_desktop_real.py
-        env: { AURA_TRY_DESKTOP: "1", AURA_TRY_APPS: "1" }
+      - shell: bash
+        run: |
+          uv sync -q --frozen
+          uv run --frozen python -c "import time; from aura.sandbox import _docker; t=time.time(); print('docker', _docker(), round(time.time()-t,1), 's')"
+          for k in 1 2 3; do uv run --frozen pytest -q -n 4 --tb=short tests --ignore=tests/test_lab.py 2>&1 | tail -40 || true; done
