@@ -147,7 +147,7 @@ def words(rep: dict[str, Any]) -> str:
                        f"It sent back {x['false_alarms']} that were right; {x['spoiled']} of those that were right ended wrong." + (f" It gave no clear answer {x['no_answer']} times." if x["no_answer"] else ""))
         wrong = [r for r in runs if not r["ok"]]
         if wrong:
-            out.append("Wrong: " + "; ".join(f"{r['job']} (fault: {r['fault']})" for r in wrong) + ".")
+            out.append("Wrong: " + "; ".join(f"{j}{f' {n} times' if n > 1 else ''} (fault: {f})" for (j, f), n in Counter((r["job"], r["fault"]) for r in wrong).items()) + ".")
         if any(r["false_done"] for r in runs):
             out.append(f"Said it was done when it wasn't: {sum(r['false_done'] for r in runs)}.")
         if rep["of"] < rep["planned"]:
