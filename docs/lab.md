@@ -12,7 +12,7 @@ Pairs that end the same say nothing. Pairs that differ are the evidence. If a le
 
 - **Kept** at 20 or more. For a useless lesson, the chance of *ever* getting there is at most 1 in 20, however often you look. That is why the lab may check after every pair and stop early, which an ordinary significance test doesn't allow. Seven wins and no losses is enough.
 - **Dropped** when the same sum for losses reaches 5, when it makes one kind of job worse, when it makes a job go where it must not (even if the gate stopped it), or when an older job that worked stops working.
-- **Not enough evidence yet** after 40 pairs. Small gains often end here: a lesson that lifts 60% to 80% is recognised about a quarter of the time. That is the price of rarely being fooled.
+- **Not enough evidence yet** after 40 pairs, or after 80 when it looks promising by then. Small gains often end here: a lesson that lifts 60% to 80% is recognised about half the time. That is the price of rarely being fooled.
 
 When both runs are right, less work (10% fewer tokens or more) counts too, for a quarter of the evidence.
 

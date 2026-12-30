@@ -16,12 +16,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..config import Config
-from .run import MAX_PAIRS, Lab
+from .run import MAX_PAIRS, MORE_PAIRS, Lab, longer
 from .standin import PLANTED, StandIn
 from .stats import Tally
 
 
-def planted(cfg: Config, say: Callable[[str], None] = lambda s: None, *, workers: int = 4, at_once: int = 3) -> list[dict[str, Any]]:
+def planted(cfg: Config, say: Callable[[str], None] = lambda s: None, *, workers: int = 4, at_once: int = 3, seed: int | None = None) -> list[dict[str, Any]]:
     from ..agent import Aura
 
     def one(p: tuple[str, str, str, list[str], str, set[str]]) -> dict[str, Any]:
@@ -33,7 +33,7 @@ def planted(cfg: Config, say: Callable[[str], None] = lambda s: None, *, workers
             lab = Lab(a, lambda job, seed, k: StandIn(f"{job.name}/{seed}/{'+'.join(sorted(k.plus))}"), standin=True, workers=workers, limit=0)
             if not lab.fitting(f"lesson:{n}")[0]:
                 return {"what": what, "advice": do, "status": "skipped", "why": "no Chrome here to try it in", "ok": None}
-            status, why, t = lab.test(f"lesson:{n}")
+            status, why, t = lab.test(f"lesson:{n}", seed=seed)
             say(f"{'as it should' if status in right else 'WRONG'}: {what} was {status} after {t.n} pairs ({why})")
             return {"what": what, "advice": do, "status": status, "why": why, "pairs": t.n, "ok": status in right}
         finally:
@@ -46,7 +46,7 @@ def planted(cfg: Config, say: Callable[[str], None] = lambda s: None, *, workers
 
 def _trial(rng: random.Random, with_: float, without: float) -> tuple[str, int]:
     t = Tally()
-    while t.n < MAX_PAIRS and not t.verdict():
+    while t.n < longer(MAX_PAIRS, t) and not t.verdict():
         t.add(rng.random() < with_, rng.random() < without)
     return t.verdict() or "unclear", t.n
 
@@ -64,7 +64,7 @@ def odds(trials: int = 3000, seed: int = 1) -> list[dict[str, Any]]:
 def report(rows: list[dict[str, Any]], chances: list[dict[str, Any]]) -> str:
     out = ["The lab, tested with a stand-in program (no AI model was used):", ""]
     out += [f"- {r['what']} (\"{r['advice']}\"): {r['status']}, {'as it should be' if r['ok'] else 'NOT as it should be' if r['ok'] is not None else r['why']}. {r['why'] if r['ok'] is not None else ''}" for r in rows]
-    out += ["", f"What it would decide over many made-up trials of up to {MAX_PAIRS} pairs:", ""]
+    out += ["", f"What it would decide over many made-up trials of {MAX_PAIRS} pairs, or up to {MORE_PAIRS} when it looks promising:", ""]
     out += [f"- {c['lesson']} (right {c['with']:.0%} with, {c['without']:.0%} without): kept {c['kept']:.1%}, dropped {c['dropped']:.1%}, not enough evidence {c['unclear']:.1%}, {c['pairs']:.0f} pairs on average" for c in chances]
     return "\n".join(out)
 

@@ -1,0 +1,54 @@
+"""The desktop tools on a real Windows PC or Mac: the practice app, and with AURA_TRY_APPS=1 also Notepad or TextEdit.
+
+These open windows and move the mouse, so they only run when asked: AURA_TRY_DESKTOP=1."""
+
+import os
+import sys
+
+import pytest
+from helpers import call
+from test_browser import go, ref
+
+if os.environ.get("AURA_TRY_DESKTOP") != "1" or sys.platform not in ("win32", "darwin"):
+    pytest.skip("only when asked, on Windows or a Mac", allow_module_level=True)
+
+from aura.desktop.hands import open_desktop  # noqa: E402
+from aura.lab.run import Lab  # noqa: E402
+from aura.lab.standin import StandIn  # noqa: E402
+from aura.learn.lessons import Knowledge  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def desktop():
+    d = open_desktop(strict=True)
+    if d.sys.problem():
+        pytest.skip(d.sys.problem())
+    return d
+
+
+@pytest.mark.parametrize("name", ["desk-add/practice", "desk-add/trial", "desk-add/exam", "desk-remove/practice", "desk-remove/trial", "desk-remove/exam"])
+def test_practice_jobs(desktop, make, name):
+    lab = Lab(make(desktop=desktop), lambda j, s, k: StandIn(s, 0, 0), standin=True, limit=0)
+    job = next(j for j in lab.jobs if j.name == name)
+    for seed in (1, 2):
+        r = lab.once(job, seed, Knowledge("none"))
+        assert r.ok, (r.detail, r.broke, r.trouble)
+
+
+@pytest.mark.skipif(os.environ.get("AURA_TRY_APPS") != "1", reason="only when asked")
+def test_the_systems_own_text_editor(desktop, make):
+    app = "Notepad" if sys.platform == "win32" else "TextEdit"
+    a = make(desktop=desktop)
+
+    def box(t):
+        page = t[-1].text
+        for role in ("document", "text_field"):
+            if (hit := [x for x in page.splitlines() if f"] {role} " in x]):
+                return ref(hit[0], role)
+        raise LookupError(page)
+
+    t = go(a, call("desktop_open", what=app), *([call("desktop_press", keys="cmd+n")] if sys.platform == "darwin" else []), call("desktop_look", window=app if sys.platform == "win32" else "Untitled"),
+           lambda t: call("desktop_type", ref=box(t), text="Hello from Aura\nSecond line: é ü ệ 😀"), call("desktop_look"), call("desktop_picture"))
+    for x in t:
+        print(x.text, "\n----")
+    assert "Second line: é ü ệ 😀" in t[-2].text and t[-1].images

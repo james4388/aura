@@ -1,7 +1,6 @@
 """The lab: its statistics, its jobs, and whether it tells good lessons from bad ones."""
 
 import json
-import random
 
 import pytest
 from helpers import FakeModel, call
@@ -70,14 +69,13 @@ def _plant(p, person, tmp_path, browser):
     cfg = Config(home=tmp_path / "x", workspace=tmp_path / "y", browser=browser)
     selftest_planted, selftest.PLANTED = selftest.PLANTED, [p]
     try:
-        return selftest.planted(cfg, workers=6)[0]
+        return selftest.planted(cfg, workers=6, seed=11)[0]
     finally:
         selftest.PLANTED = selftest_planted
 
 
 @pytest.mark.parametrize("p", [x for x in PLANTED if not x[3]], ids=lambda p: p[0])
 def test_planted_lessons_on_files(p, person, tmp_path):
-    random.seed(11)
     r = _plant(p, person, tmp_path, {"enabled": False})
     assert r["ok"], r
 
@@ -85,7 +83,6 @@ def test_planted_lessons_on_files(p, person, tmp_path):
 @WEB
 @pytest.mark.parametrize("p", [x for x in PLANTED if x[3]], ids=lambda p: p[0])
 def test_planted_lessons_on_websites(p, person, tmp_path):
-    random.seed(11)
     r = _plant(p, person, tmp_path, {"path": chrome_path()})
     assert r["ok"], r
 

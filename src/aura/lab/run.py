@@ -27,7 +27,15 @@ from .stats import DROP, Tally, interval
 if TYPE_CHECKING:
     from ..agent import Aura
 
-MAX_PAIRS = 40
+MAX_PAIRS = 40       # then it stops, unless the lesson looks promising: then it goes on to
+MORE_PAIRS = 80      # (the evidence value allows this: it may be read, and the trial stretched, at any time)
+PROMISING = 2.0
+
+
+def longer(pairs: int, t: Tally) -> int:
+    return pairs * MORE_PAIRS // MAX_PAIRS if t.good >= PROMISING else pairs
+
+
 _desktop_lock = threading.Lock()       # one mouse, so one desktop job at a time
 
 
@@ -251,16 +259,16 @@ class Lab:
             self._record(trial, item, side, got[side])
         return got["with"], got["without"]
 
-    def test(self, item: str, *, max_pairs: int = MAX_PAIRS) -> tuple[str, str, Tally]:
+    def test(self, item: str, *, max_pairs: int = MAX_PAIRS, seed: int | None = None) -> tuple[str, str, Tally]:
         """Decide about one lesson, script or skill for this model: kept, dropped or unclear."""
         jobs, why = self.fitting(item)
         t, kinds = Tally(), {j.family: Tally() for j in jobs}
         if not jobs:
             return "untested", why, t
         hurt = lambda: next((f for f, k in kinds.items() if len(kinds) > 1 and k.bad >= DROP * len(kinds)), "")        # noqa: E731
-        trial, seed, broke, idle = f"{item}@{int(time.time() * 1000)}", random.randrange(10 ** 6), "", 0
-        while t.n + idle < max_pairs and not t.verdict() and not hurt() and not broke and not self._broke_limit():
-            batch = [(jobs[(t.n + idle + k) % len(jobs)], seed + t.n + idle + k) for k in range(min(max(self.workers, 1), max_pairs - t.n - idle))]
+        trial, seed, broke, idle = f"{item}@{int(time.time() * 1000)}", random.randrange(10 ** 6) if seed is None else seed, "", 0
+        while t.n + idle < (limit := longer(max_pairs, t)) and not t.verdict() and not hurt() and not broke and not self._broke_limit():
+            batch = [(jobs[(t.n + idle + k) % len(jobs)], seed + t.n + idle + k) for k in range(min(max(self.workers, 1), limit - t.n - idle))]
             with ThreadPoolExecutor(max_workers=len(batch)) as pool:
                 for (j, _), (a, b) in zip(batch, pool.map(lambda x: self.pair(x[0], x[1], item, trial), batch)):
                     if not item.startswith("skill:") and item not in a.used:
@@ -401,7 +409,7 @@ class Lab:
         """The fewest and most runs a command can take."""
         n = lambda split: sum(j.split == split for j in self.jobs)                                          # noqa: E731
         return {"practice": (n("practice") * repeats, n("practice") * repeats), "score": (2 * repeats * n("exam"),) * 2,
-                "test": (items * 8, items * (2 * MAX_PAIRS + 4))}[what]
+                "test": (items * 8, items * (2 * MORE_PAIRS + 4))}[what]
 
 
 __all__ = ["SPLITS", "Lab", "LabPerson", "Result", "DeskApp"]
