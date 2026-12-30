@@ -118,3 +118,29 @@ def save(aura: "Aura", run_id: str, name: str = "", split: str = "trial") -> Pat
     f = folder / f"{dst.name}.toml"
     f.write_text("\n".join(text), encoding="utf-8")
     return f
+
+
+def records(lab: Any, to: Path, *more: Path, most: int = 300) -> int:
+    """The records of this model's lab runs in one zip, for someone else to read: what the jobs showed and what the model did, and nothing about whose computer it was."""
+    import gzip
+    import zipfile
+
+    from ..check import scrub
+    from ..trace import redact
+    rows = lab.store.all("SELECT id, trial, side, job, seed, ok, detail, data FROM lab_runs WHERE model=? AND side!='tools' ORDER BY id DESC LIMIT ?", (lab.model_name, most))
+    n = 0
+    with zipfile.ZipFile(to, "w", zipfile.ZIP_DEFLATED) as z:
+        index = []
+        for r in rows:
+            d = json.loads(r.pop("data") or "{}")
+            f = lab.cfg.home / "lab" / str(d.get("record") or "none")
+            index.append({**r, **{k: v for k, v in d.items() if k != "machine"}})
+            if f.is_file():
+                with gzip.open(f, "rt", encoding="utf-8") as fh:
+                    z.writestr(f"runs/{f.name.removesuffix('.gz')}", redact(scrub(fh.read())))
+                n += 1
+        z.writestr("runs.json", redact(scrub(json.dumps(index, indent=1, ensure_ascii=False, default=str))))
+        for p in more:
+            z.write(p, p.name)
+    return n
+

@@ -12,6 +12,9 @@ from ..models import Image, ToolSpec
 if TYPE_CHECKING:
     from ..loop import Run
 
+#: Folders nobody wants to see in a listing.
+SKIP = {".git", "node_modules", "__pycache__", ".venv", ".aura-trash"}
+
 
 class ToolError(Exception):
     """A step that didn't work. The message goes to the model, so it says what to do next."""

@@ -72,6 +72,7 @@ class Config:
     browser: dict[str, Any] = field(default_factory=dict)  # attach, path, headless
     mcp: dict[str, dict[str, Any]] = field(default_factory=dict)
     skill_folders: list[Path] = field(default_factory=list)
+    off: frozenset[str] = frozenset()                      # changes to Aura's own ways that are switched off; see prompts.CHANGES
 
     @classmethod
     def load(cls, home_dir: Path | None = None) -> "Config":
@@ -93,7 +94,7 @@ class Config:
                 sandbox=d.get("sandbox", {}).get("kind", "auto"),
                 docker_image=d.get("sandbox", {}).get("image", "python:3.14-slim"),
                 browser=d.get("browser", {}), mcp=d.get("mcp", {}),
-                skill_folders=[Path(p).expanduser() for p in d.get("skill_folders", [])])
+                skill_folders=[Path(p).expanduser() for p in d.get("skill_folders", [])], off=frozenset(d.get("off", [])))
         return c
 
     def ensure(self) -> None:

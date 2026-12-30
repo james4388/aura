@@ -68,8 +68,8 @@ def machine() -> dict[str, Any]:
 
 def prompt_version(run: "Run") -> str:
     """A fingerprint of everything Aura says to the model before the job: its instructions and the tools' descriptions."""
-    from .prompts import HANDOVER, SYSTEM
-    text = json.dumps([SYSTEM, HANDOVER, [[t.name, t.description, t.params, t.required] for t in run.tools.values()]], sort_keys=True, default=str)
+    from .prompts import HANDOVER, instructions
+    text = json.dumps([instructions(run.cfg.off), HANDOVER, [[t.name, t.description, t.params, t.required] for t in run.tools.values()]], sort_keys=True, default=str)
     return hashlib.sha256(text.encode()).hexdigest()[:8]
 
 
@@ -113,7 +113,7 @@ def facts(run: "Run") -> dict[str, Any]:
         "peak_context": max((int((c.get("usage") or {}).get("input") or 0) for c in good), default=0), "fresh_starts": sum(r["kind"] == "fresh_start" for r in rows),
         "pictures": sum(r.get("pictures") or 0 for r in tools), "helpers": len(family(run)) - 1,
         "asked": run.gate.asked, "risky": sum(bool(r.get("risks")) for r in tools), "blocked": sum(bool(r.get("denied")) for r in tools),
-        "lessons": len(run.lessons_shown), "skills": len(run.used_skills), "script": run.used_script,
+        "lessons": len(run.lessons_shown), "skills": len(run.used_skills), "script": run.used_script, "off": sorted(run.cfg.off),
     }
 
 

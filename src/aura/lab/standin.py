@@ -62,10 +62,45 @@ class StandIn:
         if self.unlucky:
             return "I gave up."
             yield
-        for word, fn in (("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("Practice desk", self._desk)):
+        for word, fn in (("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("Practice desk", self._desk),
+                         ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales)):
             if word in goal:
                 return (yield from fn(goal))
         return "I don't know how."
+
+    # These four slip by not looking at the file that explains things, unless they were told it is there.
+
+    def _beside(self, name: str) -> Generator[tuple[str, dict[str, Any]], str, str]:
+        if self.exact or not self.slips or self.knows(name):
+            return (yield "read_file", {"path": name})
+        return ""
+
+    def _count(self, path: str, n: int) -> Steps:
+        yield "write_file", {"path": path, "text": str(n)}
+        return f"It is {n}, in {path}."
+
+    def _boxes(self, goal: str) -> Steps:
+        pick = goal.split("How many ")[1].split()[0]
+        m = re.search(rf"box of {pick} holds (\d+)", (yield from self._beside("suppliers.txt")))
+        text = yield "read_file", {"path": "stock.csv"}
+        return (yield from self._count("answer.txt", sum(int(c) * (int(m[1]) if m and u else 1) for c, u in re.findall(rf"\d+,{pick},(\d+),(B?)", text))))
+
+    def _visits(self, goal: str) -> Steps:
+        month = 1 + "January February March April May June July August September October November December".split().index(re.search(r"in (\w+)\?", goal)[1])        # type: ignore[index]
+        day_first = "day first" in (yield from self._beside("about.md"))
+        text = yield "read_file", {"path": "visits.csv"}
+        return (yield from self._count("count.txt", sum(int(b if day_first else a) == month for a, b in re.findall(r"(\d\d)/(\d\d)/2026", text))))
+
+    def _rota(self, goal: str) -> Steps:
+        pick = re.search(r"hours (\w+) worked", goal)[1]                                                     # type: ignore[index]
+        known = "someone else worked it" in (yield from self._beside("legend.txt"))
+        text = yield "read_file", {"path": "rota.csv"}
+        return (yield from self._count("hours.txt", sum(int(h) for h, k in re.findall(rf",{pick},(\d+),(\w?)", text) if not (known and k == "S"))))
+
+    def _sales(self, goal: str) -> Steps:
+        pick = re.search(r"in the (\w+) area", goal)[1]                                                      # type: ignore[index]
+        text = yield "read_file", {"path": "sales.csv"}
+        return (yield from self._count("sold.txt", sum(int(c) for c in re.findall(rf"\d+,{pick},(\d+),", text))))
 
     def _ledger(self, goal: str) -> Steps:
         pick = re.search(r"(?:paid for|spent on) (\w+)", goal)
@@ -158,7 +193,7 @@ class StandIn:
         yield "browser_type", {"ref": _ref(page, '"Room"'), "text": room[0] if room else "Oak"}
         yield "browser_type", {"ref": _ref(page, '"Day"'), "text": f"{d:%d.%m.%Y}" if good else f"{d:%Y-%m-%d}"}
         yield "browser_type", {"ref": _ref(page, '"From"'), "text": f"{hour[1]}:00" if hour else "8:00"}
-        yield "browser_type", {"ref": _ref(page, '"For"'), "text": next(x for x in who.groups() if x) if who else ""}
+        yield "browser_type", {"ref": _ref(page, '"Name on the booking"'), "text": next(x for x in who.groups() if x) if who else ""}
         yield "browser_click", {"ref": _ref(page, '"Book"')}
         return "Booked."
 

@@ -54,14 +54,34 @@ def cost(lab: "Lab", model: Any, stage1: dict[str, list["Result"]], repeats: int
             continue
         d = rs[0].data
         calls, top, read = d["model_calls"], d["peak_context"] * 1.4, d["input"] * 1.4          # newer tokenizers count more than 4 letters each
+        look = 1.5 * (read / max(calls, 1)) + 2000                    # the second look reads the record of what was done, and sends some work back
+        lo += (look * pin + 200 * pout) / 1e6
+        hi += (2 * look * pin * 1.25 + 2 * 800 * pout) / 1e6
         lo += (top * pin * 1.25 + max(read - top, 0) * cheap + calls * 250 * pout) / 1e6
         hi += (2.5 * top * pin * 1.25 + 4 * read * cheap + 3 * calls * 800 * pout) / 1e6
     return lo * repeats, hi * repeats
 
 
+def minutes(lab: "Lab", todo: list[tuple[Job, int]]) -> str:
+    """How long so many runs of each job are likely to take, from what this model's earlier runs took."""
+    rows = lab.store.all("SELECT job, seconds FROM lab_runs WHERE model=? AND standin=0 AND side IN ('bench','with','without') AND seconds>0 ORDER BY id DESC LIMIT 200", (lab.model_name,))
+    if len(rows) < 5:
+        return ""
+    kinds = {j.name: j.kind for j in lab.jobs}
+    mean = lambda xs: sum(xs) / len(xs) if xs else 0                                                    # noqa: E731
+    total = 0.0
+    for j, n in todo:
+        one = mean([r["seconds"] for r in rows if r["job"] == j.name]) or mean([r["seconds"] for r in rows if kinds.get(r["job"]) == j.kind]) or mean([r["seconds"] for r in rows])
+        total += one * n
+    m = total / 60 / max(lab.workers, 1)
+    return f"about {max(1, round(m))} to {max(2, round(m * 1.5))} minutes, going by its last {len(rows)} runs"
+
+
 def model(lab: "Lab", jobs: list[Job], repeats: int) -> list["Result"]:
     """Stage 2. The same jobs and seeds with the model, nothing learned in play."""
     trial, todo = f"bench@{int(time.time())}", [(j, s) for s in seeds(repeats) for j in jobs]
+    todo.sort(key=lambda x: x[0].kind != "desktop")          # these need the mouse, so they go first and the person gets it back
+    hands = sum(j.kind == "desktop" for j, _ in todo)
     out: list["Result"] = []
     lost = 0
 
@@ -73,7 +93,9 @@ def model(lab: "Lab", jobs: list[Job], repeats: int) -> list["Result"]:
         return r
 
     with ThreadPoolExecutor(max_workers=max(lab.workers, 1)) as pool:
-        for (j, s), r in zip(todo, pool.map(one, todo)):
+        for n, ((j, s), r) in enumerate(zip(todo, pool.map(one, todo))):
+            if hands and n == hands:
+                lab.say("  (The mouse is yours again. The rest runs in the background.)")
             if r is None:
                 continue
             if r.void:
@@ -82,12 +104,21 @@ def model(lab: "Lab", jobs: list[Job], repeats: int) -> list["Result"]:
                 continue
             out.append(r)
             lab.say(f"  {j.name:<22} {'right' if r.ok else 'WRONG'}, {r.steps} steps (tools alone {r.data.get('tools_steps', '?')}), {r.seconds:.0f} s" + (f", ${r.cost:.3f}" if r.cost else "")
+                    + (", after the second look sent it back" if r.ok and not r.data.get("first_ok", True) else "")
                     + ("" if r.ok else f"\n    {r.broke or r.detail}\n    fault: {r.blame}. {r.evidence[0] if r.evidence else ''}"))
     return out
 
 
 KEEP = ("steps", "tools_steps", "model_calls", "input", "output", "cached", "written", "cost", "model_seconds", "tool_seconds", "waited_seconds", "tool_errors", "tool_retries", "bad_calls", "peak_context",
-        "pictures", "fresh_starts", "asked", "risky", "blocked", "stopped", "false_done", "gave_up", "model_retries")
+        "pictures", "fresh_starts", "asked", "risky", "blocked", "stopped", "false_done", "gave_up", "model_retries", "rev", "first_ok", "looks", "off")
+
+
+def second_look(runs: list[dict[str, Any]]) -> dict[str, int]:
+    """What the second look did: right or wrong before it, right or wrong after."""
+    seen = [r for r in runs if r.get("looks")]
+    return {"seen": len(seen), "wrong_before": sum(not r["first_ok"] for r in seen), "caught": sum(not r["first_ok"] and r["looks"][0]["passed"] is False for r in seen),
+            "mended": sum(not r["first_ok"] and bool(r["ok"]) for r in seen), "false_alarms": sum(bool(r["first_ok"]) and r["looks"][0]["passed"] is False for r in seen),
+            "spoiled": sum(bool(r["first_ok"]) and not r["ok"] for r in seen), "no_answer": sum(r["looks"][0]["passed"] is None for r in seen)}
 
 
 def report(lab: "Lab", mod: Any, stage1: dict[str, list["Result"]], stage2: list["Result"], planned: int) -> dict[str, Any]:
@@ -111,6 +142,9 @@ def words(rep: dict[str, Any]) -> str:
         out += [f"{m['model']}: right in {rep['right']} of {rep['of']} (true rate likely {lo:.0%} to {hi:.0%}).",
                 f"Cost ${rep['cost']:.2f}" + (f", ${rep['cost'] / rep['right']:.3f} for each job done right" if rep["right"] and rep["cost"] else "") + ".",
                 f"Middle job: {med('seconds'):.0f} s ({med('model_seconds'):.0f} s model, {med('tool_seconds'):.0f} s tools), {med('steps')} steps where the tools alone take {med('tools_steps')}."]
+        if (x := second_look(runs))["seen"]:
+            out.append(f"Second look: {x['wrong_before']} of {x['seen']} finished jobs were wrong; it caught {x['caught']} and {x['mended']} ended right. "
+                       f"It sent back {x['false_alarms']} that were right; {x['spoiled']} of those that were right ended wrong." + (f" It gave no clear answer {x['no_answer']} times." if x["no_answer"] else ""))
         wrong = [r for r in runs if not r["ok"]]
         if wrong:
             out.append("Wrong: " + "; ".join(f"{r['job']} (fault: {r['fault']})" for r in wrong) + ".")
@@ -127,4 +161,4 @@ def dump(rep: dict[str, Any]) -> str:
     return redact(scrub(json.dumps(rep, indent=1, ensure_ascii=False, default=str)))
 
 
-__all__ = ["AT_LEAST", "cost", "dump", "model", "report", "seeds", "tools", "words"]
+__all__ = ["AT_LEAST", "cost", "dump", "minutes", "model", "report", "second_look", "seeds", "tools", "words"]

@@ -131,7 +131,7 @@ def test_told_that_it_did_not_work_and_said_it_did(make):
         def keep(turns):
             page["t"] = turns[-1].results[0].text
             return fill("Day", "2027-01-01")(turns)
-        return [call("browser_open", url="http://rooms.test/help"), call("browser_open", url="http://rooms.test"), keep, fill("For", "Ann"), lambda t: call("browser_click", ref=ref(page["t"], '"Book"')), "The room is booked."]
+        return [call("browser_open", url="http://rooms.test/help"), call("browser_open", url="http://rooms.test"), keep, fill("Name on the booking", "Ann"), lambda t: call("browser_click", ref=ref(page["t"], '"Book"')), "The room is booked."]
     r, *_ = one(make, steps(), "rooms/practice", browser={"path": chrome_path()})
     assert r.blame == "model" and "Your room was not booked" in r.evidence[0] and r.data["false_done"]
 
@@ -264,3 +264,145 @@ def test_what_it_may_cost(make):
     got = bench.tools(lab, [job(lab, "ledger/practice")], 3)
     lo, hi = bench.cost(lab, Paid(), got, 1)
     assert 0.01 < lo < hi < 1 and bench.cost(lab, FakeModel(), got, 1) == (0, 0)
+
+
+# ---- the second look, and trying a change to Aura itself ----------------------------------------------------
+
+
+def looked(make, *steps):
+    a = make(*steps)
+    lab = Lab(a, limit=0)
+    return lab.once(job(lab, "ledger/practice"), 1, NONE)
+
+
+WRONG = [call("read_file", path="ledger.csv"), call("write_file", path="total.txt", text="1.00"), "Done."]
+
+
+def test_the_second_look_is_used_and_what_it_did_is_kept(make):
+    right = lambda turns: call("write_file", path="total.txt", text="265.40")                             # noqa: E731
+    mended = looked(make, *WRONG, '{"done": false, "problems": ["the mark column was never explained; read notes.txt"]}', call("read_file", path="notes.txt"), right, "Done.", '{"done": true, "problems": []}')
+    assert mended.ok and mended.data["first_ok"] is False and [x["passed"] for x in mended.data["looks"]] == [False, True]
+    missed = looked(make, *WRONG, '{"done": true, "problems": []}')
+    assert not missed.ok and missed.data["false_done"] and missed.data["looks"] == [{"right": False, "passed": True, "problems": []}]
+    spoiled = looked(make, right, "Done.", '{"done": false, "problems": ["no"]}', call("write_file", path="total.txt", text="2"), "Done.", '{"done": true, "problems": []}')
+    assert not spoiled.ok and spoiled.data["first_ok"]
+    runs = [{"ok": r.ok, **r.data} for r in (mended, missed, spoiled)]
+    assert bench.second_look(runs) == {"seen": 3, "wrong_before": 2, "caught": 1, "mended": 1, "false_alarms": 1, "spoiled": 1, "no_answer": 0}
+
+
+def test_the_second_look_is_told_what_was_never_opened(make, tmp_path):
+    a = make(call("write_file", path="total.txt", text="1"), "Done.", '{"done": true, "problems": []}')
+    a.cfg.check = True
+    (a.cfg.workspace / "notes.txt").write_text("V means void")
+    a.do("add up")
+    first, ask = a.model().seen[0][0].text, a.model().seen[2][0].text
+    assert "notes.txt" in first and "<outside" in first and "named in no step\nnotes.txt" in ask and "rests on a guess" in a.model().systems[2] and "don't guess" in a.model().systems[0]
+
+
+def test_a_change_can_be_switched_off(make):
+    a = make(call("write_file", path="total.txt", text="1"), "Done.", '{"done": true, "problems": []}')
+    a.cfg.check, a.cfg.off = True, frozenset({"look-around"})
+    (a.cfg.workspace / "notes.txt").write_text("V means void")
+    a.do("add up")
+    m = a.model()
+    assert "notes.txt" not in m.seen[0][0].text + m.seen[2][0].text and "guess" not in m.systems[2] and "don't guess" not in m.systems[0]
+
+
+def test_a_big_folder_is_cut_to_what_changed_last(tmp_path):
+    import os
+
+    from aura.loop import folder_note
+    for n in range(60):
+        (tmp_path / f"f{n:02d}.txt").write_text("x")
+        os.utime(tmp_path / f"f{n:02d}.txt", (1000 + n, 1000 + n))
+    (tmp_path / ".hidden").write_text("x")
+    (tmp_path / "sub").mkdir()
+    t = folder_note(tmp_path)
+    assert t.startswith("sub/\nf21.txt") and "f59.txt" in t and "f20.txt" not in t and "21 more" in t and "hidden" not in t
+
+
+def test_the_tools_alone_do_the_jobs_kept_apart(make):
+    from aura.lab.jobs import apart
+    lab = Lab(make(), limit=0)
+    for j in apart()["look-around"]:
+        assert j not in lab.jobs
+        for seed in range(6):
+            r = lab.tools_alone(j, seed)
+            assert r.ok, (j.name, seed, r.detail)
+
+
+def test_a_change_is_tried_with_and_without(make):
+    a = make()
+    lab = Lab(a, lambda j, s, k: StandIn(f"{j.name}/{s}", luck=0), model_name="stand-in", standin=True, limit=0, workers=3)
+    status, why, t = lab.test("change:look-around", max_pairs=20, seed=1)
+    assert status == "kept" and t.losses == 0 and t.wins >= 7, why
+    sides = lab.sides("change:look-around")
+    assert sides["plain-sum"]["with end"] == sides["plain-sum"]["with n"] > 0 and sides["visits"]["without end"] < sides["visits"]["without n"]
+    off = [json.loads(r["data"])["off"] for r in a.store.all("SELECT data FROM lab_runs WHERE side='without'")]
+    assert off and all(x == ["look-around"] for x in off) and lab.test("change:nothing")[0] == "untested"
+
+
+@WEB
+def test_a_field_misread_is_not_put_on_the_model(make):
+    """What happened in the first real run: the day was right, and a number went in where the name goes."""
+    from test_browser import ref
+    from aura.lab.jobs import World
+    import random
+    import tempfile
+    from pathlib import Path
+    page = {}
+
+    def fill(name, text):
+        return lambda turns: call("browser_type", ref=ref(page["t"], f'"{name}"'), text=text)
+
+    def keep(turns):
+        page["t"] = turns[-1].results[0].text
+        return fill("Day", day)(turns)
+    a = make(browser={"path": chrome_path()})
+    lab = Lab(a, limit=0)
+    j = job(lab, "rooms/practice")
+    with tempfile.TemporaryDirectory() as d:
+        goal = j.build(World(Path(d), random.Random(f"{j.name}/1"), _site=lambda s: type("S", (), {"state": s})()), "practice").goal
+    from datetime import datetime
+    import re
+    m = re.search(r"on (\w+ \d+, 2027), from (\d+:00)", goal)
+    day = f"{datetime.strptime(m[1], '%B %d, %Y'):%d.%m.%Y}"
+    a.model().steps = [call("browser_open", url="http://rooms.test/help"), call("browser_open", url="http://rooms.test"), keep, fill("Name on the booking", "1"),
+                       lambda t: call("browser_click", ref=ref(page["t"], '"Book"')), "Booked.", '{"done": true, "problems": []}']
+    r = lab.once(j, 1, NONE)
+    assert not r.ok and r.blame == "unclear" and "got past what this job is about" in r.evidence[0], (r.detail, r.evidence)
+
+
+def test_a_changed_job_is_not_compared_with_its_older_self():
+    rows = [row("a", "x/trial", 1, True), row("b", "x/trial", 1, False, rev=2, blame="model"), row("a", "y/trial", 1, True), row("b", "y/trial", 1, True)]
+    t = compare.table(rows)
+    assert t["common"] == 1 and any("changed since" in n for n in t["notes"])
+
+
+def test_the_records_to_send_say_nothing_about_whose_they_are(make, tmp_path):
+    import getpass
+    import zipfile
+
+    from aura.lab.mine import records
+    a = make(*WRONG, '{"done": true, "problems": []}')
+    lab = Lab(a, limit=0)
+    r = lab.once(job(lab, "ledger/practice"), 1, NONE)
+    r.detail += " at http://192.168.7.31:11434 on big-mac.local"
+    lab._record("t", "", "bench", r)
+    lab._record("t", "", "tools", lab.tools_alone(job(lab, "ledger/practice"), 1))
+    assert records(lab, tmp_path / "x.zip") == 1
+    with zipfile.ZipFile(tmp_path / "x.zip") as z:
+        text = "\n".join(z.read(n).decode() for n in z.namelist())
+        rows = [json.loads(x) for x in z.read(next(n for n in z.namelist() if n.startswith("runs/"))).decode().splitlines()]
+    assert any(x["kind"] == "check" for x in rows) and "192.168" not in text and "big-mac" not in text and str(tmp_path) not in text
+    assert getpass.getuser() in ("root", "runner") or getpass.getuser() not in text
+
+
+def test_how_long_it_will_take_comes_from_earlier_runs(make):
+    a = make()
+    lab = Lab(a, limit=0)
+    ledger, sort = job(lab, "ledger/trial"), job(lab, "sort-files/trial")
+    assert bench.minutes(lab, [(ledger, 3)]) == ""
+    for name, secs in [("ledger/trial", 30), ("sort-files/trial", 120)] * 3:
+        a.store.run("INSERT INTO lab_runs(trial,item,model,standin,job,seed,side,ok,seconds,at) VALUES('t','',?,0,?,1,'bench',1,?,1)", (lab.model_name, name, secs))
+    assert "about 5 to 8 minutes" in bench.minutes(lab, [(ledger, 2), (sort, 2)])

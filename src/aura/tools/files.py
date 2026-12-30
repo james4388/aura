@@ -12,13 +12,12 @@ from typing import TYPE_CHECKING, Any
 
 from ..gate import DELETE, READ_OUTSIDE, WRITE_OUTSIDE, inside
 from ..models import Image
-from .base import Out, Tool, ToolError, b, clip, i, rel, s
+from .base import SKIP, Out, Tool, ToolError, b, clip, i, rel, s
 
 if TYPE_CHECKING:
     from ..loop import Run
 
 PICTURES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
-_SKIP = {".git", "node_modules", "__pycache__", ".venv", ".aura-trash"}
 
 
 def resolve(run: "Run", path: str) -> Path:
@@ -103,7 +102,7 @@ def list_files(run: "Run", path: str = ".", match: str = "", deep: bool = False)
         raise ToolError(f"there is no folder {path}")
     rows: list[str] = []
     for root, dirs, files in os.walk(p):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP)
+        dirs[:] = sorted(d for d in dirs if d not in SKIP)
         here = Path(root)
         if not deep:
             rows += [f"{d}/" for d in dirs]
@@ -148,7 +147,7 @@ def find_text(run: "Run", pattern: str, path: str = ".", match: str = "") -> str
 
 
 def _prune(dirs: list[str]) -> bool:
-    dirs[:] = sorted(d for d in dirs if d not in _SKIP)
+    dirs[:] = sorted(d for d in dirs if d not in SKIP)
     return False
 
 

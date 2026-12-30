@@ -15,7 +15,13 @@ An agent that writes itself lessons can also write bad ones. In published tests,
 | Aura's instructions | the job goes right without a lesson and wrong with it, or what it needed was lost when Aura shortened the conversation |
 | unclear | nothing in the record proves one of these |
 
+A failure that got past what the job is about and went wrong at something else is unclear too, because then the job itself may be badly put.
+
+When the model says it's done, a second look checks the work, as it does in real use, and can send it back. The lab notes whether the work was right before that look and after it, so you can see what the look caught, missed and spoiled.
+
 It never guesses. The evidence is kept with the run, and the whole record of the run is in `~/.aura/lab`. When different models fail one job at the same place, the comparison says so, because that points to Aura's instructions.
+
+When a practice job itself changes, it gets a new number, and old results aren't compared with new ones.
 
 A run that a server fault or the spending limit cut short counts for nobody.
 
@@ -33,6 +39,14 @@ What each run keeps:
 - **Learning:** which lessons, skills and scripts were in play
 
 Your own jobs keep the same.
+
+## A change to Aura itself
+
+When a failure is Aura's fault, the fix is a guess as well, however sensible it sounds. So such a change can be switched off, and `aura lab bench --prove` runs jobs with it and without it, on the same seeds, by the same rules as a lesson. Those jobs are kept apart: they are never the ones that led to the change, and one of them has nothing to find, to see that the change does no harm there.
+
+The one there is now is `look-around`. Aura tells the model what else is in its folder, and to find out what a mark, unit or label means instead of guessing. The second look also sees which files were never opened. `off = ["look-around"]` in the settings switches it off.
+
+With `--report`, the bench also writes a zip with the full record of every run of that model, without names, folders or addresses, for someone else to read.
 
 ## How a lesson is judged
 

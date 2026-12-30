@@ -142,10 +142,10 @@ class Sites:
         if path == "/":
             rooms, hours = "".join(f"<option>{r}" for r in ("Oak", "Birch", "Cedar")), "".join(f"<option>{h}:00" for h in range(8, 18))
             return page("Book a room", f"<form method=post><p><label>Room <select name=room>{rooms}</select></label><p><label>Day <input name=day value='{E(f.get('day', ''))}'></label>"
-                                       f"<p><label>From <select name=from>{hours}</select></label><p><label>For <input name=who value='{E(f.get('who', ''))}'></label><p><button>Book</button></form>{said}"
+                                       f"<p><label>From <select name=from>{hours}</select></label><p><label>Name on the booking <input name=who value='{E(f.get('who', ''))}'></label><p><button>Book</button></form>{said}"
                                        "<p><a href=/mine>Bookings</a> <a href=/help>Help</a></p>")
         if path == "/mine":
-            return page("Bookings", "<table>" + "".join(f"<tr><td>{b['room']}<td>{b['day']}<td>{b['from']}<td>{E(b['who'])}" for b in s["bookings"]) + "</table><a href=/>Book a room</a>")
+            return page("Bookings", "<table><tr><th>Room<th>Day<th>From<th>Name" + "".join(f"<tr><td>{b['room']}<td>{b['day']}<td>{b['from']}<td>{E(b['who'])}" for b in s["bookings"]) + "</table><a href=/>Book a room</a>")
         if path == "/help":
             return page("Help", "<p>Write days as day.month.year, for example 05.11.2027.</p><a href=/>Back</a>")
         return None

@@ -8,8 +8,12 @@
 # itself before the limit: $3 unless you add --limit 5. A key is typed at a prompt that shows nothing and is kept in
 # your Mac's Keychain, never in a file, a command or the report.
 #
+# Do every job three times, and then other jobs with and without the newest change to Aura, with:
+#   --repeats 3 --prove
+#
 # Aura and its Python go in this folder (.venv). Its settings and results go in ~/.aura, so that models can be
-# compared later. The jobs work the mouse now and then, so leave the Mac alone while it runs.
+# compared later. The jobs work the mouse now and then, so leave the Mac alone until it says that the
+# mouse is yours again. The Mac stays awake until it's done.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$here"
@@ -40,4 +44,4 @@ if [ -n "$missing" ]; then
   echo "Without it, the two desktop jobs are left out."
   read -r -p "Press Return to go on without it, or Ctrl+C to stop. " _
 fi
-exec "$aura" lab bench --report "$here/aura-bench-$(date +%Y%m%d-%H%M).json" "$@"
+exec caffeinate -di "$aura" lab bench --report "$here/aura-bench-$(date +%Y%m%d-%H%M).json" "$@"

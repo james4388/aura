@@ -288,10 +288,17 @@ def _pick_paid(name: str) -> str:
     raise ModelError("the key was refused each time, so nothing was run", "auth")
 
 
+PROOF_PAIRS = 12
+
+
 def cmd_bench(a: argparse.Namespace) -> int:
     """The tools alone, then a model, on the same jobs."""
     from .lab import bench
-    from .lab.run import Lab
+    from .lab.jobs import apart
+    from .lab.mine import records
+    from .lab.run import Lab, longer
+    from .lab.stats import Tally
+    from .prompts import CHANGES
     if a.what == "bench" and not a.standin:
         name = _pick_local(a) if a.at else _pick_paid(a.item[0] if a.item else (Config.load().roles.get("main") or "claude"))
         os.environ["AURA_MODEL"] = name
@@ -303,16 +310,24 @@ def cmd_bench(a: argparse.Namespace) -> int:
         lab = Lab(aura, limit=a.limit or 0, workers=a.workers, say=print, **({"make_model": lambda j, s, k: StandIn(f"{j.name}/{s}"), "model_name": "stand-in", "standin": True} if a.what == "tools" or a.standin else {}))
         lab.explain = True
         jobs = [j for j in lab.jobs if (not a.family or j.family in a.family) and (j.split == a.set or j.mine)]
+        changes = [c for c in CHANGES if a.prove]
+        beside = [j for c, js in apart().items() if c in changes or a.what == "tools" and not a.family for j in js]
         repeats = a.repeats or (3 if a.what == "tools" else 1)
         print(f"\n{BOLD}1. The tools alone{OFF}, no model. Every job should be right every time.")
         got = bench.tools(lab, jobs, max(repeats, bench.AT_LEAST) if a.what == "bench" else repeats)
+        by = bench.tools(lab, beside, 3) if beside else {}
         good = [j for j in jobs if all(r.ok for r in got[j.name])]
         main = aura.model("main")
         if a.what == "tools":
-            rep = bench.report(lab, main, got, [], 0)
+            rep = bench.report(lab, main, {**got, **by}, [], 0)
         else:
             lo, hi = bench.cost(lab, main, {j.name: got[j.name] for j in good}, repeats)
-            print(f"\n{BOLD}2. {lab.model_name}{OFF}: {len(good)} kinds of job, {len(good) * repeats} runs." + (" It costs nothing per run." if not hi else
+            proof = 2 * longer(PROOF_PAIRS, Tally(wins=9)) * len(changes)
+            if changes:
+                more = bench.cost(lab, main, by, proof // len(beside))
+                lo, hi = lo + more[0] * 0.4, hi + more[1]
+            print(f"\n{BOLD}2. {lab.model_name}{OFF}: {len(good)} kinds of job, {len(good) * repeats} runs" + (f", then up to {proof} short ones to see if the newest change to Aura helps" if proof else "")
+                  + "." + (f" That takes {t}." if (t := bench.minutes(lab, [(j, repeats) for j in good] + [(j, proof // len(beside)) for j in beside])) else "") + (" It costs nothing per run." if not hi else
                   f" Likely ${lo:.2f} to ${hi:.2f}. It stops by itself before ${lab.limit:.2f}."))
             if not hi and not a.standin and describe(main)["provider"] not in ("this computer", "own network"):
                 print(f"There is no price for {lab.model_name} in the settings (price_in, price_out), so a spending limit couldn't hold. Nothing was run.")
@@ -323,9 +338,21 @@ def cmd_bench(a: argparse.Namespace) -> int:
             runs = bench.model(lab, good, repeats)
             rep = bench.report(lab, main, got, runs, len(good) * repeats)
             print(f"\n{BOLD}Result{OFF}\n{bench.words(rep)}")
+            for c in changes:
+                print(f"\n{BOLD}3. With and without a change to Aura{OFF}: {CHANGES[c]}.")
+                status, why, _ = lab.test(f"change:{c}", max_pairs=PROOF_PAIRS, seed=bench.FIRST_SEED)
+                sides = lab.sides(f"change:{c}")
+                rep.setdefault("changes", {})[c] = {"verdict": status, "why": why, "jobs": sides}
+                print({"kept": "It helps", "dropped": "It hurts", "unclear": "Can't tell yet", "untested": "Not tested"}[status] + f": {why}")
+                for fam, x in sorted(sides.items()):
+                    print(f"  {fam:<12}" + "; ".join(f"{side} it, right in {x[f'{side} end']} of {x[f'{side} n']} ({x[f'{side} first']} before the second look)" for side in ("with", "without") if x[f"{side} n"]))
         if a.report:
             Path(a.report).write_text(bench.dump(rep), encoding="utf-8")
             print(f"\nThe whole report, with no names or folders of yours: {a.report}")
+            if a.what == "bench" and not a.standin:
+                f = Path(a.report).with_suffix(".zip")
+                n = records(lab, f, Path(a.report))
+                print(f"The report and the full record of {n} runs in one file, also with no names, folders or addresses: {f}")
         if a.what == "tools":
             print("\n" + bench.words(rep))
             return 1 if rep["tool_faults"] else 0
@@ -650,6 +677,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--yes", action="store_true", help="Don't ask before spending up to the limit")
     c.add_argument("--at", help="bench: the address of a model server, on this computer or another one of yours")
     c.add_argument("--report", help="tools, bench: where to write the whole report")
+    c.add_argument("--prove", action="store_true", help="bench: then also do other jobs with and without the newest change to Aura")
     c.add_argument("--csv", help="compare: write every run to this file")
     c.add_argument("--json", help="compare: write the table and every run to this file")
     c.add_argument("--name", help="save: what to call the job")

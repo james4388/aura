@@ -36,6 +36,13 @@ Finishing
 and anything the person should know, such as what you could not do or check. Never claim more than you saw.
 """
 
+#: Newer ways of working that can be switched off, so the lab can run the same jobs with and without them.
+CHANGES = {"look-around": "it is told what else is in its folder, and not to guess what a mark, code or label means; the second look sees what was never opened"}
+
+LOOK_AROUND = """
+- When you don't know for sure what a column, mark, unit, code or label means, don't guess: look at what is around it, such as the \
+other files in the folder, the page's help or the rest of the form. If that doesn't settle it, say in your report how you took it."""
+
 HANDOVER = """This conversation is getting long, so you will carry on in a fresh one. Write the hand-over for yourself, without \
 calling a tool. Cover: what is done and how you know, what is left, exact names, paths, addresses and values you still need, what \
 you tried that failed and why, and the very next step. Write facts you saw, and mark guesses as guesses."""
@@ -49,8 +56,16 @@ def os_name() -> str:
     return f"Linux ({platform.machine()})"
 
 
+def instructions(off: frozenset[str] = frozenset()) -> str:
+    """What every run is told, without the changes that are switched off."""
+    if "look-around" in off:
+        return SYSTEM
+    at = SYSTEM.index("\n- When a step fails")
+    return SYSTEM[:at] + LOOK_AROUND + SYSTEM[at:]
+
+
 def system_prompt(run: "Run") -> str:
-    parts = [SYSTEM, f"This computer\n- {os_name()}. Your folder is {run.folder}. Paths you give are taken from there."]
+    parts = [instructions(run.cfg.off), f"This computer\n- {os_name()}. Your folder is {run.folder}. Paths you give are taken from there."]
     if run.cfg.folders:
         parts[-1] += "\n- You may also use: " + ", ".join(map(str, run.cfg.folders))
     parts[-1] += ("\n- Commands run walled in: they can change only the workspace, and have no internet unless you ask for it."

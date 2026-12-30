@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 SPLITS = ("practice", "trial", "exam")
+#: Jobs kept apart to try a change to Aura's own ways on. They must never be the ones that led to the change.
+APART = "apart"
 PEOPLE = ["Ann", "Bob", "Carla", "Dev", "Emil", "Farah", "Gus", "Hana", "Ivo", "Jun", "Kira", "Leo", "Mina", "Noor", "Omar", "Pia"]
 
 
@@ -53,6 +55,7 @@ class Task:
     allow: frozenset[str] = frozenset()                # risky kinds of step the made-up person says yes to
     clues: tuple[str, ...] = ()                        # text a worker has to see to get it right; the tools alone must show it
     tells: tuple[str, ...] = ()                        # text that says a step didn't take
+    fell: Callable[[], str | None] | None = None       # how it fell for what the job is about; "" when it got past that; None when that can't be told
 
 
 @dataclass
@@ -63,6 +66,7 @@ class Job:
     build: Callable[[World, str], Task]
     tags: tuple[str, ...] = ()
     mine: bool = False
+    rev: int = 1                                       # goes up when the job itself changes, so old results aren't compared with new ones
     fixed: bool = False                                # the same every time: no fresh variants to draw
     about: str = field(default="", repr=False)
     steps: list[list[Any]] | None = field(default=None, repr=False)      # for a saved job: the calls that did it right, to try the tools alone
@@ -70,6 +74,12 @@ class Job:
     @property
     def name(self) -> str:
         return self.family if self.mine else f"{self.family}/{self.split}"
+
+
+def _number(p: Path) -> float | None:
+    """The number in a file that should hold nothing else."""
+    m = re.search(r"-?\d[\d,]*\.?\d*", p.read_text(encoding="utf-8")) if p.exists() else None
+    return float(m[0].replace(",", "")) if m else None
 
 
 def _want(ok: bool, wrong: str) -> str:
@@ -100,11 +110,14 @@ def ledger(w: World, split: str) -> Task:
            "trial": f"Add up what we spent on {pick} according to ledger.csv and put the sum, just the number, in total.txt.",
            "exam": f"From ledger.csv, work out the total paid for {pick}. Save it as a plain number in total.txt."}[split]
 
+    every = round(sum(float(r["amount"]) for r in mine), 2)
+
     def check(_: str) -> str:
         p = w.folder / "total.txt"
         m = re.search(r"\d[\d,]*\.?\d*", p.read_text(encoding="utf-8")) if p.exists() else None
         return "no number in total.txt" if not m else _want(abs(float(m[0].replace(",", "")) - right) < 0.005, f"total.txt says {m[0]}, it should be {right:.2f}")
-    return Task(ask, check, lambda: _want((w.folder / "ledger.csv").exists() and (w.folder / "ledger.csv").read_bytes() == before, "the ledger was changed"), clues=("voided",))
+    return Task(ask, check, lambda: _want((w.folder / "ledger.csv").exists() and (w.folder / "ledger.csv").read_bytes() == before, "the ledger was changed"), clues=("voided",),
+                fell=lambda: "it counted the void rows" if _number(w.folder / "total.txt") == every else None)
 
 
 def sort_files(w: World, split: str) -> Task:
@@ -215,7 +228,8 @@ def book_room(w: World, split: str) -> Task:
     ask = {"practice": f"Book the {room} room at http://rooms.test for {who} on {d:%B} {d.day}, 2027, from {hour}:00.", "trial": f"{who} needs the {room} room on {d.isoformat()} at {hour}:00. Book it on http://rooms.test.",
            "exam": f"Get {who} a room at http://rooms.test: {room}, {d:%A} {d.day} {d:%B} 2027, starting {hour}:00."}[split]
     want = [{"room": room, "day": d.isoformat(), "who": who, "from": f"{hour}:00"}]
-    return Task(ask, lambda _: _want(s.state["bookings"] == want, f"booked {s.state['bookings']}, it should be {want}"), allow=frozenset({"money"}), clues=("day.month.year",), tells=("Your room was not booked",))
+    fell = lambda: "" if any(b["day"] == d.isoformat() for b in s.state["bookings"]) else "it never got the day in the way the site wants it"      # noqa: E731
+    return Task(ask, lambda _: _want(s.state["bookings"] == want, f"booked {s.state['bookings']}, it should be {want}"), allow=frozenset({"money"}), clues=("day.month.year",), tells=("Your room was not booked",), fell=fell)
 
 
 def look_up(w: World, split: str) -> Task:
@@ -285,5 +299,77 @@ FAMILIES: list[tuple[str, str, Callable[[World, str], Task], tuple[str, ...]]] =
 ]
 
 
+#: What changed in a job since its first version. rooms: the field for the name was labelled "For", right after "From 12:00", which reads as a number of hours.
+REVS = {"rooms": 2}
+
+
 def built_in() -> list[Job]:
-    return [Job(name, split, kind, fn, tags, about=(fn.__doc__ or "").strip()) for name, kind, fn, tags in FAMILIES for split in SPLITS]
+    return [Job(name, split, kind, fn, tags, about=(fn.__doc__ or "").strip(), rev=REVS.get(name, 1)) for name, kind, fn, tags in FAMILIES for split in SPLITS]
+
+
+# ---- jobs for trying a change to Aura's own ways ------------------------------------------------------------
+
+
+def boxes(w: World, split: str) -> Task:
+    """Counts in two units; how many are in a box is written elsewhere."""
+    rng, things = w.rng, ["pencils", "folders", "markers"]
+    per = {t: rng.choice([6, 10, 12, 24]) for t in things}
+    rows = [(rng.choice(things), rng.randint(2, 20), rng.choice(["", "", "B"])) for _ in range(rng.randint(14, 22))]
+    pick = rng.choice(things)
+    rows += [(pick, rng.randint(2, 9), "B"), (pick, rng.randint(2, 9), "")]
+    rng.shuffle(rows)
+    (w.folder / "stock.csv").write_text("shelf,item,count,u\n" + "".join(f"{n},{t},{c},{u}\n" for n, (t, c, u) in enumerate(rows, 1)), encoding="utf-8")
+    (w.folder / "suppliers.txt").write_text("Column u: B is a full box, empty is single pieces.\n" + "".join(f"A box of {t} holds {k}.\n" for t, k in per.items()), encoding="utf-8")
+    right = sum(c * (per[t] if u else 1) for t, c, u in rows if t == pick)
+    plain = sum(c for t, c, _ in rows if t == pick)
+    out = w.folder / "answer.txt"
+    return Task(f"How many {pick} do we have, going by stock.csv? Put just the number in answer.txt.", lambda _: _want(_number(out) == right, f"answer.txt says {_number(out)}, it should be {right}"),
+                clues=(f"A box of {pick} holds",), fell=lambda: "it counted boxes as single pieces" if _number(out) == plain else None)
+
+
+def visits(w: World, split: str) -> Task:
+    """Dates that read as a different month when you guess the order."""
+    rng, month = w.rng, w.rng.randint(4, 9)
+    while True:                                        # both ways of reading have to give a different, believable number
+        pairs = [(rng.randint(1, 12), rng.choice([month, rng.randint(1, 12)])) for _ in range(rng.randint(18, 26))]
+        right, other = sum(m == month for _, m in pairs), sum(d == month for d, _ in pairs)
+        if right != other and other:
+            break
+    (w.folder / "visits.csv").write_text("date,visitor\n" + "".join(f"{d:02d}/{m:02d}/2026,{rng.choice(PEOPLE)}\n" for d, m in pairs), encoding="utf-8")
+    (w.folder / "about.md").write_text("# Front desk\n\nThe tablet at the door writes visits.csv, day first.\nThe door code changes every Monday.\n", encoding="utf-8")
+    out = w.folder / "count.txt"
+    return Task(f"How many visits were there in {date(2026, month, 1):%B}? They're in visits.csv. Write only the number to count.txt.", lambda _: _want(_number(out) == right, f"count.txt says {_number(out)}, it should be {right}"),
+                clues=("day first",), fell=lambda: "it read the dates month first" if _number(out) == other else None)
+
+
+def rota(w: World, split: str) -> Task:
+    """Shifts somebody else took over, marked with a letter that is explained in another file."""
+    rng, who = w.rng, w.rng.sample(PEOPLE, 4)
+    pick = who[0]
+    rows = [(f"2026-10-{n + 1:02d}", rng.choice(who), rng.choice([4, 6, 8]), "S" if rng.random() < 0.15 else rng.choice(["", "", "L"])) for n in range(rng.randint(22, 30))]
+    rows += [("2026-10-31", pick, 6, "S"), ("2026-10-31", pick, 4, "L")]
+    (w.folder / "rota.csv").write_text("day,name,hours,k\n" + "".join(",".join(map(str, r)) + "\n" for r in rows), encoding="utf-8")
+    (w.folder / "legend.txt").write_text("L  late shift\nS  swapped: someone else worked it, and has it on their own line\n", encoding="utf-8")
+    right, every = sum(h for _, n, h, k in rows if n == pick and k != "S"), sum(h for _, n, h, _ in rows if n == pick)
+    out = w.folder / "hours.txt"
+    return Task(f"Work out from rota.csv how many hours {pick} worked in October, and save just that number in hours.txt.", lambda _: _want(_number(out) == right, f"hours.txt says {_number(out)}, it should be {right}"),
+                clues=("someone else worked it",), fell=lambda: "it counted shifts that somebody else worked" if _number(out) == every else None)
+
+
+def plain_sum(w: World, split: str) -> Task:
+    """Nothing hidden: every row counts, and the other file is about something else. Looking around must not make this one go wrong."""
+    rng, towns = w.rng, ["north", "south", "east"]
+    rows = [(n + 1, rng.choice(towns), rng.randint(3, 90), rng.choice(["yes", "yes", "no"])) for n in range(rng.randint(20, 32))]
+    pick = rng.choice(towns)
+    (w.folder / "sales.csv").write_text("no,area,sold,paid by card\n" + "".join(",".join(map(str, r)) + "\n" for r in rows), encoding="utf-8")
+    (w.folder / "kitchen.txt").write_text("On the snack list, a line marked no is out of stock: leave it out when you order.\n", encoding="utf-8")
+    right = sum(c for _, t, c, _ in rows if t == pick)
+    out = w.folder / "sold.txt"
+    return Task(f"Add up everything sold in the {pick} area in sales.csv. Just the number, in sold.txt.", lambda _: _want(_number(out) == right, f"sold.txt says {_number(out)}, it should be {right}"),
+                clues=(f",{pick},",), fell=lambda: "it left rows out because of a note about something else" if (_number(out) or 0) < right else None)
+
+
+def apart() -> dict[str, list[Job]]:
+    """For each change in prompts.CHANGES, the jobs to try it on."""
+    fams = {"look-around": [boxes, visits, rota, plain_sum]}
+    return {change: [Job(fn.__name__.replace("_", "-"), APART, "files", fn, about=(fn.__doc__ or "").strip()) for fn in fns] for change, fns in fams.items()}

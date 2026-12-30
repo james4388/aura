@@ -38,6 +38,8 @@ def scrub(text: str) -> str:
     for n in sorted(names, key=len, reverse=True):
         if len(n) > 2 and n.lower() not in ("root", "user", "admin", "runner", "python"):
             text = re.sub(rf"(?i)\b{re.escape(n)}\b", "<name>", text)
+    text = re.sub(r"\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))(?:\.\d{1,3}){2,3}\b(?!\.\d)", "<address>", text)      # computers on your own network
+    text = re.sub(r"(?i)\b[\w-]+\.(?:local|lan|home\.arpa)\b", "<address>", text)
     return re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "<address>", text)
 
 

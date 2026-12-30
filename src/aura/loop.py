@@ -28,7 +28,7 @@ from .models import Call, Image, Model, ModelError, Reply, Result, Turn, Usage, 
 from .measure import facts
 from .prompts import HANDOVER, system_prompt
 from .store import task_lines
-from .tools.base import Out, Tool, ToolError, clip, fix_args
+from .tools.base import SKIP, Out, Tool, ToolError, clip, fix_args
 from .trace import Trace, new_id
 
 if TYPE_CHECKING:
@@ -52,6 +52,16 @@ class Outcome:
     asked: int = 0
     usage: Usage = field(default_factory=Usage)
     used_script: str = ""
+
+
+def folder_note(folder: Path, most: int = 40) -> str:
+    """What is in a folder, one level deep. When there is a lot, the part that changed last."""
+    try:
+        there = [(p, p.stat().st_mtime, p.is_dir()) for p in folder.iterdir() if not p.name.startswith(".") and p.name not in SKIP]
+    except OSError:
+        return ""
+    show = sorted(sorted(there, key=lambda x: -x[1])[:most], key=lambda x: (not x[2], x[0].name.lower()))
+    return "\n".join(p.name[:120] + ("/" if d else "") for p, _, d in show) + (f"\n(and {len(there) - most} more that changed longer ago)" if len(there) > most else "")
 
 
 class Run:
@@ -325,6 +335,8 @@ class Run:
 
     def _opening(self) -> str:
         parts = [self.goal, f"(Started {time.strftime('%A, %B %d, %Y, %H:%M')}.)"]
+        if "look-around" not in self.cfg.off and (there := folder_note(self.folder)):
+            parts.append("In your folder now:\n" + self.outside("your folder", there))
         hints = self.aura.hints(self)
         parts += [x for x in (hints, self.script_note) if x]
         return "\n\n".join(parts)

@@ -40,8 +40,12 @@ def place(job: str, detail: str, missing: list[str]) -> str:
 
 
 def blame(rows: list[dict[str, Any]], *, status: str, answer: str, detail: str, broke: str, clues: tuple[str, ...], tells: tuple[str, ...], tools_ok: bool | None, tools_said: str = "",
-          job: str = "") -> tuple[str, list[str], str]:
-    """The label, the evidence for it, and the place where it failed."""
+          job: str = "", fell: str | None = None) -> tuple[str, list[str], str]:
+    """The label, the evidence for it, and the place where it failed.
+
+    ``fell`` says how the run fell for what the job is about; "" when it got past that and went
+    wrong some other way; None when the job can't tell.
+    """
     seen, tools = shown(rows), [r for r in rows if r["kind"] == "tool"]
     # a clue may hold names that change with every try; what is missing is what matters
     missing = [c for c in clues if not any(c in text for _, text in seen)]
@@ -80,12 +84,14 @@ def blame(rows: list[dict[str, Any]], *, status: str, answer: str, detail: str, 
     same = Counter(r["result"][:160] for r in tools if not r["ok"] and not r.get("fault"))
     if same and (top := same.most_common(1)[0])[1] >= 3:
         return "unclear", [f"it got the same answer {top[1]} times and didn't get past it: {top[0]!r}. Either it didn't take the hint, or the hint is poor"], where
+    if fell == "" and not missing:
+        return "unclear", ["it got past what this job is about and went wrong somewhere else, so the job itself may be unclear there: read the record", f"what was wrong: {detail}"], where
     if tools_ok and clues and not missing:
         n = max(next(n for n, text in seen if c in text) for c in clues)
-        return "model", [f"by line {n} it had seen all it needed ({', '.join(repr(c) for c in clues)}), and the tools alone get this job right", f"what was wrong: {detail}"]\
+        return "model", [f"by line {n} it had seen all it needed ({', '.join(repr(c) for c in clues)}), and the tools alone get this job right", f"what was wrong: {detail}" + (f" ({fell})" if fell else "")]\
             + (["it said the job was done"] if said_done else []), where
     if missing:
-        return "unclear", [f"it never saw {', '.join(repr(c) for c in missing)}, which the job depends on"], where
+        return "unclear", [f"it never saw {', '.join(repr(c) for c in missing)}, which the job depends on" + (f", and {fell}" if fell else "")], where
     return "unclear", ["there is no tools-only check for this job, so the tools can't be ruled out"] if tools_ok is None else ["nothing in the record settles it"], where
 
 

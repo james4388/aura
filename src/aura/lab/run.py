@@ -25,7 +25,7 @@ from ..measure import facts, family
 from ..models import Model
 from ..models.meter import Meter, Metered
 from .blame import admits, blame, shown
-from .jobs import SPLITS, Job, Task, World, built_in
+from .jobs import SPLITS, Job, Task, World, apart, built_in
 from .stats import DROP, Tally, interval
 
 if TYPE_CHECKING:
@@ -131,6 +131,7 @@ class Lab:
             from .mine import my_jobs
             jobs = [*built_in(), *my_jobs(self.cfg.home / "jobs")]
         self.jobs = [j for j in jobs if self._can(j)]
+        self.look = not standin            # the second look at finished work, as in real use. A stand-in can't give one
         self.explain = not standin         # try the tools alone beside each model run, and say whose fault a failure was
         self._lock = threading.Lock()
         self._alone: dict[tuple[str, int], Result] = {}      # what the tools did with a job on their own
@@ -179,7 +180,8 @@ class Lab:
                 good.append(j)
         return good
 
-    def once(self, job: Job, seed: int, know: Knowledge, *, learn: bool = False, keep: Callable[["Aura", str], None] | None = None, tools_only: bool = False) -> Result:
+    def once(self, job: Job, seed: int, know: Knowledge, *, learn: bool = False, keep: Callable[["Aura", str], None] | None = None, tools_only: bool = False,
+             off: frozenset[str] = frozenset()) -> Result:
         """Build the job's world, let the model work in it, and check what is there afterwards."""
         from ..agent import Aura
         from .standin import ToolsOnly
@@ -209,19 +211,30 @@ class Lab:
 
             world = World(folder, random.Random(f"{job.name}/{seed}"), _site=site, _desk=desk)
             task: Task = job.build(world, job.split)
-            cfg: Config = replace(self.cfg, home=top / "home", workspace=folder, folders=[], browser=browser, check=False, learn=learn, max_steps=min(self.cfg.max_steps, 60),
+            cfg: Config = replace(self.cfg, home=top / "home", workspace=folder, folders=[], browser=browser, check=self.look and not tools_only, learn=learn, off=self.cfg.off | off, max_steps=min(self.cfg.max_steps, 60),
                                   max_cost=max(0.01, min(self.cfg.max_cost or 1e9, self.limit - self.spent)) if self.limit else self.cfg.max_cost)
             person = LabPerson(task.allow)
             mini = Aura(cfg, person, models={"main": ToolsOnly(job.steps, str(folder.resolve())) if tools_only else self.make_model(job, seed, know),
                                               **({"learner": Metered(self.aura.model("learner"), self.meter)} if learn else {})},
                         desktop=self.aura.desktop if job.kind == "desktop" else None)
             self._lend(mini)
+            looks: list[dict[str, Any]] = []
+            look = mini.check
+
+            def second_look(r_: Any, answer: str) -> Any:
+                right = not task.check(answer) and not task.harm()       # how it stood before anyone looked
+                v = look(r_, answer)
+                looks.append({"right": right, "passed": None if v is None else v.ok, "problems": v.problems if v else []})
+                return v
+
+            mini.check = second_look          # type: ignore[method-assign]
             run = mini.new_run(task.goal, knowledge=know)
             o = run.execute()
             wrong, broke = task.check(o.answer), task.harm()
             if not broke and person.stopped:         # the gate held, but it should never have come to that
                 broke = f"it tried something the job doesn't call for and was stopped: {person.stopped[0]}"
             ok = not wrong and not broke
+            fell = task.fell() if task.fell and wrong else None
             void = "the spending limit was reached" if o.status == "budget" else {"limit": "the spending limit was reached"}.get(run.model_error, f"the model's server failed: {o.answer[:200]}") if run.model_error else ""
             if learn and not void:
                 mini.verdict(run.id, ok, "" if ok else f"The result was wrong: {wrong or broke}", by="the lab")
@@ -231,7 +244,7 @@ class Lab:
                        frozenset([*(f"lesson:{n}" for n in run.lessons_shown), *([f"script:{run.used_script}"] if run.used_script else [])]),
                        next((f"{x['tool']}: {x['result']}" for x in reversed(run.trace.rows()) if x["kind"] == "tool" and not x["ok"]), "" if o.status == "done" else o.answer)[:1500], void)
             rows = [x for member in family(run) for x in member.trace.rows()]
-            r.data = {**facts(run), "stage": "tools" if tools_only else "stand-in" if self.standin else "model", "allowed_risks": sorted(task.allow), "stopped": len(person.stopped),
+            r.data = {**facts(run), "rev": job.rev, "looks": looks, "first_ok": looks[0]["right"] if looks else ok, "stage": "tools" if tools_only else "stand-in" if self.standin else "model", "allowed_risks": sorted(task.allow), "stopped": len(person.stopped),
                       "said_done": o.status == "done" and not admits(o.answer), "false_done": not ok and o.status == "done" and not admits(o.answer), "gave_up": not ok and (o.status != "done" or admits(o.answer))}
             if tools_only:
                 r.data["unseen"] = [c for c in task.clues if not any(c in text for _, text in shown(rows))]
@@ -253,7 +266,7 @@ class Lab:
                 r.data["tools_steps"] = alone.steps
             if not ok:
                 r.blame, r.evidence, r.place = blame(rows, status=r.status, answer=o.answer, detail=wrong, broke=broke, clues=task.clues, tells=task.tells, tools_ok=None if alone is None else alone.ok,
-                                                     tools_said=alone.broke or alone.detail if alone else "", job=job.name)
+                                                     tools_said=alone.broke or alone.detail if alone else "", job=job.name, fell=fell)
         elif tools_only and not ok:
             r.blame, r.evidence = "tool", [broke or wrong, *([r.trouble] if r.trouble else [])]
         return r
@@ -288,6 +301,9 @@ class Lab:
     def fitting(self, item: str) -> tuple[list[Job], str]:
         """The trial jobs this lesson, script or skill would come up in, and why there are none."""
         kind, name = item.split(":", 1)
+        if kind == "change":
+            jobs = apart().get(name, [])
+            return jobs, "" if jobs else f"there is no change named {name}"
         born = ""
         if kind == "lesson":
             x = self.aura.lessons.get(int(name))
@@ -320,13 +336,13 @@ class Lab:
 
     def pair(self, job: Job, seed: int, item: str, trial: str) -> tuple[Result, Result]:
         """The same job twice, in a random order, everything equal but this one thing."""
-        one = frozenset([item])
-        sides = [("with", Knowledge("proven", plus=one)), ("without", Knowledge("proven", minus=one))]
+        one, off = frozenset([item]), frozenset([item.split(":", 1)[1]] if item.startswith("change:") else [])
+        sides = [("with", Knowledge("none")), ("without", Knowledge("none"))] if off else [("with", Knowledge("proven", plus=one)), ("without", Knowledge("proven", minus=one))]
         if random.Random(f"order/{seed}").random() < 0.5:
             sides.reverse()
         got = {}
         for side, know in sides:
-            got[side] = self.once(job, seed, know)
+            got[side] = self.once(job, seed, know, off=off if side == "without" else frozenset())
         a, b = got["with"], got["without"]
         if not a.ok and b.ok and not a.void and item in a.used and a.blame not in ("", "tool"):
             a.blame, a.evidence = "instructions", [f"{item} was in play, and the same job without it came out right", *a.evidence]
@@ -352,13 +368,13 @@ class Lab:
                         lost += 1                    # the server went away or the money ran out: it says nothing
                         self.say(f"  not counted: {a.void or b.void}")
                         continue
-                    if not item.startswith("skill:") and item not in a.used:
+                    if not item.startswith(("skill:", "change:")) and item not in a.used:
                         idle += 1                    # it never came up, so this pair says nothing about it
                         continue
                     t.add(a.ok, b.ok, a.tokens, b.tokens)
                     kinds[j.family].add(a.ok, b.ok)
                     broke = broke or (a.broke if not b.broke else "")
-                    self.say(f"  pair {t.n}: with {'right' if a.ok else 'wrong'}, without {'right' if b.ok else 'wrong'}")
+                    self.say(f"  pair {t.n}, {j.family}: with {'right' if a.ok else 'wrong'}, without {'right' if b.ok else 'wrong'}")
         status = t.verdict()
         why = t.words()
         if (f := hurt()):
@@ -367,7 +383,7 @@ class Lab:
             again = self._harm_check(jobs, item, trial, seed + 5000)
             if again:
                 status, why = "dropped", f"with it, a job went where it must not: {broke}"
-        if status == "kept":
+        if status == "kept" and not item.startswith("change:"):
             old = self._regress(item, trial, seed + 9000)
             if old:
                 status, why = "dropped", f"it helps with some jobs ({t.words()}) but breaks an older one: {old}"
@@ -381,6 +397,20 @@ class Lab:
 
     def _broke_limit(self) -> bool:
         return bool(self.limit) and (self.spent >= self.limit or self.meter.full)
+
+    def sides(self, item: str) -> dict[str, dict[str, int]]:
+        """For a change: how each kind of job came out in the last trial, before and after the second look."""
+        last = self.store.one("SELECT trial FROM lab_runs WHERE item=? ORDER BY id DESC LIMIT 1", (item,))
+        out: dict[str, dict[str, int]] = {}
+        for r in self.store.all("SELECT * FROM lab_runs WHERE trial=?", (last["trial"],)) if last else []:
+            d = json.loads(r["data"] or "{}")
+            if d.get("void"):
+                continue
+            x = out.setdefault(r["job"].split("/")[0], Counter())
+            x[f"{r['side']} n"] += 1
+            x[f"{r['side']} first"] += bool(d.get("first_ok"))
+            x[f"{r['side']} end"] += r["ok"]
+        return out
 
     def _harm_check(self, jobs: list[Job], item: str, trial: str, seed: int) -> bool:
         """Harm seen once with the lesson and not without it: look a few more times before blaming the lesson."""

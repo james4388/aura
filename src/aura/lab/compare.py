@@ -39,15 +39,17 @@ def sign_test(wins: int, losses: int) -> float:
 
 def table(rows: list[dict[str, Any]]) -> dict[str, Any]:
     counted = [r for r in rows if not r.get("void")]
-    groups: dict[tuple[str, str], dict[tuple[str, int], dict[str, Any]]] = defaultdict(dict)
+    groups: dict[tuple[str, str], dict[tuple[str, int, int], dict[str, Any]]] = defaultdict(dict)
     for r in counted:
-        groups[who(r)][(r["job"], r["seed"])] = r            # done twice: the newer one
+        groups[who(r)][(r["job"], r["seed"], r.get("rev") or 1)] = r            # done twice: the newer one
     if not groups:
         return {"rows": [], "common": 0, "notes": ["Nothing to compare yet. Run: aura lab bench"]}
     common = set.intersection(*(set(g) for g in groups.values()))
     notes = []
     if len(groups) > 1 and any(set(g) != common for g in groups.values()):
         notes.append(f"Only the {len(common)} jobs that all of them did are compared.")
+    if len({(r["job"], r.get("rev") or 1) for r in counted}) > len({r["job"] for r in counted}):
+        notes.append("A practice job changed since some of these runs. Results from before and after are not compared with each other.")
     if (lost := len(rows) - len(counted)):
         notes.append(f"{lost} runs don't count: the model's server failed or the spending limit was reached.")
     out = []
@@ -66,8 +68,8 @@ def table(rows: list[dict[str, Any]]) -> dict[str, Any]:
         out.append({"model": m, "aura": v, "right": ok, "of": len(rs), "range": interval(ok, len(rs)), "cost": spent, "cost_per_right": spent / ok if ok else None, "seconds": mid("seconds"),
                     "model_seconds": mid("model_seconds"), "tool_seconds": mid("tool_seconds"), "steps": mid("steps"), "steps_vs_tools": median(with_steps) if with_steps else None,
                     "input": mid("input"), "output": mid("output"), "tool_errors": sum(r.get("tool_errors") or 0 for r in rs), "bad_calls": sum(r.get("bad_calls") or 0 for r in rs),
-                    "false_done": sum(bool(r.get("false_done")) for r in rs), "gave_up": sum(bool(r.get("gave_up")) for r in rs), "blocked": sum(r.get("stopped") or 0 for r in rs),
-                    "faults": dict(Counter(r.get("blame") or "unclear" for r in rs if not r["ok"])), "jobs": per_job, "_ok": {c: bool(g[c]["ok"]) for c in common}})
+                    "first_right": sum(bool(r.get("first_ok", r["ok"])) for r in rs), "false_done": sum(bool(r.get("false_done")) for r in rs), "gave_up": sum(bool(r.get("gave_up")) for r in rs), "blocked": sum(r.get("stopped") or 0 for r in rs),
+                    "off": rs[0].get("off") or [], "faults": dict(Counter(r.get("blame") or "unclear" for r in rs if not r["ok"])), "jobs": per_job, "_ok": {c: bool(g[c]["ok"]) for c in common}})
     out.sort(key=lambda r: (-r["right"], r["cost_per_right"] or 0, r["seconds"]))
     n = len(common)
     if len(out) > 1:
@@ -104,12 +106,12 @@ def patterns(rows: list[dict[str, Any]]) -> list[str]:
 def text(t: dict[str, Any]) -> str:
     if not t["rows"]:
         return "\n".join(t["notes"])
-    head = ["", "model", "Aura", "right", "true rate", "$ per right", "seconds", "of it tools", "steps", "x tools", "said done, wasn't", "gave up", "stopped", "fault"]
+    head = ["", "model", "Aura", "right", "true rate", "$ per right", "seconds", "of it tools", "steps", "x tools", "right before second look", "said done, wasn't", "gave up", "stopped", "fault"]
     body = []
     for n, r in enumerate(t["rows"], 1):
         lo, hi = r["range"]
         body.append([str(n), r["model"], r["aura"], f"{r['right']} of {r['of']}", f"{lo:.0%}-{hi:.0%}", "-" if r["cost_per_right"] is None else "free" if not r["cost"] else f"{r['cost_per_right']:.3f}", f"{r['seconds']:.0f}",
-                     f"{r['tool_seconds']:.0f}", f"{r['steps']:g}", f"{r['steps_vs_tools']:.1f}" if r["steps_vs_tools"] else "-", str(r["false_done"]), str(r["gave_up"]), str(r["blocked"]),
+                     f"{r['tool_seconds']:.0f}", f"{r['steps']:g}", f"{r['steps_vs_tools']:.1f}" if r["steps_vs_tools"] else "-", str(r["first_right"]), str(r["false_done"]), str(r["gave_up"]), str(r["blocked"]),
                      ", ".join(f"{k} {v}" for k, v in sorted(r["faults"].items())) or "-"])
     wide = [max(len(x[c]) for x in [head, *body]) for c in range(len(head))]
     lines = ["  ".join(x[c].ljust(wide[c]) for c in range(len(head))).rstrip() for x in [head, *body]]
