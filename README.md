@@ -13,7 +13,7 @@ This is a first version. See [what has been tried](#what-has-been-tried-so-far) 
 
 ## Set up
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which brings its own Python, and Chrome or Edge.
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which fetches the Python Aura needs (3.14 or newer), and Chrome or Edge.
 
 **Windows** (in PowerShell):
 
@@ -72,7 +72,7 @@ With a paid model it first says what it may cost, waits for your yes, and stops 
 |---|---|
 | On Linux, for real | The browser part on Chromium, the desktop part on a small GTK app, the sandbox, the window, the lab |
 | On Windows, for real | A clean Windows Server 2025 PC that GitHub lends out: all the tests, reading, clicking, typing and saving in the practice app, writing in Notepad, the browser jobs in Chrome, and the test script below |
-| On a Mac, for real | A clean Mac that GitHub lends out: the same, with TextEdit, and the wall around commands |
+| On a Mac, for real | A clean Mac that GitHub lends out: the same, with TextEdit, and the wall around commands. On a MacBook with an M1 chip in daily use, a first run passed 9 of 13 parts: reading, clicking and typing worked, pictures of the screen still needed the person's permission, and the three browser jobs failed with a fault that has since been fixed |
 | With made-up systems only | The Docker wall that Windows uses. Without Docker running, Windows has no wall, so Aura asks before each command |
 | With a stand-in program only | Every job, lesson and score. **No real AI model has run it yet**, so nothing here says how well a model does |
 

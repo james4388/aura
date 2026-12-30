@@ -1,6 +1,7 @@
 """The window: who gets in, and one job from start to verdict through the real page in a real browser."""
 
 import json
+import time
 import urllib.error
 import urllib.request
 
@@ -10,6 +11,7 @@ from test_browser import chrome_path
 
 from aura.app.server import App, start
 from aura.config import Config
+from aura.tools.base import ToolError
 
 
 @pytest.fixture
@@ -52,22 +54,30 @@ def test_a_job_through_the_page(app, make, tmp_path):
         return next(x for x in p.js("view", 20000)["lines"] if words in x and "[e" in x).split("[")[1].split("]")[0]
 
     def until(words):
-        import time
         end = time.monotonic() + 8
         while not p.js("has", words):
             assert time.monotonic() < end, (words, p.js("view", 20000)["lines"])
             time.sleep(0.05)
+
+    def tap(words):
+        """The page redraws as the job goes on, so a button may move between looking and clicking."""
+        for _ in range(20):
+            try:
+                return p.click(ref(words))
+            except (StopIteration, ToolError):
+                time.sleep(0.1)
+        raise AssertionError((words, p.js("view", 20000)["lines"]))
 
     p.type(ref("What should Aura do"), "Write hi to a.txt")
     p.press("Enter")
     until("Save a skill called hello?")
     (tmp_path / "card.jpg").write_bytes(p.picture().data)
     assert not a.aura.skills.get("hello")
-    p.click(ref('"Yes"'))
+    tap('"Yes"')
     until("Wrote a.txt.")
     assert (a.aura.cfg.workspace / "a.txt").read_text() == "hi"
     until("Look")
     (tmp_path / "page.jpg").write_bytes(p.picture().data)
-    p.click(ref("It was right"))
+    tap("It was right")
     until("Marked as right")
     assert a.aura.store.one("SELECT * FROM runs")["outcome"] == "ok"

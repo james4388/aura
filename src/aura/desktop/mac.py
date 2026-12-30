@@ -25,6 +25,8 @@ ATTRS = ("AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXValue", "AXPositi
          "AXIdentifier", "AXPlaceholderValue", "AXHelp", "AXDisclosing", "AXChildren", "AXVisibleRows", "AXMenuItemMarkChar")
 VERBS = {Action.INVOKE: ("AXPress", "AXConfirm", "AXOpen", "AXPick"), Action.TOGGLE: ("AXPress",), Action.SCROLL_INTO_VIEW: ("AXScrollToVisible",),
          Action.EXPAND: ("AXShowMenu",)}
+NO_PICTURES = ("macOS hasn't allowed pictures of the screen yet. In System Settings, Privacy & Security, turn on Screen Recording for the app you started Aura from "
+               "(Terminal, for example), then quit that app and open it again. Everything that works by reading the controls works without it")
 _SAFE = re.compile(r"[^A-Za-z0-9_.\-]+")
 
 
@@ -199,9 +201,13 @@ class Mac(System):
     def grab(self, area: Bounds | None) -> tuple["Image", Bounds]:
         from PIL import Image
         area = area or self.ax.screen()
+        if not self.ax.can_see():
+            raise RuntimeError(NO_PICTURES)
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "s.png"
-            subprocess.run(["screencapture", "-x", "-R", f"{int(area.x)},{int(area.y)},{int(area.width)},{int(area.height)}", str(f)], check=True, timeout=20)
+            r = subprocess.run(["screencapture", "-x", "-R", f"{int(area.x)},{int(area.y)},{int(area.width)},{int(area.height)}", str(f)], capture_output=True, text=True, timeout=20)
+            if r.returncode or not f.exists():
+                raise RuntimeError(f"macOS took no picture of the screen: {(r.stderr or r.stdout).strip() or 'it gave no reason'}")
             im = Image.open(f)
             im.load()
         return im, area
@@ -247,12 +253,15 @@ class AXBackend:
                     "(Terminal, for example), then start Aura again")
         return ""
 
+    def can_see(self) -> bool:
+        return bool(self.Q.CGPreflightScreenCaptureAccess())
+
     def ask(self) -> list[str]:
         """macOS shows its own question for each one; only the person can answer it."""
         out = []
         if not self.AS.AXIsProcessTrustedWithOptions({self.AS.kAXTrustedCheckOptionPrompt: True}):
             out.append("Accessibility")
-        if not self.Q.CGPreflightScreenCaptureAccess() and not self.Q.CGRequestScreenCaptureAccess():
+        if not self.can_see() and not self.Q.CGRequestScreenCaptureAccess():
             out.append("Screen Recording")
         return out
 

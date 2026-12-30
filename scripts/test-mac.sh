@@ -26,7 +26,7 @@ unset PYTHONPATH PYTHONHOME VIRTUAL_ENV
 uv="$(command -v uv || true)"
 echo "This test downloads about 200 MB into a throwaway folder and deletes it at the end:"
 [ -n "$uv" ] || echo "  - uv, which fetches the rest (from astral.sh)"
-echo "  - Python 3.12, and the packages Aura uses"
+echo "  - Python 3.14, and the packages Aura uses"
 echo "Nothing is installed for the Mac itself."
 found=""
 for app in "Google Chrome" "Microsoft Edge" "Chromium" "Brave Browser"; do
@@ -42,8 +42,7 @@ if [ -z "$uv" ]; then
   sh "$box/get-uv.sh" >/dev/null 2>&1
   uv="$box/uv/uv"
 fi
-"$uv" venv --quiet --python 3.12 "$box/env"
-"$uv" pip install --quiet --python "$box/env/bin/python" "$source_dir"
+UV_PROJECT_ENVIRONMENT="$box/env" "$uv" sync --quiet --frozen --no-dev --no-editable --python 3.14 --project "$source_dir"
 
 missing="$("$box/env/bin/python" -m aura check --permissions 2>/dev/null)" && missing=""
 if [ -n "$missing" ]; then

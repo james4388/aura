@@ -93,9 +93,13 @@ class Check:
             raise RuntimeError(p)
         t0 = time.monotonic()
         wins = desktop.windows()
-        im, area = desktop.sys.grab(None)
+        seen = f"sees {len([w for w in wins if not w.popup])} windows in {time.monotonic() - t0:.1f} s"
+        try:
+            im, area = desktop.sys.grab(None)
+        except RuntimeError as e:
+            raise RuntimeError(f"{seen}, but {e}") from None
         dark = im.convert("L").resize((40, 40)).getextrema()
-        return (f"sees {len([w for w in wins if not w.popup])} windows in {time.monotonic() - t0:.1f} s; screen {int(area.width)} by {int(area.height)}, picture {im.width} by {im.height}"
+        return (f"{seen}; screen {int(area.width)} by {int(area.height)}, picture {im.width} by {im.height}"
                 + ("; the picture is one flat color, which on a Mac means Screen Recording isn't allowed yet" if dark[0] == dark[1] else ""))
 
     def look(self, desktop: Any, lab: Any) -> str:
@@ -154,6 +158,31 @@ class Check:
             a.close()
             shutil.rmtree(top, ignore_errors=True)
 
+    def chrome(self) -> str:
+        """Start the browser the way a job does, load a small page and read it."""
+        from .agent import Aura
+        from .browser.chrome import find_chrome
+        from .tools.base import ToolError
+        try:
+            find_chrome(self.cfg.browser.get("path", ""))
+        except ToolError as e:
+            raise Skip(str(e)) from None
+        top = Path(tempfile.mkdtemp(prefix="aura-check-"))
+        mini = Aura(replace(self.cfg, home=top / "h", workspace=top / "w", browser={**self.cfg.browser, "headless": True, "throwaway": True}), models={"main": None}, desktop=None)     # type: ignore[dict-item]
+        try:
+            t0 = time.monotonic()
+            version = mini.browser.cdp.call("Browser.getVersion")["product"]
+            started = time.monotonic() - t0
+            page = mini.browser.page(mini.new_run("check"))
+            page.cmd("Page.navigate", {"url": "data:text/html,<title>t</title><button>Press me</button>"})
+            page.settle()
+            if '"Press me"' not in "\n".join(page.js("view", 2000)["lines"]):
+                raise RuntimeError(f"{version} started, but a small page couldn't be read")
+            return f"{version} started in {started:.1f} s and a page was read"
+        finally:
+            mini.close()
+            shutil.rmtree(top, ignore_errors=True)
+
     def job(self, lab: Any, family: str, times: int = 1) -> str:
         from .learn.lessons import Knowledge
         jobs = [j for j in lab.jobs if j.family == family]
@@ -184,6 +213,7 @@ class Check:
             lab = Lab(a, lambda j, seed, k: StandIn(seed, slip=0, luck=0), standin=True, limit=0)
             self.part("Seeing the screen", lambda: self.screen(desktop))
             self.part("Reading a window", lambda: self.look(desktop, lab))
+            self.part("Opening the browser", self.chrome)
             for name, family in (("Files job", "ledger"), ("Desktop job: add someone and save", "desk-add"), ("Desktop job: remove someone", "desk-remove"), ("Browser job: fill a basket", "basket"),
                                  ("Browser job: book a room", "rooms"), ("Browser job: look something up", "look-up")):
                 self.part(name, lambda f=family: self.job(lab, f))

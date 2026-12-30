@@ -95,10 +95,12 @@ class Browser:
                 *self.set.get("args", [])]
         if self.set.get("headless"):
             args += ["--headless=new", "--hide-scrollbars", "--disable-gpu"]
+        if self.set.get("throwaway") and sys.platform == "darwin":
+            args.append("--use-mock-keychain")       # nothing to keep, so no reason to ask for the keychain
         if sys.platform.startswith("linux") and os.geteuid() == 0:
             args.append("--no-sandbox")              # Chrome refuses to start as root otherwise
         self._proc = subprocess.Popen([*args, "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=os.name == "posix")
-        end = time.monotonic() + 30
+        end = time.monotonic() + 60                  # the first start after an update can be slow
         while time.monotonic() < end:
             try:
                 lines = port_file.read_text().splitlines()
@@ -109,7 +111,7 @@ class Browser:
             if self._proc.poll() is not None:
                 raise ToolError("Chrome closed as soon as it started. Is Aura's Chrome window already open from another Aura?")
             time.sleep(0.05)
-        raise ToolError("Chrome didn't start within 30 seconds")
+        raise ToolError("Chrome didn't start within a minute")
 
     def close(self) -> None:
         with self._lock:

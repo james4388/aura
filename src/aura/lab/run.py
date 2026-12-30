@@ -148,7 +148,7 @@ class Lab:
         try:
             folder = top / "work"
             folder.mkdir()
-            browser = {**self.cfg.browser, "headless": self.cfg.browser.get("lab_headless", True), "allow_local": True, "enabled": job.kind == "browser"}
+            browser = {**self.cfg.browser, "headless": self.cfg.browser.get("lab_headless", True), "allow_local": True, "throwaway": True, "enabled": job.kind == "browser"}
             browser.pop("attach", None)
 
             def site(state: dict[str, Any]) -> Any:

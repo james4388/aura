@@ -36,10 +36,8 @@ try {
     }
     # uv writes its progress to the error stream, which older PowerShell would take for a failure
     $ErrorActionPreference = 'Continue'
-    & $uv venv --quiet --python 3.12 "$box\env"
-    if ($LASTEXITCODE) { throw 'Python could not be set up. Is there an internet connection?' }
-    & $uv pip install --quiet --python "$box\env\Scripts\python.exe" "$source"
-    if ($LASTEXITCODE) { throw 'The packages could not be installed.' }
+    & $uv sync --quiet --frozen --no-dev --no-editable --python 3.14 --project "$source"
+    if ($LASTEXITCODE) { throw 'Python and the packages could not be set up. Is there an internet connection?' }
 
     & "$box\env\Scripts\python.exe" -m aura check --report $report
     Write-Host "`nReport: $report"

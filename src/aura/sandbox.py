@@ -72,7 +72,7 @@ def _docker() -> bool:
 
 
 class Sandbox:
-    def __init__(self, workspace: Path, kind: str = "auto", image: str = "python:3.12-slim", *, seatbelt_bin: str = "sandbox-exec") -> None:
+    def __init__(self, workspace: Path, kind: str = "auto", image: str = "python:3.14-slim", *, seatbelt_bin: str = "sandbox-exec") -> None:
         self.workspace = workspace.resolve()
         self.image = image
         self._seatbelt = seatbelt_bin

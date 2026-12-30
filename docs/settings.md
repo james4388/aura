@@ -44,7 +44,7 @@ allow_local = false             # true lets it open addresses in your own networ
 
 [sandbox]
 kind = "auto"                   # auto, docker or none
-image = "python:3.12-slim"
+image = "python:3.14-slim"
 
 [mcp.notes]                     # a tool add-on (MCP), run on this computer
 command = ["npx", "-y", "some-mcp-server"]

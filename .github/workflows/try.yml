@@ -52,9 +52,9 @@ jobs:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@v6
-      - run: uv run --python 3.12 pytest -q -n 4 --tb=short ${{ matrix.part }}
+      - run: uv run --frozen pytest -q -n 4 --tb=short ${{ matrix.part }}
       - name: Real windows
         if: ${{ !cancelled() && matrix.part != 'tests/test_lab.py' }}
         # no faulthandler: it prints every error that Windows' own reading code raises and handles inside
-        run: uv run --python 3.12 pytest -q -p no:faulthandler --tb=short tests/test_desktop_real.py
+        run: uv run --frozen pytest -q -p no:faulthandler --tb=short tests/test_desktop_real.py
         env: { AURA_TRY_DESKTOP: "1", AURA_TRY_APPS: "1" }

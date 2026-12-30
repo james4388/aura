@@ -67,7 +67,7 @@ class Config:
     learn: bool = True
     unproven: bool = True                                  # show lessons the lab hasn't tested yet, marked as such
     sandbox: str = "auto"                                  # auto, docker, none
-    docker_image: str = "python:3.12-slim"
+    docker_image: str = "python:3.14-slim"
     browser: dict[str, Any] = field(default_factory=dict)  # attach, path, headless
     mcp: dict[str, dict[str, Any]] = field(default_factory=dict)
     skill_folders: list[Path] = field(default_factory=list)
@@ -90,7 +90,7 @@ class Config:
                 max_steps=int(limits.get("steps", 150)), max_cost=float(limits.get("dollars", 5.0)),
                 check=bool(d.get("check", True)), learn=bool(d.get("learn", True)), unproven=bool(d.get("unproven_lessons", True)),
                 sandbox=d.get("sandbox", {}).get("kind", "auto"),
-                docker_image=d.get("sandbox", {}).get("image", "python:3.12-slim"),
+                docker_image=d.get("sandbox", {}).get("image", "python:3.14-slim"),
                 browser=d.get("browser", {}), mcp=d.get("mcp", {}),
                 skill_folders=[Path(p).expanduser() for p in d.get("skill_folders", [])])
         return c
