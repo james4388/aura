@@ -374,8 +374,14 @@ class Page:
     def goto(self, url: str) -> None:
         self.dialog = None
         self._world = 0
+        doc = lambda: self.cmd("Page.getFrameTree")["frameTree"]["frame"]["loaderId"]               # noqa: E731
         try:
+            old = doc()
             r = self.cmd("Page.navigate", {"url": url}, timeout=45)
+            end = time.monotonic() + 10              # the answer can come just before the new page takes the old one's place
+            while r.get("loaderId") and not r.get("errorText") and not self.dialog and doc() == old and time.monotonic() < end:
+                time.sleep(0.02)
+            self._world = 0
         except CDPError as e:
             raise ToolError(f"couldn't open {url}: {e}") from None
         if r.get("errorText") and "ERR_ABORTED" not in r["errorText"]:

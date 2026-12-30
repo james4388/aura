@@ -71,8 +71,9 @@ With a paid model it first says what it may cost, waits for your yes, and stops 
 | | |
 |---|---|
 | On Linux, for real | The browser part on Chromium, the desktop part on a small GTK app, the sandbox, the window, the lab |
-| On Windows, for real | A clean Windows Server 2025 PC that GitHub lends out: reading a window, clicking, typing and saving in the practice app, writing in Notepad, the browser jobs in Chrome, and the test script below |
-| With made-up systems only | Reading and working Mac apps, and the Mac and Docker walls around commands. The code is written and its logic is tested, but it has not met a real Mac yet |
+| On Windows, for real | A clean Windows Server 2025 PC that GitHub lends out: all the tests, reading, clicking, typing and saving in the practice app, writing in Notepad, the browser jobs in Chrome, and the test script below |
+| On a Mac, for real | A clean Mac that GitHub lends out: the same, with TextEdit, and the wall around commands |
+| With made-up systems only | The Docker wall that Windows uses. Without Docker running, Windows has no wall, so Aura asks before each command |
 | With a stand-in program only | Every job, lesson and score. **No real AI model has run it yet**, so nothing here says how well a model does |
 
 To try it on a computer without installing anything, and get a report you can send back:

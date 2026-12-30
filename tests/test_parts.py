@@ -1,8 +1,8 @@
 """The gate's rules, the sandbox, skills, add-ons and settings."""
 
 import sys
-from pathlib import Path
 import textwrap
+from pathlib import Path
 
 import pytest
 from helpers import FakeModel, call

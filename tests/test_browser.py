@@ -76,7 +76,8 @@ def web(make):
 
 def ref(text, words):
     """The ref on the line that has these words."""
-    line = next(x.strip().lstrip("+") for x in text.splitlines() if words in x and x.strip().lstrip("+").startswith(("[e", "[d", "  [e", "  [d")))
+    line = next((x.strip().lstrip("+") for x in text.splitlines() if words in x and x.strip().lstrip("+").startswith(("[e", "[d", "  [e", "  [d"))), "")
+    assert line, f"no {words!r} in: {text}"
     return line[line.index("[") + 1: line.index("]")]
 
 
