@@ -100,10 +100,12 @@ class Browser:
         self._proc = subprocess.Popen([*args, "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=os.name == "posix")
         end = time.monotonic() + 30
         while time.monotonic() < end:
-            if port_file.exists():
+            try:
                 lines = port_file.read_text().splitlines()
-                if len(lines) >= 2:
-                    return f"ws://127.0.0.1:{lines[0]}{lines[1]}"
+            except OSError:                          # not there yet, or Windows still holds it for Chrome
+                lines = []
+            if len(lines) >= 2:
+                return f"ws://127.0.0.1:{lines[0]}{lines[1]}"
             if self._proc.poll() is not None:
                 raise ToolError("Chrome closed as soon as it started. Is Aura's Chrome window already open from another Aura?")
             time.sleep(0.05)
