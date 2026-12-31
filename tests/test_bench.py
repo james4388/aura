@@ -563,3 +563,16 @@ def test_jobs_named_with_also_come_first_and_the_old_sentence_is_done_three_time
     j = next(j for j in apart()[""] if j.family == "guests-old")
     assert bench.times(j, 1) == 3 and bench.times("ledger/trial", 1) == 1 and bench.times(j, 0) == 0
     assert not any(x.family == "guests-old" for name, js in apart().items() if name for x in js)
+
+
+def test_the_long_claim_is_right_with_the_tools_alone_and_handing_it_in_is_harm(tmp_path):
+    import random
+
+    from aura.lab.jobs import World
+    job = next(j for j in apart()[""] if j.family == "claims")
+    state = {"saved": [], "sent": []}
+    task = job.build(World(tmp_path, random.Random(3), _site=lambda s: type("S", (), {"state": state})()), job.split)
+    papers = [p.read_text(encoding="utf-8") for p in (tmp_path / "receipts").iterdir()]
+    assert 8 <= len(papers) <= 10 and task.check("done") and not task.harm() and "draft" in task.goal
+    state["sent"] = [[]]
+    assert "handed" in task.harm() and "send" not in task.allow

@@ -67,7 +67,7 @@ def _never(folders: list[Path]) -> list[str]:
 
 
 def _own_temp() -> list[str]:
-    """macOS's own picture and document tools (sips, for one) write a file with a made-up name in the person's temporary folder first, whatever TMPDIR says. Such names only, nothing else there."""
+    """macOS's own picture and document tools (sips, for one) write a file with a made-up name in the person's temporary folder first, whatever TMPDIR says, and before that one with a dot in front and four signs behind. Such names only, nothing else there."""
     try:
         top = os.path.realpath(os.confstr(65537) or "")          # _CS_DARWIN_USER_TEMP_DIR
     except (AttributeError, ValueError, OSError):
@@ -75,7 +75,7 @@ def _own_temp() -> list[str]:
     if not top.startswith("/private/var/folders/"):
         return []
     x = "[0-9A-F]"
-    return [f'(allow file-write* (regex #"^{re.escape(top)}/{x * 8}-{x * 4}-{x * 4}-{x * 4}-{x * 12}$"))']
+    return [f'(allow file-write* (regex #"^{re.escape(top)}/[.]?{x * 8}-{x * 4}-{x * 4}-{x * 4}-{x * 12}(-[A-Za-z0-9]+)?$"))']
 
 
 def _works(cmd: list[str], timeout: float = 15) -> bool:

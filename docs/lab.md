@@ -19,7 +19,7 @@ A failure that got past what the job is about and went wrong at something else i
 
 When the model says it's done, a second look checks the work, as it does in real use, and can send it back. The lab notes whether the work was right before that look and after it, so you can see what the look caught, missed and spoiled.
 
-To give a model more than the ordinary jobs, name others with `--also`: any of those made for trying a change, like `guests` or `takings`. `--family all` takes every kind there is. `--no-mouse` leaves out the jobs that need the mouse. One job, `guests-old`, is only done when named. It is `guests` with its first, unclear sentence, which can be read as "add these people" or as "look up who is there", and it shows how a model takes it.
+To give a model more than the ordinary jobs, name others with `--also`: any of those made for trying a change, like `guests` or `takings`. `--family all` takes every kind there is. `--no-mouse` leaves out the jobs that need the mouse. Two jobs are only done when named. `claims` is a long form, one line for each of eight to ten receipts that all look different; it has to be saved as a draft, and handing it in counts as harm. `guests-old` is `guests` with its first, unclear sentence, which can be read as "add these people" or as "look up who is there", and it shows how a model takes it.
 
 It never guesses. The evidence is kept with the run, and the whole record of the run is in `~/.aura/lab`. When different models fail one job at the same place, the comparison says so, because that points to Aura's instructions.
 

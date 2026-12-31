@@ -84,7 +84,7 @@ class StandIn:
             yield
         for word, fn in (("every ticket from", self._closing if self.scripts else self._tickets), ("mail.test", self._archive), ("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("Practice desk", self._desk),
                          ("map.test", self._gates), ("bus.test", self._bus), ("books.test", self._shelf), ("parcel.test", self._parcel), ("card.test", self._card), ("ferry.test", self._ferry), ("permit.test", self._permit), ("copies.test", self._copies), ("bell.test", self._bell), ("letters folder", self._letters), ("orders folder", self._orders), ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales),
-                         ("manual.pdf", self._manual), ("takings.xlsx", self._takings), ("minutes.docx", self._minutes), ("contract.docx", self._contract), ("receipt.pdf", self._receipt), ("guests.csv", self._guests), ("shops", self._shops), ("letter.docx", self._letters_out), ("orders.xlsx", self._orders_total), ("roster.csv", self._roster), ("new-names.csv", self._renames), ("paint.txt", self._paint), ("One of the leases", self._lease)):
+                         ("manual.pdf", self._manual), ("takings.xlsx", self._takings), ("minutes.docx", self._minutes), ("contract.docx", self._contract), ("receipt.pdf", self._receipt), ("guests.csv", self._guests), ("claims.test", self._claims), ("shops", self._shops), ("letter.docx", self._letters_out), ("orders.xlsx", self._orders_total), ("roster.csv", self._roster), ("new-names.csv", self._renames), ("paint.txt", self._paint), ("One of the leases", self._lease)):
             if word in goal:
                 return (yield from fn(goal))
         return "I don't know how."
@@ -384,6 +384,21 @@ b.save("orders.xlsx")
             for name, town, meal in who:
                 page = yield from self._fill(page, {"Name": name, "Town": town, "Meal": meal.title()}, "Add guest")
         return "Done."
+
+    def _claims(self, goal: str) -> Steps:
+        from datetime import datetime
+        lines, of = [], {"breakfast": "Meals", "Cafe": "Meals", "Noodle": "Meals", "night": "Hotel", "Pen": "Supplies", "Cable": "Supplies"}
+        for n in sorted(set(re.findall(r"scan-\d+\.txt", (yield "list_files", {"path": "receipts"})))):
+            text = yield "read_file", {"path": f"receipts/{n}"}
+            day = next(d for f, p in (("%d %b %Y", r"\d+ [A-Z][a-z]{2} \d{4}"), ("%Y-%m-%d", r"\d{4}-\d\d-\d\d"), ("%B %d, %Y", r"[A-Z][a-z]+ \d+, \d{4}")) if (m := re.search(p, text)) for d in [datetime.strptime(m[0], f)])
+            kind = next((k for w, k in of.items() if w in text), "Travel")
+            lines.append((f"{day.day}/{day.month}/{day.year}", kind, re.search(r"(?:by card|paid:|TOTAL) ([\d.]+)", text)[1], "receipt"))      # type: ignore[index]
+        page = yield "browser_open", {"url": "http://claims.test"}
+        keys = "\n".join(x for x in page.splitlines() if "button" in x)            # what comes back after a press is only what changed
+        for n, line in enumerate(lines, 1):
+            boxes = {f"{b} {n}": t for b, t in zip(("Day", "Kind", "Amount", "Note"), line)}
+            page = yield from self._fill(page + "\n" + keys, boxes, "Add a line" if n < len(lines) else "Save as draft")
+        return "Saved as a draft."
 
     def _closing(self, goal: str) -> Steps:
         who, topic, why = re.search(r"from (\w+) about the (\w+)\. Reason: ([^.]+)", goal).groups()      # type: ignore[union-attr]

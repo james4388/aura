@@ -214,13 +214,21 @@ def person(app, hands):
     q = im.width / area.width
     px = im.convert("RGB").getpixel((int((ox + s["ptr"]["x"] * k - area.x) * q), int((oy + s["ptr"]["y"] * k - area.y) * q)))
     picture("7b-browser")
-    # to where the editor's window isn't, or that one would cover its middle
+    # to where the editor's window isn't, or that one would cover its middle. A window that fills the screen first only goes back to its own size on a Mac
     page = next(t for ts in app.aura.browser.pages.values() for t in ts if not t.gone)
-    page.c.call("Browser.setWindowBounds", {"windowId": page.cmd("Browser.getWindowForTarget")["windowId"], "bounds": {"left": 490, "top": 90, "width": 520, "height": 500}})
-    near, end = (lambda w: w and abs(w["w"] - 520) < 20 and abs(w["y"] + oy / k - 90) < 20), time.monotonic() + 5
+    wid = page.cmd("Browser.getWindowForTarget")["windowId"]
+    first = state().get("work")
+    page.c.call("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "normal"}})
+    time.sleep(0.7)
+    page.c.call("Browser.setWindowBounds", {"windowId": wid, "bounds": {"left": 490, "top": 90, "width": 520, "height": 500}})
+    time.sleep(0.7)
+    at = page.cmd("Browser.getWindowForTarget")["bounds"]
+    near = lambda w: w and abs(w["w"] - at["width"]) < 20 and abs(w["y"] + oy / k - at["top"]) < 20          # noqa: E731
+    end = time.monotonic() + 5
     while not near(state().get("work")) and time.monotonic() < end:
         time.sleep(0.1)
-    check("the outline goes with the browser when it is moved", near(state().get("work")), state().get("work"))
+    now = state().get("work")
+    check("the outline goes with the browser when it is moved", near(now) and now != first, (now, at, first))
     check("in the browser its pointer is on what it presses", px[0] > 200 and px[1] < 60 and px[2] > 200 or px[1] > 200 and px[0] < 60, (px, s["ptr"], s["work"]))
     until(lambda: not app.live, 60)
     stage.value("document.querySelector('[data-do=shut]')?.click()")
