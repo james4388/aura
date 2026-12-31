@@ -6,12 +6,14 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import ocr, opened
+from .. import hearing, ocr, opened
+from ..gate import INSTALL
 from .base import Out, ToolError, clip, rel
 
 if TYPE_CHECKING:
     from ..loop import Run
 
+AT_ONCE = 6                                          # pieces of five minutes listened to in one step
 SHOWN = 3                                            # pictures of pages at once
 
 
@@ -40,6 +42,8 @@ def read(run: "Run", path: str, p: Path, rest: str, part: str, start: int, lines
         return _table(run, path, p, rest, d, part, start, lines)
     if d["kind"] in ("zip", "tar"):
         return run.outside(path, _files(path, d, ""))
+    if d["kind"] == "media":
+        return _media(run, path, p, d, part)
     parts, room = d["parts"], budget(run)
     if d["kind"] == "picture":
         pages = pick(d, part) if part else list(range(min(len(parts), SHOWN)))
@@ -75,7 +79,7 @@ def _keep(run: "Run", p: Path, rest: str, d: dict[str, Any]) -> None:
     else:
         parts = [(x["name"], "\n".join(y for y in (x.get("text", ""), x.get("seen", "")) if y)) for x in d.get("parts", [])]
     if any(t.strip() for _, t in parts):
-        run.aura.recall.document(p, rest, parts, str(sum("seen" in x for x in d.get("parts", []))))
+        run.aura.recall.document(p, rest, parts, str(sum("seen" in x or d["kind"] == "media" and bool(x["text"]) for x in d.get("parts", []))))
 
 
 def _whole(d: dict[str, Any]) -> str:
@@ -212,6 +216,96 @@ def _files(path: str, d: dict[str, Any], what: str) -> str:
         (f'\n[Open one with read_file(path="{path}/{name}"). Nothing is unpacked on the disk.]' if files else "")
 
 
+# -- sound and video -------------------------------------------------------------------------------------------
+
+def _media(run: "Run", path: str, p: Path, d: dict[str, Any], part: str) -> Out | str:
+    """What it is and what was heard of it so far, and of a video some pictures: spread over all of it, or at the time asked for."""
+    long, pics = d["seconds"], []
+    try:
+        times = [hearing.seconds(x) for x in re.split(r"\s*(?:,|-|–|to)\s*", part) if x] if part else []
+    except ValueError as e:
+        raise ToolError(str(e)) from None
+    if times and max(times) > long + 1:
+        raise ToolError(f"it is only {hearing.clock(long)} long")
+    head = f"{path}: {d['called']}, {hearing.clock(long)} long, {_size(d['bytes'])}" + (f", {d['video'][0]} x {d['video'][1]}" if d["video"] else "") + ("" if d["sound"] else ", without sound") + "."
+    about = "\n".join([*(f"{k}: {v}" for k, v in d["tags"].items()), *(["Chapters: " + "; ".join(f"{at} {t}" for t, at, _ in d["contents"][:60])] if d["contents"] else [])])
+    heard = [x for x in d["parts"] if x["text"]]
+    if heard:
+        about += "\n\nWhat is said in it:\n" + _cut("\n".join(x["text"] for x in heard), 1, budget(run), "listen(")
+    note = "".join(f"\n[{n}.]" for n in d["notes"])
+    if (deaf := [x for x in d["parts"] if x.get("unheard")]):
+        note += f"\n[{'It' if len(deaf) == len(d['parts']) else 'The rest of it'} wasn't listened to yet: listen(path=\"{path}\") gives the words.]"
+    if d["video"] and getattr(run.model, "vision", False):
+        if len(times) == 2 and times[1] > times[0]:
+            times = [times[0] + (times[1] - times[0]) * k / 5 for k in range(6)]
+        try:
+            got = hearing.frames(run, p, times or [long * (k + 0.5) / 6 for k in range(6)])["pictures"]
+        except opened.CantOpen as e:
+            raise ToolError(f"{p.name}: {e}") from None
+        pics = opened.pictures({"pictures": got})
+        note += f"\n[Pictures from {', '.join(hearing.clock(float(x['at'])) for x in got)}. For others use part, like 2:30 or 2:00-2:30.]"
+    elif d["video"]:
+        note += "\n[The model you are can't see pictures, so only the sound can be used.]"
+    text = head + ("\n" + run.outside(path, about.strip()) if about.strip() else "") + note
+    if pics:
+        run.read_outside = True
+        return Out(text, pics)
+    return text
+
+
+def listen(run: "Run", path: str, start: str = "", end: str = "", language: str = "") -> str:
+    from .files import place
+    p, rest = place(run, path)
+    if not p.is_file() or rest or not hearing.is_media(p):
+        raise ToolError(f"{path} is no sound or video file" + (" of its own: take it out first" if rest else ""))
+    d = get(run, p, "")
+    if not d["sound"]:
+        raise ToolError(f"{path} has no sound")
+    try:
+        a, b = hearing.seconds(start) if start else 0.0, hearing.seconds(end) if end else d["seconds"]
+    except ValueError as e:
+        raise ToolError(str(e)) from None
+    want = [n for n, x in enumerate(d["parts"]) if x["to"] > a and x["at"] < b]
+    if not want:
+        raise ToolError(f"it is only {hearing.clock(d['seconds'])} long")
+    now = [n for n in want if d["parts"][n].get("unheard")][:AT_ONCE]
+    try:
+        if now:
+            hearing.fetch(run.cfg, run.stop_event)
+        hearing.hear(run, p, d, now, language)
+    except (opened.CantOpen, RuntimeError) as e:
+        raise ToolError(f"{p.name}: {e}") from None
+    _keep(run, p, "", d)
+    said, size, last = [], 0, b
+    for n in want:
+        x = d["parts"][n]
+        if x.get("unheard"):
+            last = x["at"]
+            break
+        for t, text in x["said"] or []:
+            if a <= t < b:
+                said.append([t, text])
+    text = hearing.lines(said)
+    kept = []
+    for line in text.splitlines():
+        size += len(line) + 1
+        if kept and size > budget(run) * 2:
+            last = hearing.seconds(line[1:line.index("]")])
+            break
+        kept.append(line)
+    more = f'\n[That is as far as {hearing.clock(last)}. Go on with start="{hearing.clock(last)}"' + (", or search what was heard with find_text" if len(kept) > 20 else "") + ".]" if last < b - 1 else ""
+    return (run.outside(f"what is said in {path}", "\n".join(kept)) + "\n[Written down by a speech model. Names and numbers can be wrong.]" if kept else "Nothing is said there.") + more
+
+
+def listen_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
+    from .files import _read_risk
+    said, risks, more = _read_risk(run, a)
+    if not hearing.ready(run.cfg):
+        name, size, _ = hearing._which(run.cfg)
+        return f"Fetch a speech model to hear what is said in {Path(str(a['path'])).name}", {*risks, INSTALL}, f"{size // 1_000_000} MB, once, from huggingface.co ({name}). The sound stays on this computer."
+    return said, risks, more
+
+
 # -- tables ----------------------------------------------------------------------------------------------------
 
 def _table(run: "Run", path: str, p: Path, rest: str, d: dict[str, Any], part: str, start: int, lines: int) -> str:
@@ -273,7 +367,7 @@ def find(run: "Run", p: Path, rest: str, rx: re.Pattern[str], most: int = 60) ->
     if d["kind"] in ("zip", "tar"):
         return [f"{name}/{f[0]}" for f in d["files"] if rx.search(f[0])][:most], ""
     scans = [n for n, x in enumerate(d["parts"]) if x.get("scan") and "seen" not in x]
-    note = ""
+    note = f"[{name}: {'nothing of it' if len(deaf) == len(d['parts']) else ', '.join(deaf[:8])} was listened to yet, so it wasn't searched. Use listen first.]" if (deaf := [x["name"] for x in d["parts"] if x.get("unheard")]) else ""
     if scans:
         if _words(run, d, p, rest, scans[:20]) is None:
             note = f"[{name}: {_named(d, scans)} are scans without text, so they weren't searched. Look at them with read_file and part.]"

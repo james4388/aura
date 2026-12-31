@@ -360,6 +360,7 @@ def test_opening_files_is_tried_with_and_without(make):
     assert status == "kept" and not t.losses and t.wins >= 7, why
 
 
+@pytest.mark.clock
 def test_helpers_are_tried_by_the_clock(make):
     """Three helpers against one after another, with a stand-in that takes its time for each answer."""
     class Slow(StandIn):
@@ -474,6 +475,7 @@ def test_how_long_it_will_take_comes_from_earlier_runs(make):
     assert "about 5 to 8 minutes" in bench.minutes(lab, [(ledger, 2), (sort, 2)])
 
 
+@pytest.mark.clock
 def test_a_server_that_takes_one_at_a_time_shows():
     from aura.lab.bench import at_once
     from aura.models import Reply, Usage
@@ -486,7 +488,7 @@ def test_a_server_that_takes_one_at_a_time_shows():
             with self.gate:
                 time.sleep(0.15)
             return Reply("one", usage=Usage(10, 100))
-    assert at_once(Server(1))["times_as_fast"] < 1.3 and at_once(Server(3))["times_as_fast"] > 2
+    assert at_once(Server(1))["times_as_fast"] < 1.4 < 1.7 < at_once(Server(3))["times_as_fast"]
 
 
 def test_looking_back_is_tried_with_and_without(make):

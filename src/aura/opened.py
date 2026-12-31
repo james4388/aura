@@ -32,7 +32,8 @@ if TYPE_CHECKING:
 READER = Path(__file__).with_name("reader.py")
 #: Read as they are, without the reader: everything else that ends in one of these is text or is found to be by looking.
 DOCUMENTS = {".pdf", ".docx", ".docm", ".dotx", ".pptx", ".pptm", ".ppsx", ".potx", ".epub", ".odt", ".odp", ".ott", ".rtf", ".eml", ".emlx", ".msg", ".mbox", ".mht", ".mhtml", ".html", ".htm", ".xhtml",
-             ".xlsx", ".xlsm", ".xlsb", ".xls", ".ods", ".xltx", ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".doc", ".ppt"}
+             ".xlsx", ".xlsm", ".xlsb", ".xls", ".ods", ".xltx", ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".doc", ".ppt",
+             ".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".oga", ".opus", ".aiff", ".aif", ".amr", ".wma", ".caf", ".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".wmv", ".mpg", ".mpeg", ".3gp", ".ogv"}
 SECONDS = 90
 _kept: OrderedDict[tuple, dict[str, Any]] = OrderedDict()
 _lock = threading.Lock()
@@ -74,7 +75,8 @@ def ask(run: "Run", p: Path, rest: str = "", do: str = "read", **more: Any) -> d
             if key in _kept:
                 _kept.move_to_end(key)
                 return _kept[key]
-    got = _run(run.sandbox, p, {"path": str(p), "rest": rest, "do": do, **more}, run.stop_event)
+    from . import hearing
+    got = hearing.look(run, p) if do == "read" and not rest and hearing.is_media(p) else _run(run.sandbox, p, {"path": str(p), "rest": rest, "do": do, **more}, run.stop_event)
     if "cant" in got:
         if do == "read" and sys.platform == "darwin" and "old Office" in got["cant"] and not rest and (text := _by_mac(run.sandbox, p, run.stop_event)):
             got = {"kind": "docx", "called": "Word document", "bytes": st.st_size, "name": p.name, "unit": "section", "parts": [{"name": "section 1", "text": text}], "contents": [], "notes": []}
@@ -106,17 +108,17 @@ def _run(sandbox: "Sandbox", p: Path, q: dict[str, Any], stop: Any) -> dict[str,
         return {"cant": "it took too long, or needed too much memory" if not raw else "what the reader said about it can't be read"}
 
 
-def _behind(sandbox: "Sandbox", argv: list[str], read: list[Path], stop: Any) -> bytes:
+def _behind(sandbox: "Sandbox", argv: list[str], read: list[Path], stop: Any, seconds: float = 0) -> bytes:
     scratch = os.path.realpath(tempfile.mkdtemp(prefix="aura-read-"))
     try:
         env = clean_env(scratch) | {"TMPDIR": scratch, "TEMP": scratch, "TMP": scratch}
         if sys.platform == "win32":
             from .low import run_low
-            return run_low(argv, env, scratch, SECONDS, stop)
+            return run_low(argv, env, scratch, seconds or SECONDS, stop)
         if sandbox.kind in ("seatbelt", "bwrap"):
             argv = sandbox.wrap(argv, Path(scratch), False, scratch, write=[], read=read)
         p = subprocess.Popen(argv, cwd=scratch, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
-        return wait(p, SECONDS, stop)
+        return wait(p, seconds or SECONDS, stop)
     except OSError as e:
         raise CantOpen(f"the reader didn't start ({e})") from None
     finally:

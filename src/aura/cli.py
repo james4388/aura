@@ -396,7 +396,7 @@ def _outside(a: argparse.Namespace, lab: Any, main: Any, watch: Any) -> int:
                 print("MiniWoB++ keeps its score itself, so there is nothing to try without a model.")
                 return 2
             got = osworld.sound(lab.cfg, print)
-            print(f"\n{len(got)} tasks. With nothing done {sum(x >= 1 for x, _ in got.values())} count as right, with OSWorld's own answers {sum(y >= 1 for _, y in got.values())}.")
+            print(f"\n{len(got)} tasks. With nothing done {sum(x >= 1 for x, _ in got.values())} count as right, with OSWorld's own answers {sum((y or 0) >= 1 for _, y in got.values())} of the {sum(y is not None for _, y in got.values())} that have one.")
             return 0
         jobs = it.jobs(lab.cfg)
     except RuntimeError as e:

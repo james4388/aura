@@ -34,6 +34,8 @@ What was opened stays in memory while Aura runs, so looking again costs no time.
 
 To make or change such a file, the model writes a script: its Python has openpyxl, python-docx and python-pptx, which come with Aura. A formula written that way has no result until a spreadsheet program opens the file, so Aura shows it as a formula and says so. When commands run in Docker, the image's own Python is used, and it has none of these.
 
+Sound and video have a program of their own behind the same wall, `hear.py`. `read_file` tells how long a recording is, its chapters and its own subtitles, and shows a model that sees some pictures of a video, or those around a moment it asks for. `listen` writes down what is said, with times, in pieces of five minutes. That is done by [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on this computer. Its model is one fixed file from Hugging Face, fetched once after your yes and checked by its fingerprint. The words are kept in `~/.aura/heard`, so nothing is listened to twice, and `find_text` and `look_back` find them. A speech model gets names and numbers wrong at times, and Aura's model is told so.
+
 ## Finding things from before
 
 When a job ends, Aura keeps what was asked, what you said and what came of it. When it opens a document, it keeps the text: each page or section by itself, scans too once their words have been read. All of it goes into a word index in Aura's own database on your computer (`recall.py`, SQLite's FTS5). The model looks in it with `look_back`, you with the box above the list of jobs or with `aura find`.

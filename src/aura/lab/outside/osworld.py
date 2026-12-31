@@ -118,25 +118,30 @@ def compare(cfg: "Config", d: dict[str, Any], folder: Path) -> tuple[float, str]
         raise RuntimeError(f"OSWorld's comparing code didn't answer: {(p.stderr or p.stdout)[-600:]}") from None
 
 
-def sound(cfg: "Config", say: Any) -> dict[str, tuple[float, float]]:
+def sound(cfg: "Config", say: Any) -> dict[str, tuple[float, float | None]]:
     """Each task's score with nothing done, and with OSWorld's own answer put in its place: what the comparing code is worth here."""
-    out = {}
+    out: dict[str, tuple[float, float | None]] = {}
     for j in jobs(cfg):
-        got = []
-        for answer in (False, True):
+        got, said, e = [], "", _task(cfg, j)["evaluator"]
+        both = list(zip(_all(e["result"]), _all(e.get("expected") or [])))
+        ways = [w for w in ([[x] for x in both] if e.get("conj") == "or" else [both]) if any(x and x.get("type") == "cloud_file" for _, x in w)]      # with "or", any one of their answers will do
+        for answer in [[], *ways]:
             with tempfile.TemporaryDirectory(prefix="aura-osworld-") as t:
-                task = j.build(World(Path(t), random.Random(0)), "outside")
+                j.build(World(Path(t), random.Random(0)), "outside")
                 d = _task(cfg, j)
-                e = d["evaluator"]
-                for r, x in zip(_all(e["result"]), _all(e.get("expected") or [])) if answer else []:
+                for r, x in answer:
                     if x and x.get("type") == "cloud_file":
                         for p, u in zip(_all(r["path"]), _all(x["path"])):
                             _place(Path(t), p).parent.mkdir(parents=True, exist_ok=True)
                             shutil.copyfile(get(cfg, u), _place(Path(t), p))
-                wrong = task.check("")
-                got.append(1.0 if not wrong else float(re.search(r"gives it ([\d.e-]+)", wrong)[1]))        # type: ignore[index]
-        out[j.name.split("/")[0]] = (got[0], got[1])
-        say(f"  {j.name.split('/')[0]:<28} nothing done {got[0]:g}, their answer {got[1]:g}")
+                try:
+                    score, said = compare(cfg, d, Path(t))
+                except RuntimeError as x:
+                    score, said = 0.0, str(x)
+                got.append(score)
+        theirs = max(got[1:]) if ways else None
+        out[j.name.split("/")[0]] = (got[0], theirs)
+        say(f"  {j.name.split('/')[0]:<28} nothing done {got[0]:g}, " + ("no answer of theirs to try" if theirs is None else f"their answer {theirs:g}" + (f"  ({' '.join(said.split())[-300:]})" if theirs < 1 else "")))
     return out
 
 

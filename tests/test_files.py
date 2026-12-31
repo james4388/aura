@@ -143,7 +143,7 @@ def test_other_kinds(run):
     assert files.read_file(run, "a.txt") == "Olá\nmundo" and "a.txt:2: mundo" in files.find_text(run, "mundo", "a.txt")
     put(run, "bad.pdf", b"%PDF-1.7 nothing")
     put(run, "song.mp3", b"ID3" + b"\0" * 90)
-    for name, why in (("bad.pdf", "damaged"), ("song.mp3", "sound and video")):
+    for name, why in (("bad.pdf", "damaged"), ("song.mp3", "damaged")):
         with pytest.raises(ToolError, match=why):
             files.read_file(run, name)
 

@@ -62,7 +62,9 @@ The bubble isn't in the pictures Aura takes, Aura's own clicks go through it, an
 
 ### Files
 
-Drop a file on the bubble or the window, paste a picture, or press the paperclip. Or say where it is. Aura opens PDF, Word, Excel, CSV, slides, books (EPUB), web pages, saved mail with what is attached, zip files, and photos such as an iPhone's. Pages that were scanned it looks at as pictures, and a model that can't see gets the words that your Mac or Windows reads from them. Sound, video and the old .ppt can't be opened yet.
+Drop a file on the bubble or the window, paste a picture, or press the paperclip. Or say where it is. Aura opens PDF, Word, Excel, CSV, slides, books (EPUB), web pages, saved mail with what is attached, zip files, and photos such as an iPhone's. Pages that were scanned it looks at as pictures, and a model that can't see gets the words that your Mac or Windows reads from them. The old .ppt can't be opened yet.
+
+Of a video it sees pictures from any moment, and it writes down what is said in recordings and videos, in about 100 languages. The first time, it asks to fetch the speech model for that ([Whisper](https://github.com/ggml-org/whisper.cpp), 190 MB). The listening is done on your own computer, and what was heard is kept there, so you can ask about it later.
 
 A small file is read whole. Of a big one the model first gets an overview, then searches in it and reads the pages, sections or rows it needs, so a long file never fills up a job. Sums over a big table are worked out over all its rows, not read by the model. Your file is never changed by reading it.
 

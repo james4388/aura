@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import opened
+from .. import hearing, opened
 from ..gate import DELETE, READ_OUTSIDE, WRITE_OUTSIDE, inside
 from ..models import Image
 from . import document
@@ -161,7 +161,7 @@ def find_text(run: "Run", pattern: str, path: str = ".", match: str = "") -> str
     except re.error as e:
         raise ToolError(f"that pattern isn't a valid regular expression: {e}") from None
     (p, rest), rows = place(run, path), []
-    docs, notes, spent = "open-files" not in run.without, [], time.monotonic()
+    docs, notes, silent, spent = "open-files" not in run.without, [], 0, time.monotonic()
     if docs and (rest or p.is_file() and (opened.is_document(p) and p.suffix.lower() not in HTML)):
         rows, note = document.find(run, p, rest, rx)
         return "\n".join(x for x in ([run.outside(path, "\n".join(rows))] if rows else ["No matches."]) + [note] if x)
@@ -170,6 +170,9 @@ def find_text(run: "Run", pattern: str, path: str = ".", match: str = "") -> str
         if match and not fnmatch.fnmatch(f.name, match):
             continue
         if docs and f.suffix.lower() in opened.DOCUMENTS - HTML - ARCHIVES:
+            if hearing.is_media(f) and not hearing.heard(run.cfg, f):
+                silent += 1
+                continue
             if time.monotonic() - spent > 40:
                 notes.append(rel(f, run.folder))
                 continue
@@ -197,6 +200,7 @@ def find_text(run: "Run", pattern: str, path: str = ".", match: str = "") -> str
                     return "\n".join(rows) + "\n[stopped at 200 matches; narrow the search]"
     late = [n for n in notes if not n.startswith("[")]
     more = [n for n in notes if n.startswith("[")] + ([f"[There was no time to search {', '.join(late[:10])}{' and more' if len(late) > 10 else ''}. Search them one at a time.]"] if late else [])
+    more += [f"[{silent} sound or video file{'s' if silent > 1 else ''} there {'were' if silent > 1 else 'was'} not listened to yet, so not searched.]"] if silent else []
     return "\n".join([*rows, *more]) if rows else "\n".join(["No matches.", *more])
 
 
@@ -244,7 +248,7 @@ def _delete_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
 
 
 TOOLS = [
-    Tool("read_file", "Open a file: text, PDF, Word, Excel, slides, picture, saved mail, zip and more. A big one gives an overview first; then ask for the part you need.",
+    Tool("read_file", "Open a file: text, PDF, Word, Excel, slides, picture, video, saved mail, zip and more. A big one gives an overview first; then ask for the part you need.",
          {"path": s("File, relative to your folder or absolute. A file in a zip or mail: all.zip/inside.pdf"), "part": s("Of a document: page, slide or section, like 12 or 12-15, or a sheet's name"),
           "start": i("First line or row, default 1"), "lines": i("How many, default 400")},
          read_file, ["path"], reads=True, risk=_read_risk),
@@ -252,6 +256,9 @@ TOOLS = [
          {"path": s("File"), "sql": s("One SQLite SELECT, like SELECT region, SUM(num(amount)) FROM t1 WHERE void IS NULL GROUP BY region. t1 is the first sheet. num() makes a number of text like $1,200.50. "
                                       "The column row is the row's number in the file"), "header": i("The row with the names of the columns, only if it was found wrong")},
          document.ask_table, ["path", "sql"], reads=True, risk=_read_risk),
+    Tool("listen", "Get the words said in a sound or video file, with times. read_file tells how long it is, and shows pictures of a video.",
+         {"path": s("File"), "start": s("From when, like 12:30. Default the start"), "end": s("Until when. Default the end"), "language": s("Two letters, like vi, only if it was heard as the wrong language")},
+         document.listen, ["path"], reads=True, risk=document.listen_risk),
     Tool("write_file", "Make a file or replace one with new text.",
          {"path": s("File"), "text": s("The whole text"), "append": b("Add to the end instead")}, write_file, ["path", "text"], risk=_write_risk),
     Tool("edit_file", "Change part of a file you have read. `old` must match exactly.",
@@ -267,4 +274,4 @@ TOOLS = [
 #: Without documents, as they were before: for the lab, to see whether opening them helps.
 OLD_TOOLS = [Tool("read_file", "Read a text file, or look at a picture.",
                   {"path": s("File, relative to your folder or absolute"), "start": i("First line, default 1"), "lines": i("How many, default 400")}, read_file, ["path"], reads=True, risk=_read_risk),
-             *(t for t in TOOLS if t.name not in ("read_file", "ask_table"))]
+             *(t for t in TOOLS if t.name not in ("read_file", "ask_table", "listen"))]

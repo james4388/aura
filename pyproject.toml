@@ -28,6 +28,8 @@ dependencies = [
   "openpyxl>=3.1",
   "python-docx>=1.2",
   "python-pptx>=1.0.2",
+  "av>=19",
+  "pywhispercpp>=1.5.3",
 ]
 
 [project.scripts]
@@ -48,3 +50,4 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["clock: goes by the clock, so it runs on its own on a busy machine"]

@@ -69,6 +69,7 @@ class Config:
     learn: bool = True
     remember: bool = True                                  # keep a word index of finished jobs and opened documents, on this computer only
     unproven: bool = True                                  # show lessons the lab hasn't tested yet, marked as such
+    speech: str = "small"                                  # the speech model for sound and video: small, or large (three times the size, better)
     sandbox: str = "auto"                                  # auto, docker, none
     docker_image: str = "python:3.14-slim"
     browser: dict[str, Any] = field(default_factory=dict)  # attach, path, headless
@@ -93,7 +94,7 @@ class Config:
                 folders=[Path(p).expanduser().resolve() for p in d.get("folders", [])],
                 models=d.get("models", {}), roles=d.get("roles", {}),
                 max_steps=int(limits.get("steps", 150)), max_cost=float(limits.get("dollars", 5.0)),
-                check=bool(d.get("check", True)), learn=bool(d.get("learn", True)), remember=bool(d.get("remember", True)), unproven=bool(d.get("unproven_lessons", True)),
+                check=bool(d.get("check", True)), learn=bool(d.get("learn", True)), remember=bool(d.get("remember", True)), speech=str(d.get("speech", "small")), unproven=bool(d.get("unproven_lessons", True)),
                 sandbox=d.get("sandbox", {}).get("kind", "auto"),
                 docker_image=d.get("sandbox", {}).get("image", "python:3.14-slim"),
                 browser=d.get("browser", {}), mcp=d.get("mcp", {}),

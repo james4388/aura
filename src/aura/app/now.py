@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 #: What kind of step a tool is: the bubble has one icon for each.
 KINDS = {"browser": "web", "fetch": "web", "web": "web", "desktop": "app", "run": "command", "new": "command", "end": "command", "start": "helpers", "wait": "helpers",
-         "read": "file", "write": "file", "edit": "file", "list": "file", "find": "file", "move": "file", "delete": "file"}
+         "read": "file", "write": "file", "edit": "file", "list": "file", "find": "file", "move": "file", "delete": "file", "listen": "file"}
 
 
 def _site(url: Any) -> str:
@@ -75,6 +75,8 @@ def sentence(run: Any, tool: str, a: dict[str, Any], name: str = "") -> str:
         return plain.get(what, "Working in the app" if app else "Working on the page")
     if tool == "ask_person" or tool == "hand_over":
         return "I have a question for you" if tool == "ask_person" else "This step is yours"
+    if tool == "listen":
+        return f"Listening to {_file(a.get('path', ''))}"
     if tool in ("read_file", "write_file", "edit_file", "delete_file"):
         return f"{ {'read': 'Reading', 'write': 'Writing', 'edit': 'Changing', 'delete': 'Deleting'}[tool.split('_')[0]] } {_file(a.get('path', 'a file'))}"
     if tool == "move_file":

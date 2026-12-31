@@ -993,7 +993,7 @@ def answer(q: dict[str, Any]) -> dict[str, Any]:
         return about | {"unit": "", "parts": [{"name": "", "text": words(raw)[:MOST_TEXT]}], "contents": [], "notes": []}
     if kind in HOW:
         return about | HOW[kind](raw)
-    raise Cant({"media": "sound and video can't be opened yet", "ole": "it is in an old Office format. Ask the person to save it as a new one (.docx, .pptx), or open it in its own app"}.get(
+    raise Cant({"media": "a sound or video file has to be taken out of the zip or mail first", "ole": "it is in an old Office format. Ask the person to save it as a new one (.docx, .pptx), or open it in its own app"}.get(
         kind, f"it is a kind of file I don't know, starting with {raw[:12]!r}. Its own app may open it"))
 
 

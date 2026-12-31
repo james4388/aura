@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from .agent import Aura
 
 STOPPED = "Stopped before it was finished. It can be picked up again from here."
-PARALLEL = {"read_file", "list_files", "find_text", "ask_table", "fetch_page"}
+PARALLEL = {"read_file", "list_files", "find_text", "ask_table", "fetch_page", "listen"}
 MAX_DEPTH = 2
 MAX_HELPERS = 4
 

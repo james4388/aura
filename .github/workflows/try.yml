@@ -80,7 +80,14 @@ jobs:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@v6
-      - run: uv run --frozen pytest -q -n 4 --durations=25 --tb=short ${{ matrix.part }}
+      - run: uv run --frozen pytest -q -n 4 --durations=25 --tb=short -m "not clock" ${{ matrix.part }}
+      - name: By the clock
+        if: ${{ !cancelled() && matrix.part == 'tests/test_bench.py' }}
+        run: uv run --frozen pytest -q --tb=short -m clock tests/test_bench.py
+      - name: A real voice, with the real speech model
+        if: ${{ !cancelled() && startsWith(matrix.part, 'tests --ignore') }}
+        run: uv run --frozen pytest -q -s --tb=short tests/test_hearing.py
+        env: { AURA_TRY_SPEECH: "1" }
       - name: Every practice job with the tools alone
         if: ${{ !cancelled() && matrix.part == 'tests/test_lab.py' }}
         run: uv run --frozen aura lab tools --set trial --repeats 5
