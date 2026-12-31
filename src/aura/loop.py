@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from .agent import Aura
 
 STOPPED = "Stopped before it was finished. It can be picked up again from here."
-PARALLEL = {"read_file", "list_files", "find_text", "fetch_page"}
+PARALLEL = {"read_file", "list_files", "find_text", "ask_table", "fetch_page"}
 MAX_DEPTH = 2
 MAX_HELPERS = 4
 
@@ -654,7 +654,7 @@ class Run:
             row["bug"] = traceback.format_exc()[-2000:]
         text = clip(text, 48_000)
         self.trace.add("tool", call=c.id, ok=ok, result=clip(text, 6000), pictures=len(images), seconds=round(time.monotonic() - t0, 2), **row)
-        return Result(c.id, text, ok, images)
+        return Result(c.id, text, ok, images, denied="denied" in row)
 
     def _watch(self, calls: list[Call], results: list[Result]) -> str:
         """Notice going round in circles."""

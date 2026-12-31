@@ -54,6 +54,7 @@ class Result:
     text: str
     ok: bool = True
     images: list[Image] = field(default_factory=list)
+    denied: bool = field(default=False, compare=False)      # the person, or a rule, said no
 
 
 @dataclass

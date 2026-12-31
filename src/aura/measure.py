@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import __version__
 from .models.openai import near
+from .prompts import os_name
 
 if TYPE_CHECKING:
     from .loop import Run
@@ -53,7 +54,8 @@ def code() -> dict[str, str]:
 @lru_cache(maxsize=1)
 def machine() -> dict[str, Any]:
     """The kind of computer, never which one."""
-    chip, ram = platform.processor() or platform.machine(), 0
+    kind = os.environ.get("PROCESSOR_ARCHITECTURE", "") if sys.platform == "win32" else platform.machine()      # platform would ask Windows' management service, which can take many seconds
+    chip, ram = os.environ.get("PROCESSOR_IDENTIFIER", kind) if sys.platform == "win32" else platform.processor() or kind, 0
     if sys.platform == "darwin":
         chip = _said(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"]) or chip
         ram = int(_said(["/usr/sbin/sysctl", "-n", "hw.memsize"]) or 0)
@@ -62,8 +64,8 @@ def machine() -> dict[str, Any]:
             ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
         except (ValueError, OSError):
             pass
-    system = f"macOS {platform.mac_ver()[0]}" if sys.platform == "darwin" else f"{platform.system()} {platform.release()}"
-    return {"os": system, "machine": f"{platform.machine()}, {chip}", "memory_gb": round(ram / 2 ** 30), "python": platform.python_version()}
+    system = f"macOS {platform.mac_ver()[0]}" if sys.platform == "darwin" else os_name() if sys.platform == "win32" else f"{platform.system()} {platform.release()}"
+    return {"os": system, "machine": f"{kind}, {chip}", "memory_gb": round(ram / 2 ** 30), "python": platform.python_version()}
 
 
 def prompt_version(run: "Run") -> str:

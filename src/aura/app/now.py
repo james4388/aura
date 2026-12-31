@@ -34,7 +34,7 @@ def _q(text: Any, n: int = 40) -> str:
 
 
 def kind(tool: str) -> str:
-    return "command" if tool == "run_script" else KINDS.get(tool.split("_")[0], "think")
+    return "command" if tool in ("run_script", "run_steps") else "file" if tool == "ask_table" else KINDS.get(tool.split("_")[0], "think")
 
 
 def named(run: Any, tool: str, ref: Any) -> str:
@@ -86,7 +86,7 @@ def sentence(run: Any, tool: str, a: dict[str, Any], name: str = "") -> str:
     if tool == "start_agents":
         n = len(a.get("jobs") or a.get("agents") or [])
         return f"Starting {n} helpers" if n > 1 else "Starting a helper"
-    return {"wait_agents": "Waiting for my helpers", "run_command": "Running a command", "run_python": "Running a small script", "run_script": "Doing it the way that worked before",
+    return {"wait_agents": "Waiting for my helpers", "run_command": "Running a command", "run_python": "Running a small script", "run_script": "Doing it the way that worked before", "run_steps": "Doing the same thing many times", "ask_table": "Adding up a table",
             "add_tasks": "Writing down the steps", "set_task": "Ticking off a step", "use_skill": f"Reading what I know about {a.get('name', 'this')}", "save_skill": "Saving how this is done",
             "new_sandbox": "Making a safe copy to try this in", "end_sandbox": "Clearing up the safe copy"}.get(tool, "Using " + tool.replace("_", " "))
 

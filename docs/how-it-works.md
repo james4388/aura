@@ -32,6 +32,18 @@ How much the model gets goes by what it can hold (`tools/document.py`): about a 
 
 What was opened stays in memory while Aura runs, so looking again costs no time. A file dropped on the bubble may be read where it is, without a question. A page in a browser can't tell where a file is, so there a copy goes into "Given to Aura" in Aura's folder.
 
+## Scripts that work the page or an app
+
+The same form for thirty people is thirty rounds of asking the model what comes next. With `run_steps` the model writes a short script once, and Aura does each step of it (`tools/steps.py`). The model isn't asked in between, and nothing else changes:
+
+- every step goes through the same gate as a single one. The script waits for your yes before money, sending, deleting and the rest, and a no ends it;
+- the script itself reaches nothing. It runs in a small program of its own (`steps_child.py`) without files, internet or other programs, behind the wall on a Mac and on Linux and at the "low" level on Windows. All it has is Aura's steps as functions, and few of Python's own;
+- only the job that has the mouse has the steps for apps;
+- Stop, Pause and what you say come between any two steps. A script takes at most 120 steps and half an hour;
+- each step is in the record like any other, and the model is told to look at the end result.
+
+It is off until a trial in the lab shows that it helps your model: `aura lab bench --prove write-steps`.
+
 ## The bubble
 
 `aura bubble` is one see-through page over the whole screen (`bubble/page.html`), served by the same small server as the full window and locked with the same secret. The page says where it is solid, and everywhere else the mouse goes through to the program below. On a Mac it is a panel that never becomes the program in front (`bubble/mac.py`), on Windows a window that doesn't take the focus by itself (`bubble/windows.py`).

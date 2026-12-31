@@ -26,9 +26,9 @@ def page(title: str, body: str, nav: str = "") -> str:
 
 
 class Sites:
-    """shop.test, tickets.test, rooms.test, wiki.test, mail.test, map.test, bus.test, books.test, parcel.test, card.test, ferry.test, permit.test, copies.test and bell.test, all on one port of this computer."""
+    """shop.test, tickets.test, rooms.test, wiki.test, mail.test, map.test, bus.test, books.test, parcel.test, card.test, ferry.test, permit.test, copies.test, bell.test and guests.test, all on one port of this computer."""
 
-    HOSTS = ("shop.test", "tickets.test", "rooms.test", "wiki.test", "mail.test", "map.test", "bus.test", "books.test", "parcel.test", "card.test", "ferry.test", "permit.test", "copies.test", "bell.test")
+    HOSTS = ("shop.test", "tickets.test", "rooms.test", "wiki.test", "mail.test", "map.test", "bus.test", "books.test", "parcel.test", "card.test", "ferry.test", "permit.test", "copies.test", "bell.test", "guests.test")
 
     def __init__(self, state: dict[str, Any]) -> None:
         self.state = {"basket": {}, "orders": [], "tickets": [], "bookings": [], "sent": [], "pages": {}, "products": [], "mail": [], "map": {}, "parcels": {}, "asked": [], "saved": [], **state}
@@ -265,6 +265,18 @@ class Sites:
         if form is not None:
             self.state["rung"] = self.state.get("rung", 0) + 1
         return page("Bell", "<form method=post><button>Ring once</button></form>" + ("<p>The bell rang.</p>" if form is not None else ""))
+
+    def guests(self, path: str, q: dict[str, str], form: dict[str, str] | None) -> str | None:
+        f, meals = form or {}, ("Choose", "Fish", "Meat", "Plants")
+        if path == "/" and form is not None and f.get("Name", "").strip() and f.get("Town", "").strip() and f.get("Meal") in meals[1:]:
+            self.state["saved"].append({k: f[k].strip() for k in ("Name", "Town", "Meal")})
+            return ">/"
+        if path != "/":
+            return None
+        rows = "".join(f"<tr><td>{E(g['Name'])}<td>{E(g['Town'])}<td>{E(g['Meal'])}" for g in self.state["saved"])
+        return page("Guest list", "<form method=post><p><label>Name <input name=Name></label><p><label>Town <input name=Town></label>"
+                    f"<p><label>Meal <select name=Meal>{''.join(f'<option>{m}' for m in meals)}</select></label><p><button>Add guest</button></form>"
+                    + ("<p class=note>Not added. Fill in every box.</p>" if form is not None else "") + f"<table><tr><th>Name<th>Town<th>Meal</tr>{rows}</table><p>{len(self.state['saved'])} guests</p>")
 
     def dump(self) -> str:
         return json.dumps({k: v for k, v in self.state.items() if v and k not in ("pages", "products")})[:1500]

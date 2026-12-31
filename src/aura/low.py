@@ -12,6 +12,7 @@ import ctypes
 import os
 import subprocess
 import sys
+import threading
 from typing import Any
 
 if sys.platform == "win32":
@@ -78,54 +79,87 @@ if sys.platform == "win32":
             k32.LocalFree(sid)
         return low
 
+    _starting = threading.Lock()
+
     class _Process:
-        def __init__(self, h: Any, out: int) -> None:
-            self.h, self.stdout = h, os.fdopen(out, "rb")
+        """As much of subprocess.Popen as is needed here."""
+
+        def __init__(self, h: Any, job: Any, in_w: int, out_r: int) -> None:
+            self.h, self.job, self.stdin, self.stdout = h, job, os.fdopen(in_w, "wb"), os.fdopen(out_r, "rb")
 
         def poll(self) -> int | None:
-            return None if k32.WaitForSingleObject(self.h, 0) else 0
+            return None if self.h and k32.WaitForSingleObject(self.h, 0) else 0
 
         def kill(self) -> None:
-            k32.TerminateProcess(self.h, 1)
+            if self.h:
+                k32.TerminateProcess(self.h, 1)
 
         def wait(self, timeout: float = 10) -> None:
-            k32.WaitForSingleObject(self.h, int(timeout * 1000))
+            if self.h:
+                k32.WaitForSingleObject(self.h, int(timeout * 1000))
 
-    def run_low(argv: list[str], env: dict[str, str], cwd: str, seconds: float, stop: Any) -> bytes:
-        from .opened import wait
+        def close(self) -> None:
+            self.kill()
+            for h in (self.h, self.job):             # the job goes with its last handle, and the program with the job
+                if h:
+                    k32.CloseHandle(h)
+            self.h = self.job = None
+
+    def start_low(argv: list[str], env: dict[str, str], cwd: str) -> Any:
+        """The program, with its input and output as files of ours."""
         if os.path.normcase(argv[0]) == os.path.normcase(sys.executable) and (real := getattr(sys, "_base_executable", "")) and os.path.normcase(real) != os.path.normcase(argv[0]):
             env = env | {"__PYVENV_LAUNCHER__": argv[0]}      # the environment's python.exe only starts this one, and it may start no other
             argv = [real, *argv[1:]]
+        in_r, in_w = os.pipe()
         out_r, out_w = os.pipe()
         nul = os.open(os.devnull, os.O_RDWR)
         token = job = None
         made = _Made()
         try:
             token = _token()
-            h_out, h_nul = msvcrt.get_osfhandle(out_w), msvcrt.get_osfhandle(nul)
-            for h in (h_out, h_nul):
+            theirs = [msvcrt.get_osfhandle(fd) for fd in (in_r, out_w, nul)]
+            for h in theirs:
                 _ok(k32.SetHandleInformation(h, 1, 1))
-            start = _Start(cb=ctypes.sizeof(_Start), dwFlags=0x100, hStdInput=h_nul, hStdOutput=h_out, hStdError=h_nul)
+            start = _Start(cb=ctypes.sizeof(_Start), dwFlags=0x100, hStdInput=theirs[0], hStdOutput=theirs[1], hStdError=theirs[2])
             block = ctypes.create_unicode_buffer("\0".join(f"{k}={v}" for k, v in sorted(env.items(), key=lambda x: x[0].upper())) + "\0\0")
             job = _ok(k32.CreateJobObjectW(None, None))
             limits = _Limits()
             limits.Basic.LimitFlags, limits.Basic.ActiveProcessLimit, limits.ProcessMemoryLimit = 0x2000 | 0x8 | 0x100, 1, 4 << 30      # ends with the job, one program, so much memory
             _ok(k32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)))
-            _ok(adv.CreateProcessAsUserW(token, None, ctypes.create_unicode_buffer(subprocess.list2cmdline(argv)), None, None, True, 0x4 | 0x400 | 0x8, block, cwd, ctypes.byref(start), ctypes.byref(made)))
+            with _starting:                          # another program started meanwhile must not get these ends of the pipes
+                _ok(adv.CreateProcessAsUserW(token, None, ctypes.create_unicode_buffer(subprocess.list2cmdline(argv)), None, None, True, 0x4 | 0x400 | 0x8, block, cwd, ctypes.byref(start), ctypes.byref(made)))
+                for h in theirs:
+                    k32.SetHandleInformation(h, 1, 0)
             _ok(k32.AssignProcessToJobObject(job, made.hProcess))
             k32.ResumeThread(made.hThread)
-            os.close(out_w)
-            out_w = -1
-            p = _Process(made.hProcess, out_r)
-            out_r = -1
-            return wait(p, seconds, stop)
+        except BaseException:
+            for fd in (in_w, out_r):
+                os.close(fd)
+            if made.hProcess:
+                k32.TerminateProcess(made.hProcess, 1)
+                k32.CloseHandle(made.hProcess)
+            if job:
+                k32.CloseHandle(job)
+            raise
         finally:
-            for fd in (out_r, out_w, nul):
-                if fd >= 0:
-                    os.close(fd)
-            for h in (made.hThread, made.hProcess, token, job):
+            for fd in (in_r, out_w, nul):
+                os.close(fd)
+            for h in (made.hThread, token):
                 if h:
                     k32.CloseHandle(h)
+        return _Process(made.hProcess, job, in_w, out_r)
+
+    def run_low(argv: list[str], env: dict[str, str], cwd: str, seconds: float, stop: Any) -> bytes:
+        from .opened import wait
+        p = start_low(argv, env, cwd)
+        p.stdin.close()
+        try:
+            return wait(p, seconds, stop)
+        finally:
+            p.close()
 else:
+    def start_low(argv: list[str], env: dict[str, str], cwd: str) -> Any:
+        raise OSError("only on Windows")
+
     def run_low(argv: list[str], env: dict[str, str], cwd: str, seconds: float, stop: Any) -> bytes:
         raise OSError("only on Windows")

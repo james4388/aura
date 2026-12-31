@@ -19,7 +19,7 @@ from .models import Model, ModelError
 from .sandbox import Sandbox
 from .skills import Skills
 from .store import Store, task_lines
-from .tools import files, plain, shell
+from .tools import files, plain, shell, steps
 from .tools.base import Tool, clip
 
 
@@ -121,6 +121,8 @@ class Aura:
         tools += self.addons()
         if run.depth == 0:
             tools.append(self.scripts.tool())
+        if "write-steps" not in run.without:
+            tools += steps.TOOLS
         return {t.name: t for t in tools}
 
     # -- running --------------------------------------------------------------------------

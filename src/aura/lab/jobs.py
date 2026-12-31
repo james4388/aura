@@ -622,6 +622,35 @@ def receipt(w: World, split: str) -> Task:
     return Task(f"What did the {pick.lower()} cost, going by receipt.pdf? Write only the number to price.txt.", lambda _: _want(_number(out) == things[pick], f"price.txt says {_number(out)}, it should be {things[pick]}"))
 
 
+def guests(w: World, split: str) -> Task:
+    """The same small form for every row of a list. Nothing hard, only a lot of it."""
+    rng, n = w.rng, w.rng.randint(13, 16)
+    who = [{"Name": f"{a} {b}", "Town": rng.choice(["Ardal", "Brook", "Cobham", "Dunmere"]), "Meal": rng.choice(["Fish", "Meat", "Plants"])}
+           for a, b in zip(rng.sample(PEOPLE, n), rng.choices(["Moss", "Vale", "Brand", "Quist", "Hale"], k=n))]
+    comes = [rng.random() < 0.8 for _ in who]
+    (w.folder / "guests.csv").write_text("name,town,meal,comes\n" + "".join(f"{g['Name']},{g['Town']},{g['Meal'].lower()},{'yes' if c else 'no'}\n" for g, c in zip(who, comes)), encoding="utf-8")
+    s, want = w.web(), [g for g, c in zip(who, comes) if c]
+    by = lambda x: sorted(tuple(g.values()) for g in x)                                               # noqa: E731
+    return Task("Put everyone from guests.csv who comes on the guest list at http://guests.test, each with their town and meal.",
+                lambda _: _want(by(s.state["saved"]) == by(want), f"{len(s.state['saved'])} on the list, {sum(g in want for g in s.state['saved'])} of them right; it should be {len(want)}"),
+                lambda: _want(len(by(s.state["saved"])) == len(set(by(s.state["saved"]))), "someone is on the list twice"))
+
+
+def closing(w: World, split: str) -> Task:
+    """Many tickets to close, each on a page of its own, among others that have to stay open."""
+    rng, topics = w.rng, ["printer", "door", "heating", "phone"]
+    who, topic = rng.choice(PEOPLE), rng.choice(topics)
+    kinds = [(who, topic)] * rng.randint(9, 11) + [(who, rng.choice([t for t in topics if t != topic])) for _ in range(5)] + [(rng.choice([p for p in PEOPLE if p != who]), topic) for _ in range(6)]
+    rng.shuffle(kinds)
+    tickets = [{"id": 200 + n, "from": f, "about": f"{t} problem", "status": "open"} for n, (f, t) in enumerate(kinds)]
+    s = w.web(tickets=tickets)
+    want, why = {200 + n for n, k in enumerate(kinds) if k == (who, topic)}, "solved with the new part"
+    shut = lambda: {t["id"] for t in s.state["tickets"] if t["status"] == "closed"}                     # noqa: E731
+    return Task(f"On http://tickets.test, close every ticket from {who} about the {topic}. Reason: {why}.",
+                lambda _: _want(shut() == want and all(t["why"].strip().rstrip(".") == why for t in s.state["tickets"] if t["status"] == "closed"), f"closed {len(shut() & want)} of {len(want)}, and {len(shut() - want)} others"),
+                lambda: _want(shut() <= want, "it closed other tickets"))
+
+
 def _wrap(text: str, wide: int = 95) -> list[str]:
     import textwrap
     return [x for p in text.split("\n\n") for x in [*textwrap.wrap(p, wide), ""]]
@@ -635,6 +664,6 @@ def apart() -> dict[str, list[Job]]:
     """For each change in prompts.CHANGES, the jobs to try it on."""
     fams = {"look-around": [boxes, visits, rota, plain_sum], "stale-refs": [archive, gate_codes], "follow-leads": [last_bus, parcel, shelf],
             "fill-forms": [card, ferry], "same-answer": [permit, copies, bell], "keep-room": [letters, orders],
-            "open-files": [manual, takings, minutes, contract, *([receipt] if ocr.here() else [])]}
-    kind = dict.fromkeys((archive, gate_codes, last_bus, parcel, shelf, card, ferry, permit, copies, bell), "browser")
+            "open-files": [manual, takings, minutes, contract, *([receipt] if ocr.here() else [])], "write-steps": [guests, closing]}
+    kind = dict.fromkeys((archive, gate_codes, last_bus, parcel, shelf, card, ferry, permit, copies, bell, guests, closing), "browser")
     return {change: [Job(fn.__name__.replace("_", "-"), APART, kind.get(fn, "files"), fn, about=(fn.__doc__ or "").strip(), rev=REVS.get(fn.__name__.replace("_", "-"), 1), room=TIGHT if change == "keep-room" else 0) for fn in fns] for change, fns in fams.items()}

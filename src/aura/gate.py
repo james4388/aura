@@ -96,7 +96,7 @@ def button_risks(name: str, around: str = "", *, role: str = "button", app: str 
     if role in ("link", "tab", "menu_item", "tree_item", "list_item") and len(name) > 30:
         risks -= {MONEY, SEND, DELETE, INSTALL}      # a headline or a search result, not a button
     if role == "link":
-        risks -= {MONEY, SEND, SIGN_IN} if not re.fullmatch(r"(buy|pay|order|send|post|publish).{0,12}", name, _I) else set()
+        risks -= {MONEY, SEND, SIGN_IN} if not re.fullmatch(r"(buy|pay|order|send|post|publish).{0,12}|(place|complete|confirm|submit) (your |my |the )?(order|purchase|payment|booking|bid)|book now|donate", name, _I) else set()
     if _COMMIT.search(name) or not name and role == "button":
         if _MONEY_AROUND.search(around):
             risks.add(MONEY)

@@ -167,3 +167,23 @@ def test_never_works_its_own_window(desk, make):
     with pytest.raises(ToolError):
         desk[0]._guard(WindowInfo("1", "Aura · approve", "Chrome"))
     _ = last_results
+
+
+def test_a_script_adds_three_people_and_a_no_ends_it(desk, make, person):
+    d, state = desk
+    a = make(desktop=d)
+    a.cfg.on = ["write-steps"]
+    person.approve = lambda c: (person.cards.append(c), Decision("OK" not in c.summary))[1]
+    t = go(a, call("desktop_look"), call("run_steps", code="""for name, size in [("Cy", "Medium"), ("Di", "Small"), ("Eva", "Large")]:
+    desktop_type(find("Name"), name)
+    desktop_click(find("Size"))
+    desktop_click(find(size))
+    desktop_click(find("Add"))
+desktop_click(find("Save"))
+print("Not saved" in page())"""), call("run_steps", code="""desktop_click(find("Bob, Large"))
+desktop_click(find("Remove"))
+desktop_click(find("OK"))
+desktop_click(find("Save"))"""))
+    print("\n----\n".join(x.text for x in t))
+    assert [(r["name"], r["size"]) for r in state()["on_disk"]] == [("Ann", "Small"), ("Bob", "Large"), ("Cy", "Medium"), ("Di", "Small"), ("Eva", "Large")]
+    assert not t[-1].ok and "did not approve" in t[-1].text and len(state()["records"]) == 5

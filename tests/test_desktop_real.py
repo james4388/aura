@@ -57,6 +57,30 @@ def test_the_systems_own_text_editor(desktop, make):
     assert "Second line: é ü ệ 😀" in t[-2].text and t[-1].images
 
 
+def test_a_script_of_steps_works_an_app(desktop, make):
+    """Three people put in with one script: the model is asked once, the mouse and the keyboard do the same as ever."""
+    from aura.lab.run import DeskApp
+    import tempfile
+    from pathlib import Path
+    a = make(desktop=desktop)
+    a.cfg.on = ["write-steps"]
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as top:
+        app = DeskApp(Path(top), {"records": [], "saved": True, "on_disk": []})
+        try:
+            app.wait(desktop)
+            t = go(a, call("desktop_look", window="Practice desk"), call("run_steps", code="""for name, size in [("Cy", "Medium"), ("Di", "Small"), ("Eva", "Large")]:
+    desktop_type(find("Name"), name)
+    desktop_click(find("Size"))
+    desktop_click(find(size))
+    desktop_click(find("Add"))
+desktop_click(find("Save"))
+print(page())"""))
+            print(t[-1].text)
+            assert t[-1].ok and [(r["name"], r["size"]) for r in app.state()["on_disk"]] == [("Cy", "Medium"), ("Di", "Small"), ("Eva", "Large")]
+        finally:
+            app.close()
+
+
 MOVER = """
 import ctypes, ctypes.util, time
 q = ctypes.CDLL(ctypes.util.find_library("ApplicationServices"))

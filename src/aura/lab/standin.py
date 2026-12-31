@@ -46,6 +46,7 @@ class StandIn:
 
     def complete(self, system: str, turns: list[Turn], tools: list[ToolSpec]) -> Reply:
         last, self.system, self.fills = turns[-1], system, any(t.name == "browser_fill" for t in tools)
+        self.scripts = any(t.name == "run_steps" for t in tools)
         self.opens = any(t.name == "ask_table" for t in tools)
         self.heard += "\n" + last.text
         use = Usage(1500 + rough_tokens(system, turns), 60)
@@ -71,9 +72,9 @@ class StandIn:
         if self.unlucky:
             return "I gave up."
             yield
-        for word, fn in (("mail.test", self._archive), ("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("Practice desk", self._desk),
+        for word, fn in (("every ticket from", self._closing if self.scripts else self._tickets), ("mail.test", self._archive), ("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("Practice desk", self._desk),
                          ("map.test", self._gates), ("bus.test", self._bus), ("books.test", self._shelf), ("parcel.test", self._parcel), ("card.test", self._card), ("ferry.test", self._ferry), ("permit.test", self._permit), ("copies.test", self._copies), ("bell.test", self._bell), ("letters folder", self._letters), ("orders folder", self._orders), ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales),
-                         ("manual.pdf", self._manual), ("takings.xlsx", self._takings), ("minutes.docx", self._minutes), ("contract.docx", self._contract), ("receipt.pdf", self._receipt)):
+                         ("manual.pdf", self._manual), ("takings.xlsx", self._takings), ("minutes.docx", self._minutes), ("contract.docx", self._contract), ("receipt.pdf", self._receipt), ("guests.csv", self._guests)):
             if word in goal:
                 return (yield from fn(goal))
         return "I don't know how."
@@ -256,6 +257,35 @@ class StandIn:
         page = yield "browser_type", {"ref": _ref(page, '"To"'), "text": m[2]}                              # type: ignore[index]
         yield from self._fill(page, {"Leaves at": m[3], "Seats": m[4], "Name": m[1]}, "Save")               # type: ignore[index]
         return "Saved."
+
+    # Many times the same: one script where there are scripts, and one step after another where there are none.
+
+    def _guests(self, goal: str) -> Steps:
+        text = yield "read_file", {"path": "guests.csv"}
+        who = [m.groups()[:3] for m in re.finditer(r"([A-Z]\w+ [A-Z]\w+),(\w+),(\w+),(yes|no)", text) if m[4] == "yes"]
+        page = yield "browser_open", {"url": "http://guests.test"}
+        if self.scripts:
+            yield "run_steps", {"code": f"for name, town, meal in {who!r}:\n    for box, text in (('Name', name), ('Town', town), ('Meal', meal.title())):\n        browser_type(find('\"' + box + '\"'), text)\n    browser_click(find('Add guest'))\nprint(page())"}
+        else:
+            for name, town, meal in who:
+                page = yield from self._fill(page, {"Name": name, "Town": town, "Meal": meal.title()}, "Add guest")
+        return "Done."
+
+    def _closing(self, goal: str) -> Steps:
+        who, topic, why = re.search(r"from (\w+) about the (\w+)\. Reason: ([^.]+)", goal).groups()      # type: ignore[union-attr]
+        yield "run_steps", {"code": f"""ids, n = [], 1
+while True:
+    text = browser_open('http://tickets.test/?page=' + str(n))
+    ids += re.findall(r'(\\d+) \\| {who} \\|?\\s*\\[e\\d+\\] link "{topic} problem"', text)
+    if 'Next page' not in text:
+        break
+    n += 1
+for i in ids:
+    browser_open('http://tickets.test/t/' + i)
+    browser_type(find('"Reason"'), '{why}')
+    assert 'Status: closed' in browser_click(find('Close ticket'))
+print(len(ids), 'closed')"""}
+        return "Done."
 
     # These two slip by sending the same again and again, unless they are told that it brings the same answer.
 
