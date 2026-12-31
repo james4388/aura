@@ -44,7 +44,19 @@ Your own jobs keep the same.
 
 When a failure is Aura's fault, the fix is a guess as well, however sensible it sounds. So such a change can be switched off, and `aura lab bench --prove` runs jobs with it and without it, on the same seeds, by the same rules as a lesson. Those jobs are kept apart: they are never the ones that led to the change, and one of them has nothing to find, to see that the change does no harm there.
 
-There are two now. With `look-around`, Aura tells the model what else is in its folder, and to find out what a mark, unit or label means instead of guessing. The second look also sees which files were never opened. With `stale-refs`, a control that is no longer on the page gets an answer that says what it was, where it is now, or what can be used instead, where it used to say only that it was gone.
+With `look-around`, Aura tells the model what else is in its folder, and to find out what a mark, unit or label means instead of guessing. The second look also sees which files were never opened. With `stale-refs`, a control that is no longer on the page gets an answer that says what it was, where it is now, or what can be used instead, where it used to say only that it was gone.
+
+Three more are about models that think before they answer, which local ones do a lot: in one long test with a 31B model, about nine tenths of what it wrote was thinking that nobody sees, and that took most of the time.
+
+- `keep-thoughts` gives the model its earlier thoughts back while a job goes on, so it needn't think them again. Google says to do so for Gemma. It works with Ollama, and is on.
+- `think-less` has the model do the work without thinking first. The second look still thinks. It is off until it's proven for your model.
+- `quick-look` does the second look without thinking first. Off as well.
+
+These are tried on every kind of job except the ones that use the mouse. They count as better only when right answers hold up: when both runs are right, less to write and read counts, and a job that goes wrong without thinking counts against it. When one is proven for a model, Aura uses it with that model from then on. To try one in a short time:
+
+    aura lab bench MODEL --at ADDRESS --repeats 0 --prove think-less --minutes 40
+
+`--minutes` starts nothing new when the time is nearly up, tells what it has, and the same command goes on from there another time.
 
 `off = ["look-around"]` in the settings switches one off. A change that a model's runs have settled isn't tried again with that model.
 

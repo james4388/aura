@@ -50,7 +50,7 @@ def look(url: str, token: str = "", timeout: float = 15.0) -> dict[str, Any]:
                 caps, info = d.get("capabilities"), d.get("model_info") or {}
                 if caps is not None and "completion" not in caps:
                     continue                         # an embedding model
-                out.append({"name": m["name"], "tools": None if caps is None else "tools" in caps, "vision": None if caps is None else "vision" in caps,
+                out.append({"name": m["name"], "tools": None if caps is None else "tools" in caps, "vision": None if caps is None else "vision" in caps, "thinks": "thinking" in (caps or []),
                             "max_context": next((v for k, v in info.items() if k.endswith(".context_length")), None), "loaded_context": loaded.get(m["name"]),
                             "quantization": (d.get("details") or m.get("details") or {}).get("quantization_level"), "size_gb": round((m.get("size") or 0) / 1e9, 1)})
             return {"kind": "ollama", "base_url": root + "/v1", "models": out}
@@ -78,6 +78,8 @@ def settings(found: dict[str, Any], m: dict[str, Any]) -> dict[str, Any]:
                          "tools": "text" if m.get("tools") is False else "native"}
     if m.get("quantization"):
         d["quantization"] = m["quantization"]
+    if m.get("thinks"):
+        d["thinks"], d["effort"] = True, "medium"      # said outright: what Ollama does when it isn't told has changed between versions
     return d
 
 

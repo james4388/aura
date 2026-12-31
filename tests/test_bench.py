@@ -413,5 +413,6 @@ def test_how_long_it_will_take_comes_from_earlier_runs(make):
     ledger, sort = job(lab, "ledger/trial"), job(lab, "sort-files/trial")
     assert bench.minutes(lab, [(ledger, 3)]) == ""
     for name, secs in [("ledger/trial", 30), ("sort-files/trial", 120)] * 3:
-        a.store.run("INSERT INTO lab_runs(trial,item,model,standin,job,seed,side,ok,seconds,at) VALUES('t','',?,0,?,1,'bench',1,?,1)", (lab.model_name, name, secs))
+        a.store.run("INSERT INTO lab_runs(trial,item,model,standin,job,seed,side,ok,seconds,at,data) VALUES('t','',?,0,?,1,'bench',1,?,1,?)", (lab.model_name, name, secs, '{"looks": [{}]}'))
+        a.store.run("INSERT INTO lab_runs(trial,item,model,standin,job,seed,side,ok,seconds,at,data) VALUES('t','',?,0,?,1,'bench',1,1,1,'{}')", (lab.model_name, name))      # no second look: too short to go by
     assert "about 5 to 8 minutes" in bench.minutes(lab, [(ledger, 2), (sort, 2)])

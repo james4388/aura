@@ -73,6 +73,7 @@ class Config:
     mcp: dict[str, dict[str, Any]] = field(default_factory=dict)
     skill_folders: list[Path] = field(default_factory=list)
     off: frozenset[str] = frozenset()                      # changes to Aura's own ways that are switched off; see prompts.CHANGES
+    on: frozenset[str] = frozenset()                       # and those that are switched on before they are proven
 
     @classmethod
     def load(cls, home_dir: Path | None = None) -> "Config":
@@ -94,7 +95,7 @@ class Config:
                 sandbox=d.get("sandbox", {}).get("kind", "auto"),
                 docker_image=d.get("sandbox", {}).get("image", "python:3.14-slim"),
                 browser=d.get("browser", {}), mcp=d.get("mcp", {}),
-                skill_folders=[Path(p).expanduser() for p in d.get("skill_folders", [])], off=frozenset(d.get("off", [])))
+                skill_folders=[Path(p).expanduser() for p in d.get("skill_folders", [])], off=frozenset(d.get("off", [])), on=frozenset(d.get("on", [])))
         return c
 
     def ensure(self) -> None:
@@ -124,7 +125,7 @@ def build_model(name: str, d: dict[str, Any]) -> Model:
     for k in ("context", "max_output", "effort", "vision", "timeout", "price_cached"):
         if k in d:
             kw[k] = d[k]
-    about = {k: d[k] for k in ("quantization", "loaded_context") if d.get(k)}
+    about = {k: d[k] for k in ("quantization", "loaded_context", "thinks") if d.get(k)}
     if kind == "claude":
         # With no key set, Anthropic's SDK looks for its own sign-in (`ant auth login`).
         return ClaudeModel(d["model"], base_url=d.get("base_url"), **kw)

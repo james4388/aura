@@ -259,7 +259,8 @@ class ChatModel:
         self.name, self.model, self.tool_mode = name or model, model, tools
         self.context, self.max_output, self.effort, self.vision, self.price, self.price_cached = context, max_output, effort, vision, price, price_cached
         self.extra = extra or {}
-        self.about: dict[str, Any] = {}             # what is known about a local model: quantization, loaded context
+        self.about: dict[str, Any] = {}             # what is known about a local model: quantization, loaded context, whether it thinks first
+        self.keep_thoughts = True
 
     def patience(self, size: int) -> float:
         """How long an answer can take at the speed this model has shown, if it writes as much as it may. 0 while that isn't known."""
@@ -285,7 +286,7 @@ class ChatModel:
                 elif not t.text:
                     m["content"] = "(nothing)"
                 if isinstance(t.raw, dict) and t.raw_kind == self.kind:
-                    m.update(t.raw)                 # e.g. reasoning_content some servers want back
+                    m.update({k: v for k, v in t.raw.items() if k != "reasoning" or self.keep_thoughts})      # e.g. reasoning_content some servers want back
                 out.append(m)
                 continue
             pics = list(t.images)
@@ -351,5 +352,7 @@ class ChatModel:
                 p = _pace.setdefault((self.http.base, self.model), [0, 0, 0])
                 p[:] = p[0] + 1, p[1] + usage.output, p[2] + took
         usage.cost = _cost(usage, self.price, self.price_cached)
-        raw = {k: m[k] for k in ("reasoning_content", "reasoning_details") if m.get(k)} or None
+        # Ollama calls it "reasoning", and takes it back under that name; the model's own template then drops what is no longer wanted
+        names = ("reasoning_content", "reasoning_details", *(("reasoning",) if near(self.http.base) else ()))
+        raw = {k: m[k] for k in names if m.get(k)} or None
         return Reply(text, calls, stop, m.get("refusal") or "", usage, raw, self.kind, str(d.get("model") or ""), again)

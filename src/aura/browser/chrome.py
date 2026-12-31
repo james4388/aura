@@ -396,7 +396,7 @@ class Page:
 
     def _stale(self, ref: str) -> ToolError:
         """Why a ref doesn't work, and what can be used instead, so the next step needn't be another look."""
-        if "stale-refs" in self.run.cfg.off:
+        if "stale-refs" in self.run.without:
             return ToolError(f"{ref} isn't on the page any more. Look again with browser_look")
         refs = self.run.refs
         try:

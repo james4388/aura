@@ -153,10 +153,10 @@ def test_in_a_terminal_it_is_one_line_that_goes_away():
         waiting, longest, steps = time.monotonic() - 100, 44.0, 6
 
     class Now:
-        longest, now = 0.0, {1: ("pair 16, rota with it", Run, time.monotonic() - 190)}
+        longest, until, left, now = 0.0, 0.0, 600.0, {1: ("pair 16, rota with it", Run, time.monotonic() - 190)}
     out = Term()
     w = Watch(out)
-    assert w.line(Now) == "pair 16, rota with it: 3 min 10 s, step 7, waiting 1 min 40 s for the model (its longest answer so far took 44 s)"
+    assert w.line(Now) == "pair 16, rota with it: 3 min 10 s, step 7, waiting 1 min 40 s for the model (its longest answer so far took 44 s). About 10 min to go"
     w._show(Now)
     w.say("  pair 16")
     assert out.getvalue().startswith("  ... pair 16, rota with it") and out.getvalue().endswith("\r\x1b[K  pair 16\n")

@@ -24,9 +24,9 @@ from typing import TYPE_CHECKING, Any
 
 from .gate import Denied, Gate
 from .learn.lessons import Knowledge
-from .models import Call, Image, Model, ModelError, Reply, Result, Turn, Usage, rough_tokens
+from .models import Call, Image, Model, ModelError, Reply, Result, Turn, Usage, rough_tokens, thinking
 from .measure import facts
-from .prompts import HANDOVER, system_prompt
+from .prompts import CHANGES, HANDOVER, UNPROVEN, system_prompt
 from .store import task_lines
 from .tools.base import SKIP, Out, Tool, ToolError, clip, fix_args
 from .trace import Trace, new_id
@@ -75,7 +75,7 @@ def folder_note(folder: Path, most: int = 40) -> str:
     except OSError:
         return ""
     show = sorted(sorted(there, key=lambda x: -x[1])[:most], key=lambda x: (not x[2], x[0].name.lower()))
-    return "\n".join(p.name[:120] + ("/" if d else "") for p, _, d in show) + (f"\n(and {len(there) - most} more that changed longer ago)" if len(there) > most else "")
+    return "\n".join(p.name[:120] + ("/" if d else "") for p, _, d in show) + (f"\n(and {len(there) - most} more that changed longer ago)" if len(there) > most else "\n(That is all there is in it.)" if there else "")
 
 
 class Run:
@@ -90,6 +90,8 @@ class Run:
         self.root_id = self.root.id
         self.depth = parent.depth + 1 if parent else 0
         self.model: Model = model or aura.model("helper" if parent else "main")
+        self.without: frozenset[str] = frozenset(c for c in CHANGES if not self._uses(c))        # the changes to Aura's ways that this run goes without
+        self._worker = thinking(self.model, "think-less" in self.without, "keep-thoughts" not in self.without)
         self.sandbox = aura.sandbox
         self.gate: Gate = parent.gate if parent else Gate(aura.person, aura.policy)
         self.trace = Trace(self.cfg.home / "runs" / self.id, aura.listener)
@@ -118,6 +120,13 @@ class Run:
         self._repeat: tuple[str, int] = ("", 0)
         self._fails = 0
         self._system = ""
+
+    def _uses(self, change: str) -> bool:
+        """Settings first, then what this model's own trials showed, then how it is for a model that hasn't tried it."""
+        if change in self.cfg.off or change in self.cfg.on:
+            return change not in self.cfg.off
+        v = self.store.one("SELECT status FROM verdicts WHERE kind='change' AND item=? AND model=? AND status IN ('kept','dropped')", (change, self.model.name))
+        return v["status"] == "kept" if v else change not in UNPROVEN
 
     @cached_property
     def tools(self) -> dict[str, Tool]:
@@ -352,7 +361,7 @@ class Run:
 
     def _opening(self) -> str:
         parts = [self.goal, f"(Started {time.strftime('%A, %B %d, %Y, %H:%M')}.)"]
-        if "look-around" not in self.cfg.off and (there := folder_note(self.folder)):
+        if "look-around" not in self.without and (there := folder_note(self.folder)):
             parts.append("In your folder now:\n" + self.outside("your folder", there))
         hints = self.aura.hints(self)
         parts += [x for x in (hints, self.script_note) if x]
@@ -366,7 +375,7 @@ class Run:
         for attempt in range(2):
             try:
                 t0 = time.monotonic()
-                reply = self._ask(self.model, self._system, self.turns, [t.spec() for t in self.tools.values()])
+                reply = self._ask(self._worker, self._system, self.turns, [t.spec() for t in self.tools.values()])
                 break
             except Stopped:
                 raise
@@ -561,7 +570,7 @@ class Run:
         note = ""
         if can_ask:
             try:
-                r = self.ask_model("hand-over", self.model, self._system, [*self.turns, Turn("user", HANDOVER)], [t.spec() for t in self.tools.values()])
+                r = self.ask_model("hand-over", self._worker, self._system, [*self.turns, Turn("user", HANDOVER)], [t.spec() for t in self.tools.values()])
                 note = r.text
             except ModelError as e:
                 if e.kind not in ("too_long", "bad_request"):

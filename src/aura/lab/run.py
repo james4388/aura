@@ -24,6 +24,7 @@ from ..learn.text import alike
 from ..measure import facts, family
 from ..models import Model
 from ..models.meter import Meter, Metered
+from ..prompts import THINKING
 from .blame import admits, blame, shown
 from .jobs import SPLITS, Job, Task, World, apart, built_in
 from .stats import DROP, Tally, interval
@@ -140,6 +141,8 @@ class Lab:
         self.longest = 0.0                                   # the longest this model took for one answer
         self.stopping = False
         self.cut = False                                     # whether something was left undone that could be done later
+        self.until = 0.0                                     # when to start nothing new, on time.monotonic(). 0: whenever it's done
+        self.left = 0.0                                      # about how many seconds are left, once some runs show how long they take
 
     @property
     def spent(self) -> float:
@@ -164,6 +167,10 @@ class Lab:
         self.stopping = self.cut = True
         for _, run, _ in list(self.now.values()):
             run.stop()
+
+    def time_for(self, seconds: float = 0.0) -> bool:
+        """Whether something that takes about this long still fits in the time given."""
+        return not self.until or time.monotonic() + seconds <= self.until
 
     def _spread(self, fn: Callable[[Any], Any], todo: Iterable[Any], workers: int) -> Iterator[Any]:
         """``fn`` of each, a few at a time, answers in order."""
@@ -222,7 +229,7 @@ class Lab:
         return good
 
     def once(self, job: Job, seed: int, know: Knowledge, *, learn: bool = False, keep: Callable[["Aura", str], None] | None = None, tools_only: bool = False,
-             off: frozenset[str] = frozenset(), note: str = "") -> Result:
+             off: frozenset[str] = frozenset(), on: frozenset[str] = frozenset(), note: str = "") -> Result:
         """Build the job's world, let the model work in it, and check what is there afterwards."""
         from ..agent import Aura
         from .standin import ToolsOnly
@@ -252,7 +259,7 @@ class Lab:
 
             world = World(folder, random.Random(f"{job.name}/{seed}"), _site=site, _desk=desk)
             task: Task = job.build(world, job.split)
-            cfg: Config = replace(self.cfg, home=top / "home", workspace=folder, folders=[], browser=browser, check=self.look and not tools_only, learn=learn, off=self.cfg.off | off, max_steps=min(self.cfg.max_steps, 60),
+            cfg: Config = replace(self.cfg, home=top / "home", workspace=folder, folders=[], browser=browser, check=self.look and not tools_only, learn=learn, off=(self.cfg.off | off) - on, on=(self.cfg.on | on) - off, max_steps=min(self.cfg.max_steps, 60),
                                   max_cost=max(0.01, min(self.cfg.max_cost or 1e9, self.limit - self.spent)) if self.limit else self.cfg.max_cost)
             person = LabPerson(task.allow)
             mini = Aura(cfg, person, models={"main": ToolsOnly(job.steps, str(folder.resolve())) if tools_only else self.make_model(job, seed, know),
@@ -359,8 +366,12 @@ class Lab:
         """The trial jobs this lesson, script or skill would come up in, and why there are none."""
         kind, name = item.split(":", 1)
         if kind == "change":
+            if name in THINKING:
+                if not (getattr(self.aura.model("main"), "about", None) or {}).get("thinks"):
+                    return [], "it is about a model's thinking, and this one has none that can be set from here"
+                return [j for j in self.jobs if j.split == "trial" and j.kind != "desktop" and not j.mine], ""
             jobs = [j for j in apart().get(name, []) if self._can(j)]
-            return jobs, "" if jobs else f"there is no change named {name}"
+            return jobs, "" if jobs else f"there is no change named {name}, or none of its practice jobs can be done here"
         born = ""
         if kind == "lesson":
             x = self.aura.lessons.get(int(name))
@@ -399,7 +410,7 @@ class Lab:
             sides.reverse()
         got = {}
         for side, know in sides:
-            got[side] = self.once(job, seed, know, off=off if side == "without" else frozenset(), note=f"{note}{job.family} {side} it")
+            got[side] = self.once(job, seed, know, off=off if side == "without" else frozenset(), on=off if side == "with" else frozenset(), note=f"{note}{job.family} {side} it")
             if got[side].void == STOPPED:
                 return got[side], got[side]
         a, b = got["with"], got["without"]
@@ -423,8 +434,9 @@ class Lab:
             return "stopped", STOPPED, t
         past = self.restore(trial)
         again = bool(past)
+        change, took = item.startswith("change:"), []
         trial, seed, broke, idle, lost = trial or f"{item}@{int(time.time() * 1000)}", random.randrange(10 ** 6) if seed is None else seed, "", 0, 0
-        while lost < 3 and t.n + idle < (limit := longer(max_pairs, t)) and not t.verdict() and not hurt() and not broke and not self.stopping and (past or not self._broke_limit()):
+        while lost < 3 and t.n + idle < (limit := longer(max_pairs, t)) and not t.verdict() and not hurt() and not broke and not self.stopping and (past or not self._broke_limit() and self.time_for(sum(took) / len(took) if took else 0)):
             if again and not past:
                 again = False
                 self.say(f"  ({t.n} pairs were done before: {t.wins} right only with it, {t.losses} right only without it.)")
@@ -444,15 +456,21 @@ class Lab:
                 if not item.startswith(("skill:", "change:")) and item not in a.used:
                     idle += 1                    # it never came up, so this pair says nothing about it
                     continue
-                t.add(a.ok, b.ok, a.tokens, b.tokens)
+                # for a change, the work is what the model has to do: writing takes about 20 times as long as reading, and what it read before is free
+                t.add(a.ok, b.ok, *((r.data.get("output", 0) + (r.data.get("input", 0) - r.data.get("cached", 0)) // 20 for r in (a, b)) if change else (a.tokens, b.tokens)))
+                took.append(a.seconds + b.seconds)
+                self.left = sum(took) / len(took) * max(0, longer(max_pairs, t) - t.n) / len(batch)
                 kinds[j.family].add(a.ok, b.ok)
                 broke = broke or (a.broke if not b.broke else "")
                 if not old:
                     self.say(f"  pair {t.n}, {j.family}: with {'right' if a.ok else 'wrong'}, without {'right' if b.ok else 'wrong'}")
         if self.stopping:
             return "stopped", f"{STOPPED}. So far: {t.words()}", t
+        self.left = 0.0
         self.cut = self.cut or lost >= 3 or self._broke_limit()
         status = t.verdict()
+        late = not status and t.n < longer(max_pairs, t) and not self.time_for(sum(took) / len(took) if took else 0)
+        self.cut = self.cut or late
         why = t.words()
         if (f := hurt()):
             status, why = "dropped", f"it makes one kind of job worse, {f}: {kinds[f].words()}"
@@ -470,7 +488,7 @@ class Lab:
             return "untested", f"it didn't come up in any of {idle} practice jobs that looked like it", t
         if not status:
             status = "unclear"
-            why = f"not enough evidence yet: {why}" + (f". Stopped at the ${self.limit:.2f} limit" if self._broke_limit() else "")
+            why = f"not enough evidence yet: {why}" + (f". Stopped at the ${self.limit:.2f} limit" if self._broke_limit() else ". The time was up" if late else "")
         self.settle(item, status, why, t)
         return status, why, t
 
@@ -489,6 +507,7 @@ class Lab:
             x[f"{r['side']} n"] += 1
             x[f"{r['side']} first"] += bool(d.get("first_ok"))
             x[f"{r['side']} end"] += r["ok"]
+            x[f"{r['side']} seconds"] += r["seconds"]
         return out
 
     def _harm_check(self, jobs: list[Job], item: str, trial: str, seed: int) -> bool:

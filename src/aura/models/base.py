@@ -10,6 +10,7 @@ written hand-over instead (see ``loop.py``).
 from __future__ import annotations
 
 import base64
+import copy
 from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol
 
@@ -126,6 +127,27 @@ class Model(Protocol):
     vision: bool
 
     def complete(self, system: str, turns: list[Turn], tools: list[ToolSpec]) -> Reply: ...
+
+
+def thinking(model: Any, think: bool | None = None, keep: bool | None = None) -> Any:
+    """The same model, told whether to think before it answers and whether it gets its thoughts back during a job.
+    A model where that can't be set stays as it is."""
+    inner = getattr(model, "inner", None)
+    if inner is not None:
+        other = thinking(inner, think, keep)
+        if other is inner:
+            return model
+        out = copy.copy(model)
+        out.inner = other
+        return out
+    if not (getattr(model, "about", None) or {}).get("thinks"):
+        return model
+    out = copy.copy(model)
+    if think is False:
+        out.effort = "none"
+    if keep is not None:
+        out.keep_thoughts = keep
+    return out
 
 
 def rough_tokens(system: str, turns: list[Turn]) -> int:

@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from .models import Model, ModelError, Turn
+from .models import Model, ModelError, Turn, thinking
 from .tools.base import clip, rel
 
 if TYPE_CHECKING:
@@ -67,7 +67,7 @@ def evidence(run: "Run", limit: int = 40_000) -> str:
             body = f"({len(raw):,} bytes, not text)" if b"\0" in raw[:4000] else clip(raw.decode("utf-8", errors="replace"), 4000)
             files.append(f"--- {name} ({len(raw):,} bytes)\n{body}")
     out = clip("# What was done\n" + "\n".join(steps), limit) + ("\n\n# Files as they are now\n" + clip("\n".join(files), limit) if files else "")
-    if "look-around" not in run.cfg.off and (left := unopened(run, rows)):
+    if "look-around" not in run.without and (left := unopened(run, rows)):
         out += "\n\n# In the folder, and named in no step\n" + left
     return out
 
@@ -88,7 +88,7 @@ def check_work(model: Model, run: "Run", answer: str) -> Verdict | None:
     ask = "\n\n".join(x for x in (
         "# The request\n" + run.goal, "# Said later by the person\n" + said if said else "", evidence(run), "# The worker's report\n" + answer) if x)
     try:
-        r = run.ask_model("second look", model, PROMPT.replace("{guess}", "" if "look-around" in run.cfg.off else GUESS), [Turn("user", ask)], [])
+        r = run.ask_model("second look", model if "quick-look" in run.without else thinking(model, False), PROMPT.replace("{guess}", "" if "look-around" in run.without else GUESS), [Turn("user", ask)], [])
     except ModelError as e:
         run.trace.add("check", error=str(e))
         return None

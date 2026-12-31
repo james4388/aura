@@ -54,6 +54,8 @@ class Metered:
         self.inner, self.meter = inner, meter
 
     def __getattr__(self, name: str) -> Any:
+        if name.startswith("__") or name == "inner":       # while it is being copied there is no inner one yet
+            raise AttributeError(name)
         return getattr(self.inner, name)
 
     def complete(self, system: str, turns: list[Turn], tools: list[ToolSpec]) -> Reply:

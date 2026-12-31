@@ -9,6 +9,7 @@ check = true                    # a second look at finished work, with fresh eye
 learn = true                    # turn mistakes into lessons
 unproven_lessons = true         # show lessons the lab hasn't tested yet, marked as such
 skill_folders = ["~/.claude/skills"]
+on = []                         # ways of working that aren't proven yet, like "think-less", to use all the same
 off = []                        # newer ways of working to switch off; the lab page says which there are
 
 [limits]

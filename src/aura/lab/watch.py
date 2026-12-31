@@ -50,7 +50,8 @@ class Watch:
             longest = max(lab.longest, run.longest)
             said.append(f"{note}: {span(now - since)}, step {run.steps + 1}" + (f", waiting {span(wait)} for the model" if wait >= 2 else "")
                         + (f" (its longest answer so far took {span(longest)})" if wait >= LONG and longest else ""))
-        return "; ".join(said)
+        left = lab.left if not lab.until else min(lab.left, max(0.0, lab.until - now)) if lab.left else 0.0
+        return "; ".join(said) + (f". About {max(1, round(left / 60))} min to go" if left and said else "")
 
     def _show(self, lab: "Lab") -> None:
         with self._lock:

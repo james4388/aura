@@ -11,9 +11,12 @@
 # Do every job three times, and then other jobs with and without the newest change to Aura, with:
 #   --repeats 3 --prove
 #
+# See in 40 minutes whether a model does as well when it thinks less, with:
+#   --repeats 0 --prove think-less --minutes 40
+#
 # Aura and its Python go in this folder (.venv). Its settings and results go in ~/.aura, so that models can be
-# compared later. Ctrl+C stops it: what is done is kept, and the same command goes on from there. The jobs work the mouse now and then, so leave the Mac alone until it says that the
-# mouse is yours again. The Mac stays awake until it's done.
+# compared later. Ctrl+C stops it: what is done is kept, and the same command goes on from there.
+# The jobs work the mouse now and then, so leave the Mac alone until it says that the mouse is yours again. The Mac stays awake until it's done.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$here"

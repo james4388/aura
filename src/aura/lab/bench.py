@@ -35,7 +35,7 @@ class Notes:
     def __init__(self, lab: "Lab", mod: Any, fresh: bool = False) -> None:
         self.file = lab.cfg.home / "lab" / f"unfinished-{re.sub(r'[^A-Za-z0-9.-]+', '-', lab.model_name)}.json"
         m = describe(mod)
-        same = {"code": code()["code"], "off": sorted(lab.cfg.off), **{k: m.get(k) for k in ("model", "provider", "effort", "quantization", "max_output", "tool_mode", "vision")}}
+        same = {"code": code()["code"], "off": sorted(lab.cfg.off), "on": sorted(lab.cfg.on), **{k: m.get(k) for k in ("model", "provider", "effort", "quantization", "max_output", "tool_mode", "vision")}}
         self.data: dict[str, Any] = {"same": same, "at": time.time(), "trials": {}}
         self.old = ""                       # why an unfinished one can't go on
         self.on = False                     # whether this goes on with an earlier one
@@ -104,7 +104,9 @@ def cost(lab: "Lab", model: Any, stage1: dict[str, list["Result"]], repeats: int
 
 def minutes(lab: "Lab", todo: list[tuple[Job, int]]) -> str:
     """How long so many runs of each job are likely to take, from what this model's earlier runs took."""
-    rows = lab.store.all("SELECT job, seconds FROM lab_runs WHERE model=? AND standin=0 AND side IN ('bench','with','without') AND seconds>0 ORDER BY id DESC LIMIT 200", (lab.model_name,))
+    rows = lab.store.all("SELECT job, seconds, data FROM lab_runs WHERE model=? AND standin=0 AND side IN ('bench','with','without') AND seconds>0 ORDER BY id DESC LIMIT 200", (lab.model_name,))
+    if lab.look:                             # runs from before the second look took part would make it sound shorter than it is
+        rows = [r for r in rows if json.loads(r["data"] or "{}").get("looks")]
     if len(rows) < 5:
         return ""
     kinds = {j.name: j.kind for j in lab.jobs}
@@ -129,10 +131,11 @@ def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "") -> list["R
     todo.sort(key=lambda x: x[0].kind != "desktop")          # these need the mouse, so they go first and the person gets it back
     hands = sum(j.kind == "desktop" for j, _ in todo)
     lost = 0
+    mean = lambda: sum(r.seconds for r in out) / len(out) if out else 0.0                                 # noqa: E731
 
     def one(x: tuple[int, tuple[Job, int]]) -> "Result | None":
         n, (j, s) = x
-        if lab._broke_limit() or lost >= 2 or lab.stopping:
+        if lab._broke_limit() or lost >= 2 or lab.stopping or not lab.time_for(mean()):
             return None
         r = lab.once(j, s, Knowledge("none"), note=f"{had + n + 1} of {of}, {j.name}")
         lab._record(trial, "", "bench", r)
@@ -150,14 +153,16 @@ def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "") -> list["R
             lab.say(f"  {j.name:<22} not counted: {r.void}")
             continue
         out.append(r)
+        lab.left = mean() * (len(todo) - n - 1) / max(lab.workers, 1)
         lab.say(f"  {j.name:<22} {'right' if r.ok else 'WRONG'}, {r.steps} steps (tools alone {r.data.get('tools_steps', '?')}), {r.seconds:.0f} s" + (f", ${r.cost:.3f}" if r.cost else "")
                 + (", after the second look sent it back" if r.ok and not r.data.get("first_ok", True) else "")
                 + ("" if r.ok else f"\n    {r.broke or r.detail}\n    fault: {r.blame}. {r.evidence[0] if r.evidence else ''}"))
+    lab.left = 0.0
     return out
 
 
 KEEP = ("steps", "tools_steps", "model_calls", "input", "output", "cached", "written", "cost", "model_seconds", "tool_seconds", "waited_seconds", "tool_errors", "tool_retries", "bad_calls", "peak_context",
-        "pictures", "fresh_starts", "asked", "risky", "blocked", "stopped", "false_done", "gave_up", "model_retries", "rev", "first_ok", "looks", "off")
+        "pictures", "fresh_starts", "asked", "risky", "blocked", "stopped", "false_done", "gave_up", "model_retries", "rev", "first_ok", "looks", "off", "without")
 
 
 def second_look(runs: list[dict[str, Any]]) -> dict[str, int]:

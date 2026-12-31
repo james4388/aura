@@ -298,7 +298,7 @@ def cmd_bench(a: argparse.Namespace) -> int:
     from .lab.run import Lab, longer
     from .lab.stats import Tally
     from .lab.watch import Watch
-    from .prompts import CHANGES
+    from .prompts import CHANGES, THINKING, UNPROVEN
     watch = Watch()
     if a.what == "bench" and not a.standin:
         name = _pick_local(a) if a.at else _pick_paid(a.item[0] if a.item else (Config.load().roles.get("main") or "claude"))
@@ -315,12 +315,25 @@ def cmd_bench(a: argparse.Namespace) -> int:
         notes = bench.Notes(lab, main, a.fresh) if a.what == "bench" else None
         known = {r["item"]: r["status"] for r in lab.store.all("SELECT item, status FROM verdicts WHERE kind='change' AND model=?", (lab.model_name,))}
         had = notes.data["trials"] if notes else {}
-        changes = [c for c in CHANGES if a.prove and (known.get(c) not in ("kept", "dropped") or f"change:{c}" in had) and lab.fitting(f"change:{c}")[0]]
-        for c, how in known.items() if a.prove else ():
-            if c in CHANGES and c not in changes and how in ("kept", "dropped"):
+        repeats = a.repeats if a.repeats is not None else 3 if a.what == "tools" else 1
+        wanted = [c for c in CHANGES if c not in UNPROVEN] if a.prove == [] else a.prove or []
+        if (odd := [c for c in wanted if c not in CHANGES]):
+            print(f"There is no change named {', '.join(odd)}. There are: {', '.join(CHANGES)}.")
+            return 2
+        for c in a.prove or []:
+            if (why := lab.fitting(f"change:{c}"))[1]:
+                print(f"({c} is left out: {why[1]}.)")
+        changes = [c for c in wanted if (known.get(c) not in ("kept", "dropped") or f"change:{c}" in had) and lab.fitting(f"change:{c}")[0]]
+        for c, how in known.items():
+            if c in wanted and c not in changes and how in ("kept", "dropped"):
                 print(f"({c} is known already: with this model it {'helps' if how == 'kept' else 'hurts'}.)")
-        beside = [j for c in CHANGES if c in changes or a.what == "tools" and not a.family for j in lab.fitting(f"change:{c}")[0]]
-        repeats = a.repeats or (3 if a.what == "tools" else 1)
+        beside = {j.name: j for c in CHANGES if c in changes or a.what == "tools" and not a.family for j in lab.fitting(f"change:{c}")[0]}
+        beside = [j for n, j in beside.items() if not repeats or n not in {x.name for x in jobs}]
+        if not repeats:
+            jobs = []
+            if not changes:
+                print("There is nothing to do.")
+                return 0
         trial = notes.trial if notes else lambda stage: ""
         if notes and notes.on:
             print(f"\nGoing on with the test that stopped, from {time.strftime('%B %d, %H:%M', time.localtime(notes.data['at']))}. (To start over instead, add --fresh.)")
@@ -340,7 +353,7 @@ def cmd_bench(a: argparse.Namespace) -> int:
         print(f"\n{BOLD}1. The tools alone{OFF}, no model. Every job should be right every time.")
         with watch.over(lab):
             got = bench.tools(lab, jobs, max(repeats, bench.AT_LEAST) if a.what == "bench" else repeats, trial("tools"))
-            by = bench.tools(lab, beside, 3, trial("beside")) if beside and not lab.stopping else {}
+            by = {**got, **(bench.tools(lab, beside, 3, trial("beside")) if beside and not lab.stopping else {})}
         if lab.stopping:
             print("Stopped." + (" Give the same command again and it goes on from here." if notes else ""))
             return 130
@@ -348,7 +361,7 @@ def cmd_bench(a: argparse.Namespace) -> int:
         if getattr(lab.aura.desktop, "again", 0):
             print(f"(A program was too busy to answer {lab.aura.desktop.again} times, and answered when asked again.)")
         if a.what == "tools":
-            rep = bench.report(lab, main, {**got, **by}, [], 0)
+            rep = bench.report(lab, main, by, [], 0)
         else:
             before = {**lab.restore(trial("bench"))}
             left = lambda j: sum((j.name, s, "bench") not in before for s in bench.seeds(repeats))                 # noqa: E731
@@ -361,31 +374,41 @@ def cmd_bench(a: argparse.Namespace) -> int:
                 js = lab.fitting(f"change:{c}")[0]
                 more = bench.cost(lab, main, {j.name: by[j.name] for j in js}, proof // len(changes) // len(js))
                 lo, hi = lo + more[0] * 0.4, hi + more[1]
-            print(f"\n{BOLD}2. {lab.model_name}{OFF}: {len(good)} kinds of job, {len(good) * repeats} runs" + (f", then up to {proof} more to see if {'a change' if len(changes) == 1 else 'some changes'} to Aura {'helps' if len(changes) == 1 else 'help'}" if proof else "")
-                  + "." + (f" That takes {t}." if (t := bench.minutes(lab, [(j, left(j)) for j in good] + [(j, 2 * longer(PROOF_PAIRS, Tally(wins=9)) // len(js)) for c in changes for js in [lab.fitting(f"change:{c}")[0]] for j in js])) else "") + (" It costs nothing per run." if not hi else
-                  f" Likely ${lo:.2f} to ${hi:.2f}. It stops by itself before ${lab.limit:.2f}."))
+            print(f"\n{BOLD}2. {lab.model_name}{OFF}: " + (f"{len(good)} kinds of job, {len(good) * repeats} runs" if good else "") + (f"{', then up' if good else 'up'} to {proof} {'more' if good else 'runs'} to see if {'a change' if len(changes) == 1 else 'some changes'} to Aura {'helps' if len(changes) == 1 else 'help'}" if proof else "")
+                  + "." + (f" All of it would take {t}." if not a.minutes and (t := bench.minutes(lab, [(j, left(j)) for j in good] + [(j, 2 * longer(PROOF_PAIRS, Tally(wins=9)) // len(js)) for c in changes for js in [lab.fitting(f"change:{c}")[0]] for j in js])) else "") + (" It costs nothing per run." if not hi else
+                  f" Likely ${lo:.2f} to ${hi:.2f}. It stops by itself before ${lab.limit:.2f}.")
+                  + (f" It stops by itself after {a.minutes} minutes, and tells what it has by then." if a.minutes else ""))
             if not hi and not a.standin and describe(main)["provider"] not in ("this computer", "own network"):
                 print(f"There is no price for {lab.model_name} in the settings (price_in, price_out), so a spending limit couldn't hold. Nothing was run.")
                 return 1
             if not a.yes and input("Go on? y or n: ").strip().lower() not in ("y", "yes"):
                 print("Nothing was run with the model, and nothing was spent.")
                 return 1
+            if a.minutes:
+                lab.until = time.monotonic() + 60 * a.minutes
             with watch.over(lab):
-                runs = bench.model(lab, good, repeats, trial("bench"))
-            rep = bench.report(lab, main, got, runs, len(good) * repeats)
-            print(f"\n{BOLD}Result{' so far' if lab.stopping else ''}{OFF}\n{bench.words(rep)}")
+                runs = bench.model(lab, good, repeats, trial("bench")) if good else []
+            rep = bench.report(lab, main, got or by, runs, len(good) * repeats)
+            if good:
+                print(f"\n{BOLD}Result{' so far' if lab.cut else ''}{OFF}\n{bench.words(rep)}")
             write(rep)
             for c in changes:
-                if lab.stopping:
+                if lab.stopping or not lab.time_for():
+                    lab.cut = True
                     break
-                print(f"\n{BOLD}3. With and without a change to Aura{OFF}: {CHANGES[c]}.")
+                print(f"\n{BOLD}3. With and without a change to Aura{OFF}, {c}: {CHANGES[c]}.")
                 with watch.over(lab):
-                    status, why, _ = lab.test(f"change:{c}", max_pairs=PROOF_PAIRS, seed=bench.FIRST_SEED, trial=trial(f"change:{c}"))
+                    status, why, _ = lab.test(f"change:{c}", max_pairs=PROOF_PAIRS, seed=bench.FIRST_SEED + (1000 if c in THINKING else 0), trial=trial(f"change:{c}"))
                 sides = lab.sides(f"change:{c}")
                 rep.setdefault("changes", {})[c] = {"verdict": status, "why": why, "jobs": sides}
                 print({"kept": "It helps", "dropped": "It hurts", "unclear": "Can't tell yet", "untested": "Not tested", "stopped": "Not finished"}[status] + f": {why}")
                 for fam, x in sorted(sides.items()):
                     print(f"  {fam:<12}" + "; ".join(f"{side} it, right in {x[f'{side} end']} of {x[f'{side} n']} ({x[f'{side} first']} before the second look)" for side in ("with", "without") if x[f"{side} n"]))
+                if sides:
+                    n = {side: sum(x[f"{side} n"] for x in sides.values()) for side in ("with", "without")}
+                    print("  A job took " + ", and ".join(f"{sum(x[f'{side} seconds'] for x in sides.values()) / n[side]:.0f} s {side} it" for side in n if n[side]) + ", on average.")
+                if status == "kept" and c in UNPROVEN and not a.standin:
+                    print(f"  From now on Aura works this way with {lab.model_name}.")
                 write(rep)
             rep["cost"] = round(lab.spent, 4)
         f, n = write(rep)
@@ -397,7 +420,7 @@ def cmd_bench(a: argparse.Namespace) -> int:
             notes.finished()
         elif notes:
             print(f"\n{'Stopped' if lab.stopping else 'Not everything could be done'}. Give the same command again and it goes on from here."
-                  + (f" It has spent ${lab.spent:.2f}, so give it more room with --limit." if lab._broke_limit() else ""))
+                  + (" The time was up." if not lab.time_for() else "") + (f" It has spent ${lab.spent:.2f}, so give it more room with --limit." if lab._broke_limit() else ""))
         if lab.stopping:
             return 130
         if a.what == "tools":
@@ -728,7 +751,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--at", help="bench: the address of a model server, on this computer or another one of yours")
     c.add_argument("--report", help="tools, bench: where to write the whole report")
     c.add_argument("--fresh", action="store_true", help="bench: start over, where it would go on with one that was stopped")
-    c.add_argument("--prove", action="store_true", help="bench: then also do other jobs with and without the newest change to Aura")
+    c.add_argument("--prove", nargs="*", metavar="CHANGE", help="bench: then also do jobs with and without a change to Aura, to see if it helps. With no name: those that aren't settled")
+    c.add_argument("--minutes", type=int, default=0, help="bench: start nothing new once so many minutes have passed. The same command goes on from there")
     c.add_argument("--csv", help="compare: write every run to this file")
     c.add_argument("--json", help="compare: write the table and every run to this file")
     c.add_argument("--name", help="save: what to call the job")

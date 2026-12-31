@@ -38,7 +38,15 @@ and anything the person should know, such as what you could not do or check. Nev
 
 #: Newer ways of working that can be switched off, so the lab can run the same jobs with and without them.
 CHANGES = {"look-around": "it is told what else is in its folder, and not to guess what a mark, code or label means; the second look sees what was never opened",
-           "stale-refs": "when it uses a control that isn't there any more, it is told what that was, where it is now, and what it can use instead"}
+           "stale-refs": "when it uses a control that isn't there any more, it is told what that was, where it is now, and what it can use instead",
+           "keep-thoughts": "while a job goes on, a model that thinks before each step gets its earlier thoughts back, so it needn't think them again",
+           "think-less": "a model that thinks before each step does the work without that; the second look still thinks",
+           "quick-look": "the second look at finished work is done without thinking first"}
+
+#: Off until a model's own trials have shown that it does as well with them.
+UNPROVEN = frozenset({"think-less", "quick-look"})
+#: These are about how a model works, not about one kind of job, so they are tried on all kinds.
+THINKING = frozenset({"keep-thoughts", "think-less", "quick-look"})
 
 LOOK_AROUND = """
 - When you don't know for sure what a column, mark, unit, code or label means, don't guess: look at what is around it, such as the \
@@ -66,7 +74,7 @@ def instructions(off: frozenset[str] = frozenset()) -> str:
 
 
 def system_prompt(run: "Run") -> str:
-    parts = [instructions(run.cfg.off), f"This computer\n- {os_name()}. Your folder is {run.folder}. Paths you give are taken from there."]
+    parts = [instructions(run.without), f"This computer\n- {os_name()}. Your folder is {run.folder}. Paths you give are taken from there."]
     if run.cfg.folders:
         parts[-1] += "\n- You may also use: " + ", ".join(map(str, run.cfg.folders))
     parts[-1] += ("\n- Commands run walled in: they can change only the workspace, and have no internet unless you ask for it."
