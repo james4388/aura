@@ -46,6 +46,7 @@ class StandIn:
 
     def complete(self, system: str, turns: list[Turn], tools: list[ToolSpec]) -> Reply:
         last, self.system, self.fills = turns[-1], system, any(t.name == "browser_fill" for t in tools)
+        self.opens = any(t.name == "ask_table" for t in tools)
         self.heard += "\n" + last.text
         use = Usage(1500 + rough_tokens(system, turns), 60)
         self.there = "\n".join(t.text + "\n" + "\n".join(r.text for r in t.results) for t in turns)      # what is still in the conversation
@@ -71,7 +72,8 @@ class StandIn:
             return "I gave up."
             yield
         for word, fn in (("mail.test", self._archive), ("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("Practice desk", self._desk),
-                         ("map.test", self._gates), ("bus.test", self._bus), ("books.test", self._shelf), ("parcel.test", self._parcel), ("card.test", self._card), ("ferry.test", self._ferry), ("permit.test", self._permit), ("copies.test", self._copies), ("bell.test", self._bell), ("letters folder", self._letters), ("orders folder", self._orders), ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales)):
+                         ("map.test", self._gates), ("bus.test", self._bus), ("books.test", self._shelf), ("parcel.test", self._parcel), ("card.test", self._card), ("ferry.test", self._ferry), ("permit.test", self._permit), ("copies.test", self._copies), ("bell.test", self._bell), ("letters folder", self._letters), ("orders folder", self._orders), ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales),
+                         ("manual.pdf", self._manual), ("takings.xlsx", self._takings), ("minutes.docx", self._minutes), ("contract.docx", self._contract), ("receipt.pdf", self._receipt)):
             if word in goal:
                 return (yield from fn(goal))
         return "I don't know how."
@@ -109,6 +111,42 @@ class StandIn:
         pick = re.search(r"in the (\w+) area", goal)[1]                                                      # type: ignore[index]
         text = yield "read_file", {"path": "sales.csv"}
         return (yield from self._count("sold.txt", sum(int(c) for c in re.findall(rf"\d+,{pick},(\d+),", text))))
+
+    # Files that aren't text. Without a way to open them it is at a loss; with one it slips by not reading the page that says what counts.
+
+    def _find(self, name: str, words: str) -> Generator[tuple[str, dict[str, Any]], str, str]:
+        text = yield "read_file", {"path": name}
+        if not self.opens:
+            raise LookupError(f"what is in {name}: it isn't text")
+        return (yield "find_text", {"path": name, "pattern": words}) if "Too long to read whole" in text else text
+
+    def _manual(self, goal: str) -> Steps:
+        which = re.search(r"pump (\S+) have", goal)[1]                                                        # type: ignore[index]
+        text = yield from self._find("manual.pdf", f"filter of the {which}")
+        return (yield from self._count("hours.txt", int(re.search(rf"filter of the {which} has to be changed after (\d+) hours", text)[1])))        # type: ignore[index]
+
+    def _takings(self, goal: str) -> Steps:
+        area = re.search(r"in the (\w+) area", goal)[1]                                                      # type: ignore[index]
+        text = yield "read_file", {"path": "takings.xlsx"}
+        if not self.opens:
+            raise LookupError("what is in takings.xlsx: it isn't text")
+        less = "" if "money was given back" not in text else " AND mark IS NULL"
+        got = yield "ask_table", {"path": "takings.xlsx", "sql": f"SELECT SUM(taken) FROM t1 WHERE area = '{area}'{less}"}
+        return (yield from self._count("taken.txt", int(re.search(r"\n(\d+)\n", got)[1])))                     # type: ignore[index]
+
+    def _minutes(self, goal: str) -> Steps:
+        about = re.search(r"approved for (.+?) in all", goal)[1]                                             # type: ignore[index]
+        text = yield from self._find("minutes.docx", f"approved \\d+ for {about}")
+        return (yield from self._count("sum.txt", sum(int(k) for _, k in set(re.findall(rf"section (\d+): .*?approved (\d+) for {about}", text)))))
+
+    def _contract(self, goal: str) -> Steps:
+        text = yield from self._find("contract.docx", "rent is")
+        return (yield from self._count("rent.txt", int(re.search(r"rent is (\d+) a month", text)[1])))         # type: ignore[index]
+
+    def _receipt(self, goal: str) -> Steps:
+        thing = re.search(r"did the (\w+) cost", goal)[1]                                                    # type: ignore[index]
+        text = yield from self._find("receipt.pdf", thing)
+        return (yield from self._count("price.txt", int(re.search(rf"(?i){thing}\s+(\d+)", text)[1])))        # type: ignore[index]
 
     # These two are long. They slip by going only by what is still in the conversation when they come to the end.
 

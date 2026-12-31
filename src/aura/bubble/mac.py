@@ -39,9 +39,38 @@ class AuraPanel(AppKit.NSPanel):
         return bool(objc.super(AuraPanel, self).performKeyEquivalent_(e))
 
 
+def _files(info: Any) -> list[str]:
+    """The files somebody drags: their places, which a page itself is never told."""
+    urls = info.draggingPasteboard().readObjectsForClasses_options_([NSURL], {AppKit.NSPasteboardURLReadingFileURLsOnlyKey: True}) or []
+    return [str(u.path()) for u in urls if u.isFileURL()]
+
+
 class AuraWeb(WebKit.WKWebView):
+    stage = None
+    full = False
+
     def acceptsFirstMouse_(self, e: Any) -> bool:
         return True
+
+    def draggingEntered_(self, info: Any) -> int:
+        return AppKit.NSDragOperationCopy if _files(info) else objc.super(AuraWeb, self).draggingEntered_(info)
+
+    def draggingUpdated_(self, info: Any) -> int:
+        return AppKit.NSDragOperationCopy if _files(info) else objc.super(AuraWeb, self).draggingUpdated_(info)
+
+    def prepareForDragOperation_(self, info: Any) -> bool:
+        return True if _files(info) else bool(objc.super(AuraWeb, self).prepareForDragOperation_(info))
+
+    def performDragOperation_(self, info: Any) -> bool:
+        paths = _files(info)
+        if paths and self.stage is not None:
+            self.stage.dropped(paths, self.full)
+            return True
+        return bool(objc.super(AuraWeb, self).performDragOperation_(info))
+
+    def concludeDragOperation_(self, info: Any) -> None:
+        if not _files(info):
+            objc.super(AuraWeb, self).concludeDragOperation_(info)
 
 
 class AuraBridge(NSObject):
@@ -126,13 +155,14 @@ class MacStage(Stage):
         cfg.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.nonPersistentDataStore())
         cfg.userContentController().addScriptMessageHandler_name_(self.bridge, "shell")
         self.web = AuraWeb.alloc().initWithFrame_configuration_(p.contentView().bounds(), cfg)
+        self.web.stage = self
         self.web.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
         self.web.setValue_forKey_(False, "drawsBackground")
         p.setContentView_(self.web)
         self._through = True
         self._want_keys = 0.0
         self.full: Any = None                        # the full window, while it is open
-        app.pick_folder = self.pick_folder
+        app.pick_folder, app.pick_files = self.pick_folder, self.pick_files
         if app.aura.desktop is not None and hasattr(app.aura.desktop.sys, "ax"):
             app.aura.desktop.sys.without = os.getpid()       # pictures leave the bubble out
 
@@ -213,6 +243,7 @@ class MacStage(Stage):
             cfg.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.nonPersistentDataStore())
             cfg.userContentController().addScriptMessageHandler_name_(self.bridge, "shell")
             web = AuraWeb.alloc().initWithFrame_configuration_(((0, 0), (1120, 760)), cfg)
+            web.stage, web.full = self, True
             web.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
             web.setValue_forKey_(False, "drawsBackground")
             w.setContentView_(web)
@@ -236,22 +267,33 @@ class MacStage(Stage):
         AppKit.NSApp.deactivate()
         self.panel.orderFrontRegardless()
 
+    def js_in(self, code: str, full: bool) -> None:
+        self.on_main(lambda: (self.full_web if full else self.web).evaluateJavaScript_completionHandler_(code, None), wait=False)
+
     def pick_folder(self) -> str:
+        return next(iter(self._choose(folder=True)), "")
+
+    def pick_files(self) -> list[str]:
+        return self._choose(folder=False)
+
+    def _choose(self, folder: bool) -> list[str]:
         got: list[str] = []
 
         def ask() -> None:
             p = AppKit.NSOpenPanel.openPanel()
             p.setCanChooseDirectories_(True)
-            p.setCanChooseFiles_(False)
-            p.setCanCreateDirectories_(True)
-            p.setPrompt_("Use this folder")
-            p.setMessage_("Pick the folder Aura may work in")
+            p.setCanChooseFiles_(not folder)
+            p.setAllowsMultipleSelection_(not folder)
+            p.setCanCreateDirectories_(folder)
+            p.setPrompt_("Use this folder" if folder else "Give to Aura")
+            p.setMessage_("Pick the folder Aura may work in" if folder else "Pick what Aura should look at: files, or a folder")
+            p.setLevel_(AppKit.NSStatusWindowLevel + 1)      # over the bubble's card
             AppKit.NSApp.activateIgnoringOtherApps_(True)
-            if p.runModal() == AppKit.NSModalResponseOK and p.URL() is not None:
-                got.append(str(p.URL().path()))
+            if p.runModal() == AppKit.NSModalResponseOK:
+                got.extend(str(u.path()) for u in p.URLs())
         self.on_main(ask, wait=False, done=(done := threading.Event()))
         done.wait(600)
-        return got[0] if got else ""
+        return got
 
     # -- where things are --------------------------------------------------------------------------------
 

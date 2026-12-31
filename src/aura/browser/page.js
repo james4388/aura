@@ -14,12 +14,13 @@
   const styleOf = (el) => (el.ownerDocument.defaultView || window).getComputedStyle(el);
 
   const visible = (el) => {
+    if (styleOf(el).display === 'contents') return true;      // it has no box of its own: what is in it says for itself
     if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
       // custom checkboxes and file pickers hide the real input behind a drawn one
       if (!(tag(el) === 'input' && /^(checkbox|radio|file)$/.test(el.type) && el.closest('label'))) return false;
     }
     const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 || styleOf(el).display === 'contents' || [...el.children].some((c) => c.getBoundingClientRect().width > 0);
+    return r.width > 0 && r.height > 0 || [...el.children].some((c) => c.getBoundingClientRect().width > 0);
   };
 
   const INPUT = { checkbox: 'checkbox', radio: 'radio', range: 'slider', button: 'button', submit: 'button', reset: 'button', image: 'button', file: 'file', number: 'textbox', search: 'textbox' };

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import threading
+from pathlib import Path
 from typing import Any, Callable
 
 from .config import Config
@@ -109,7 +110,7 @@ class Aura:
     def tools_for(self, run: Run) -> dict[str, Tool]:
         """The tools a run gets. Fixed for the whole run, so the conversation's start never changes."""
         from .tools import browse, desk
-        tools = [*files.TOOLS, *shell.TOOLS, *plain.TASK_TOOLS, *plain.PERSON_TOOLS, *plain.WEB_TOOLS]
+        tools = [*(files.TOOLS if "open-files" not in run.without else files.OLD_TOOLS), *shell.TOOLS, *plain.TASK_TOOLS, *plain.PERSON_TOOLS, *plain.WEB_TOOLS]
         tools += plain.SKILL_TOOLS if run.depth == 0 else plain.SKILL_TOOLS[:1]
         if run.depth < MAX_DEPTH:
             tools += plain.AGENT_TOOLS
@@ -132,7 +133,7 @@ class Aura:
     def do(self, goal: str, **kw: Any) -> Outcome:
         return self.new_run(goal, **kw).execute()
 
-    def resume(self, run_id: str, say: str = "") -> Run:
+    def resume(self, run_id: str, say: str = "", files: list[Path] | None = None) -> Run:
         row = self.store.get_run(run_id)
         if row is None:
             raise KeyError(f"there is no run {run_id}")
@@ -143,7 +144,7 @@ class Aura:
                 run.last_added = []
                 self.store.add_task(clip(" ".join(say.split()), 120), None, run_id, helper="")
                 say += "\n\n(Your task list. The last line is this new request.)\n" + task_lines(self.store.tasks(run_id))
-            run.say(say)
+            run.say(say, files)
             from .models import Turn
             run._add(Turn("user", run._messages()))
         self.store.set_run(run_id, status="running")

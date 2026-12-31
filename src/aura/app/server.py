@@ -11,14 +11,16 @@ from __future__ import annotations
 import http.server
 import json
 import queue
+import re
 import secrets
 import threading
 import time
 import uuid
 import webbrowser
 from importlib import resources
+from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from ..agent import Aura
 from ..config import Config
@@ -110,6 +112,13 @@ def slim(row: dict[str, Any]) -> dict[str, Any]:
     return keep
 
 
+MOST_GIVEN = 300_000_000
+
+
+def about(p: Path) -> dict[str, Any]:
+    return {"path": str(p), "name": p.name or str(p), "size": 0 if p.is_dir() else p.stat().st_size}
+
+
 class App:
     def __init__(self, cfg: Config, **kw: Any) -> None:
         self.window = Window()
@@ -119,9 +128,37 @@ class App:
         self.secret = secrets.token_urlsafe(24)
         self.live: dict[str, Any] = {}
         self.pick_folder: Callable[[], str] | None = None      # asks the person for a folder; the program's own window can, a page in a browser can't
+        self.pick_files: Callable[[], list[str]] | None = None
         self.testing: dict[str, Any] = {}            # the lessons being tried now
         self._lab: Any = None
         self.idle: Callable[[], None] = lambda: None     # what to do once no job is at work: the bubble takes its outline away
+
+    @staticmethod
+    def handed(paths: Any) -> list[Path]:
+        """The files a person handed over with a job. They were picked or dropped by hand, so the job may read them wherever they are."""
+        out = []
+        for p in (Path(str(x)) for x in paths or []):
+            if not p.is_absolute() or not p.exists():
+                raise ValueError(f"{p.name} isn't there any more.")
+            out.append(p.resolve())
+        return out
+
+    def keep(self, name: str, size: int, body: Any) -> dict[str, Any]:
+        """A file from a page that can't say where it is, like a browser or a pasted picture: a copy goes into Aura's folder."""
+        if size > MOST_GIVEN:
+            raise ValueError(f"That file is over {MOST_GIVEN // 1_000_000} MB. Say where it is instead, and I'll open it there.")
+        name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip(". ")[-120:] or "file"
+        folder = self.aura.cfg.workspace / "Given to Aura"
+        folder.mkdir(parents=True, exist_ok=True)
+        p, n = folder / name, 2
+        while p.exists():
+            p, n = folder / f"{Path(name).stem} {n}{Path(name).suffix}", n + 1
+        with p.open("xb") as f:
+            left = size
+            while left > 0 and (data := body.read(min(left, 1 << 20))):
+                f.write(data)
+                left -= len(data)
+        return about(p)
 
     def _listen(self, run_id: str, row: dict[str, Any]) -> None:
         if self.now.see(self._run(run_id), run_id, row):
@@ -238,18 +275,27 @@ class App:
     def do(self, what: str, d: dict[str, Any]) -> dict[str, Any]:
         run = self.live.get(str(d.get("run", "")))
         if what == "run":
-            goal = str(d.get("goal", "")).strip()
+            files = self.handed(d.get("files"))
+            goal = str(d.get("goal", "")).strip() or ("Tell me what is in " + ("this file." if len(files) == 1 else "these files.") if files else "")
             if not goal:
                 return {"error": "Say what to do first."}
             if self.testing.get("on"):
                 return {"error": "I'm trying out lessons. Stop that first, or wait for it."}
             self.aura.model("main")                  # a missing model or key shows at once
-            return {"run": self.start(self.aura.new_run(goal, background=bool(d.get("background"))))}
+            new = self.aura.new_run(goal, background=bool(d.get("background")))
+            new.given += files
+            return {"run": self.start(new)}
         if what == "say":
+            files = self.handed(d.get("files"))
+            text = str(d.get("text", "")).strip() or ("Look at " + ("this file too." if len(files) == 1 else "these files too.") if files else "")
+            if not text:
+                return {"error": "Say what to do first."}
             if run:
-                run.say(str(d["text"]))
+                run.say(text, files)
                 return {"run": run.id}
-            return {"run": self.start(self.aura.resume(str(d["run"]), str(d["text"])))}
+            return {"run": self.start(self.aura.resume(str(d["run"]), text, files))}
+        if what == "pick_files":
+            return {"files": [about(Path(p)) for p in (self.pick_files() if self.pick_files else [])]}
         if what == "stop":
             if run:
                 run.stop()
@@ -362,6 +408,15 @@ def handler(app: App) -> type[http.server.BaseHTTPRequestHandler]:
 
         def do_POST(self) -> None:
             size = int(self.headers.get("Content-Length") or 0)
+            if self.path == "/api/give":
+                if not self._ok():
+                    self.close_connection = True
+                    return self._json({"error": "no"}, 403)
+                try:
+                    return self._json(app.keep(unquote(self.headers.get("X-Name") or "file"), size, self.rfile))
+                except (ValueError, OSError) as e:
+                    self.close_connection = True
+                    return self._json({"error": str(e)}, 400)
             body = self.rfile.read(min(size, 2_000_000))
             if not self._ok():
                 return self._json({"error": "no"}, 403)

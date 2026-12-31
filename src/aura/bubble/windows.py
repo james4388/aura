@@ -42,6 +42,8 @@ class _Full:
     def heard(self, m: dict[str, Any]) -> None:
         if m.get("do") == "typed":
             self._stage.typed = time.monotonic()
+        elif m.get("do") == "dropped":
+            self._stage.dropped(self._stage.places(m["names"]), full=True)
 
 
 class WindowsStage(Stage):
@@ -68,12 +70,14 @@ class WindowsStage(Stage):
             u.SetProcessDPIAware()
         ctypes.WinDLL("shell32").SetCurrentProcessExplicitAppUserModelID("Aura")      # an own place in the taskbar, not Python's
         self.webview = webview
+        from webview.dom import _dnd_state
+        _dnd_state["num_listeners"] = 1              # so that it keeps where dropped files are
         self.hwnd, self.before = 0, 0
         self._through: bool | None = None
         self._order = -1
         self.full: Any = None                        # the full window, while it is open
         self.full_hwnd, self._full_through = 0, False
-        app.pick_folder = self.pick_folder
+        app.pick_folder, app.pick_files = self.pick_folder, self.pick_files
         self.box = self._screen(self.u.MonitorFromPoint(wintypes.POINT(0, 0), 1))
         self.win = webview.create_window("Aura · bubble", url, js_api=_Heard(self), frameless=True, transparent=True, on_top=True, focus=False, easy_drag=False,
                                          resizable=True, shadow=False, x=0, y=0, width=800, height=600, background_color="#000000")
@@ -173,6 +177,25 @@ class WindowsStage(Stage):
     def pick_folder(self) -> str:
         got = (self.full or self.win).create_file_dialog(self.webview.FileDialog.FOLDER)
         return str(got[0]) if got else ""
+
+    def pick_files(self) -> list[str]:
+        return [str(p) for p in (self.full or self.win).create_file_dialog(self.webview.FileDialog.OPEN, allow_multiple=True) or []]
+
+    def places(self, names: list[str]) -> list[str]:
+        from webview.dom import _dnd_state
+        out: list[str] = []
+        for _ in range(40):                          # the page's word and WebView2's list of places come one after the other
+            for x in [x for x in _dnd_state["paths"] if x[0] in names]:
+                _dnd_state["paths"].remove(x)
+                out.append(x[1])
+            if len(out) >= len(names):
+                break
+            time.sleep(0.05)
+        _dnd_state["paths"].clear()
+        return out
+
+    def js_in(self, code: str, full: bool) -> None:
+        (self.full if full else self.win).run_js(code)
 
     def on_main(self, fn: Callable[[], Any], wait: bool = True) -> None:
         fn()                                         # Windows takes these from any thread

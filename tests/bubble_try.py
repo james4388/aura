@@ -219,6 +219,7 @@ def person(app, hands):
     stage.value("document.querySelector('[data-do=shut]')?.click()")
     time.sleep(0.5)
     full_window(hands, aura)
+    files_dropped()
     # another job, stopped with Escape twice
     if state()["open"]:
         hands.click(*spot('[data-do=shut]'))
@@ -260,6 +261,38 @@ def person(app, hands):
     time.sleep(1)
     s = state()
     check("it can be dragged, and goes to the nearest edge", abs(s["pos"]["y"] - (y - stage.origin()[1]) / stage.origin()[2]) > 100, s["pos"])
+
+
+def files_dropped():
+    """A file dropped on the bubble opens its card, with the file above the box."""
+    f = OUT / "a bill.txt"
+    f.write_text("61")
+    if MAC:
+        import AppKit
+        from Foundation import NSURL, NSObject
+
+        class Drag(NSObject):
+            def draggingPasteboard(self):
+                return board
+        board = AppKit.NSPasteboard.pasteboardWithName_("aura-try-drop")
+        board.clearContents()
+        board.writeObjects_([NSURL.fileURLWithPath_(str(f))])
+        took = []
+        stage.on_main(lambda: took.append((stage.web.draggingEntered_(Drag.alloc().init()), stage.web.performDragOperation_(Drag.alloc().init()))))
+        check("a file can be dropped on the bubble", took == [(1, True)], took)
+    else:
+        from webview.dom import _dnd_state
+        _dnd_state["paths"].append((f.name, str(f)))
+        stage.heard({"do": "dropped", "names": [f.name]})
+    try:
+        until(lambda: "a bill.txt" in (stage.value("document.querySelector('.given')?.innerText||''") or ""), 6)
+        time.sleep(0.6)
+        picture("8d-file-dropped")
+        check("a dropped file shows above the box", state()["open"], state())
+    except TimeoutError as e:
+        check("a dropped file shows above the box", False, e)
+    stage.value("document.querySelector('[data-do=ungive]')?.click()")
+    time.sleep(0.3)
 
 
 def full_spot(hands, css):

@@ -321,7 +321,7 @@ def test_a_big_folder_is_cut_to_what_changed_last(tmp_path):
     assert t.startswith("sub/\nf21.txt") and "f59.txt" in t and "f20.txt" not in t and "21 more" in t and "hidden" not in t
 
 
-@pytest.mark.parametrize("change", ["look-around", "keep-room", pytest.param("stale-refs", marks=WEB), pytest.param("follow-leads", marks=WEB), pytest.param("fill-forms", marks=WEB), pytest.param("same-answer", marks=WEB)])
+@pytest.mark.parametrize("change", ["look-around", "keep-room", "open-files", pytest.param("stale-refs", marks=WEB), pytest.param("follow-leads", marks=WEB), pytest.param("fill-forms", marks=WEB), pytest.param("same-answer", marks=WEB)])
 def test_the_tools_alone_do_the_jobs_kept_apart(make, change):
     lab = Lab(make(browser={"path": chrome_path()}), limit=0)
     jobs, _ = lab.fitting(f"change:{change}")
@@ -351,6 +351,13 @@ def test_long_jobs_are_tried_with_and_without_making_room(make):
     assert status == "kept" and not t.losses and t.wins >= 7, why
     rows = [json.loads(r["data"]) for r in a.store.all("SELECT data FROM lab_runs WHERE side='without'")]
     assert rows and all(r["fresh_starts"] for r in rows)          # the old way they really ran out of room, and lost what they needed
+
+
+def test_opening_files_is_tried_with_and_without(make):
+    a = make()
+    lab = Lab(a, lambda j, s, k: StandIn(f"{j.name}/{s}", luck=0), model_name="stand-in", standin=True, limit=0, workers=3)
+    status, why, t = lab.test("change:open-files", max_pairs=16, seed=1)
+    assert status == "kept" and not t.losses and t.wins >= 7, why
 
 
 @WEB

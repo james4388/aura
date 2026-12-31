@@ -122,11 +122,27 @@ class Stage:
                 self.open_full()
         elif what == "full":
             self.open_full()
+        elif what == "dropped":
+            self.dropped(self.places(m["names"]))
         elif what == "quit":
             self.close()
 
     def take_keys(self) -> None:
         pass
+
+    def places(self, names: list[str]) -> list[str]:
+        """Where the files are that were just dropped, on systems that say it apart from the drop."""
+        return []
+
+    def dropped(self, paths: list[str], full: bool = False) -> None:
+        """Files were dropped on the bubble, its card or the full window: they show above the box to write in, and go with the next job."""
+        from ..app.server import about
+        files = [about(Path(p)) for p in paths if Path(p).exists()]
+        if files:
+            self.js_in(f"window.given({json.dumps(files)})", True) if full else self.tell("files", files=files)
+
+    def js_in(self, code: str, full: bool) -> None:
+        self.js(code)
 
     def open_full(self) -> None:
         """The full window: the program's own one where the system has it."""

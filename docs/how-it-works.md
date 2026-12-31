@@ -24,6 +24,14 @@ What you said is never left to a summary. The job in your words, what you added 
 
 **Models** (`models/`). Three connections: Claude's own, OpenAI's Responses API, and the chat format nearly everything else speaks. Models that can't call tools get them as plain text.
 
+## Files people give it
+
+Files can be hostile, so none is opened inside Aura itself. `reader.py` is a small program of its own that may read that one file, write nothing and reach nothing, with limits on time and memory. On a Mac and on Linux it runs behind the same wall as commands. On Windows it runs at the "low" level, which can change none of your files, in a job that may start no other program (`low.py`); there the internet isn't shut off. Macros, scripts and links in a file are never run, a zip is only read into memory, and hidden text on a web page is left out.
+
+How much the model gets goes by what it can hold (`tools/document.py`): about a seventh of that at a time. A file that fits is given whole. Of one that doesn't, the model gets its kind, its headings or how its pages start, and a sample. Then `find_text` says on which page or in which row something stands, `read_file` brings single pages, sections or rows, and `ask_table` runs one SQLite query, reading only, over all rows of a table. Text from a file is marked as information from outside, never as an instruction.
+
+What was opened stays in memory while Aura runs, so looking again costs no time. A file dropped on the bubble may be read where it is, without a question. A page in a browser can't tell where a file is, so there a copy goes into "Given to Aura" in Aura's folder.
+
 ## The bubble
 
 `aura bubble` is one see-through page over the whole screen (`bubble/page.html`), served by the same small server as the full window and locked with the same secret. The page says where it is solid, and everywhere else the mouse goes through to the program below. On a Mac it is a panel that never becomes the program in front (`bubble/mac.py`), on Windows a window that doesn't take the focus by itself (`bubble/windows.py`).

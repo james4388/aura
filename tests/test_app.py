@@ -223,3 +223,40 @@ def test_closing_waits_until_what_a_job_did_is_written_down(tmp_path):
     a.close()
     from aura.store import Store
     assert Store(tmp_path / "h" / "aura.db").get_run(rid)["status"] == "stopped"
+
+
+def test_files_dropped_pasted_and_picked(tmp_path, browse):
+    """What a person hands over shows above the box, goes with the job, and is read without a question."""
+    from aura.lab import papers
+    ws, out = tmp_path / "w", tmp_path / "Downloads"
+    out.mkdir()
+    (out / "bill.docx").write_bytes(papers.docx(["Pay 61 by Friday."]))
+    model = FakeModel(lambda turns: call("read_file", path=str(out / "bill.docx")), "61 by Friday.", "Seen.")
+    a = App(Config(home=tmp_path / "h", workspace=ws, browser={"enabled": False}, check=False, learn=False), models={"main": model}, desktop=None)
+    a.pick_folder, a.pick_files = lambda: "", lambda: [str(out / "bill.docx")]
+    srv = start(a)
+    h = browse
+    try:
+        h.page.goto(f"http://127.0.0.1:{srv.server_port}/#{a.secret}")
+        h.has("What should I do?")
+        h.tap("Attach a file")
+        h.has("bill.docx")
+        drop = """(()=>{const d=new DataTransfer();d.items.add(new File(['a,b\\n1,2'],'../my:list.csv'));d.items.add(new File(['x'],'no.txt'));dispatchEvent(new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}))})()"""
+        h.js(drop)
+        h.has("no.txt")
+        (tmp_path / "chips.jpg").write_bytes(h.page.picture().data)
+        h.js("[...document.querySelectorAll('.given span')].find(x=>x.innerText.includes('no.txt')).querySelector('button').click()")
+        h.type("What should Aura do", "What do I owe?")
+        h.page.press("Enter")
+        h.has("61 by Friday.")
+        assert (ws / "Given to Aura" / "_my_list.csv").read_text() == "a,b\n1,2"
+        row = a.aura.store.one("SELECT * FROM runs")
+        from aura.trace import Trace
+        rows = Trace(tmp_path / "h" / "runs" / row["id"]).rows()
+        told = next(r for r in rows if r["kind"] == "turn")["text"]
+        assert str(out / "bill.docx") in told and "my_list.csv" in told and "no.txt" not in told
+        assert [r["ok"] for r in rows if r["kind"] == "tool"] == [True]
+        assert not h.js("document.querySelectorAll('.given span').length")
+    finally:
+        a.close()
+        srv.shutdown()

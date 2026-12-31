@@ -43,7 +43,7 @@ def _risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
 def _run(run: "Run", argv: str | list[str], place: Path, seconds: int, internet: bool, sandbox: str) -> Any:
     """In a throwaway sandbox only that folder can change; otherwise every folder this run was given."""
     mine = run.may_write()
-    return run.sandbox.run(argv, place, timeout=min(seconds, 1800), network=internet, stop=run.stop_event, write=[place] if sandbox else mine, read=mine if sandbox else None)
+    return run.sandbox.run(argv, place, timeout=min(seconds, 1800), network=internet, stop=run.stop_event, write=[place] if sandbox else mine, read=[*(mine if sandbox else []), *run.given])
 
 
 def run_command(run: "Run", command: str, seconds: int = 120, internet: bool = False, sandbox: str = "") -> str:

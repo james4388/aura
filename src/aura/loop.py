@@ -80,6 +80,18 @@ def folder_note(folder: Path, most: int = 40) -> str:
     return "\n".join(p.name[:120] + ("/" if d else "") for p, _, d in show) + (f"\n(and {len(there) - most} more that changed longer ago)" if len(there) > most else "\n(That is all there is in it.)" if there else "")
 
 
+def given_note(files: list[Path]) -> str:
+    """The files the person handed over, by name and size. What is in them, the model looks up itself."""
+    rows = []
+    for p in files[:50]:
+        try:
+            size = p.stat().st_size
+            rows.append(f"- {p}" + (" (a folder)" if p.is_dir() else f" ({size / 1_000_000:.1f} MB)" if size >= 1_000_000 else f" ({max(1, size // 1000)} KB)"))
+        except OSError:
+            rows.append(f"- {p} (it isn't there any more)")
+    return "The person gave you " + ("this file" if len(files) == 1 else "these files") + ", which you may read:\n" + "\n".join(rows)
+
+
 class Run:
     def __init__(self, aura: "Aura", goal: str, *, run_id: str = "", parent: "Run | None" = None, name: str = "",
                  model: Model | None = None, folder: Path | None = None, knowledge: Knowledge | None = None, background: bool = False) -> None:
@@ -112,6 +124,7 @@ class Run:
         self.touched: list[Path] = []
         self.used_skills: set[str] = set()
         self.read_outside = False
+        self.given: list[Path] = self.root.given if self.root is not self else []      # files the person handed over with the job: these it may read wherever they are
         self.refs = Refs()
         self.acted = False
         self.tags: set[str] = set()
@@ -194,8 +207,11 @@ class Run:
         while self.root.paused.is_set() and not self.stop_event.wait(0.1):
             pass
 
-    def say(self, text: str) -> None:
-        """A message from the person while the run is going."""
+    def say(self, text: str, files: list[Path] | None = None) -> None:
+        """A message from the person while the run is going, maybe with files."""
+        if files:
+            self.given += [p for p in files if p not in self.given]
+            text += "\n\n" + given_note(files)
         self.inbox.put(text)
 
     # ---- sub-agents ------------------------------------------------------------------------------
@@ -339,7 +355,7 @@ class Run:
         resumed = bool(self.turns)
         if not resumed:
             self.store.start_run(self.id, self.goal, self.model.name, self.parent.id if self.parent else None, [])
-            self.trace.add("start", goal=self.goal, model=self.model.name, folder=str(self.folder), parent=self.parent.id if self.parent else None, background=self.background)
+            self.trace.add("start", goal=self.goal, model=self.model.name, folder=str(self.folder), parent=self.parent.id if self.parent else None, background=self.background, given=[str(p) for p in self.given] if self.root is self else [])
         self._system = system_prompt(self)
         if not resumed:
             self._remember_start()
@@ -445,7 +461,7 @@ class Run:
     _before: dict[str, tuple[int, int]] | None = None
 
     def _opening(self) -> str:
-        parts = [self.goal, f"(Started {time.strftime('%A, %B %d, %Y, %H:%M')}.)"]
+        parts = [self.goal, *([given_note(self.given)] if self.given and self.root is self else []), f"(Started {time.strftime('%A, %B %d, %Y, %H:%M')}.)"]
         if "look-around" not in self.without and (there := folder_note(self.folder)):
             parts.append("In your folder now:\n" + self.outside("your folder", there))
         hints = self.aura.hints(self)
@@ -552,7 +568,7 @@ class Run:
             except queue.Empty:
                 break
         for m in said:
-            self.trace.add("said", text=m)
+            self.trace.add("said", text=m, **({"given": [str(p) for p in self.given]} if self.given else {}))
         return "The person says: " + "\n".join(said) if said else ""
 
     # ---- acting --------------------------------------------------------------------------------------
@@ -723,6 +739,7 @@ class Run:
         rows = self.trace.rows()
         self.steps = sum(1 for r in rows if r["kind"] == "think")
         self.background = next((bool(r.get("background")) for r in rows if r["kind"] == "start"), False)
+        self.given += [Path(p) for r in rows if r["kind"] in ("start", "said") for p in r.get("given") or [] if Path(p) not in self.given]
         self.refs.next = 1 + max((int(n) for t in self.turns for r in t.results for n in re.findall(r"\[e(\d+)\]", r.text)), default=0)      # don't use a number again
         for r in rows:
             if r["kind"] in ("think", "model_call") and r.get("usage"):

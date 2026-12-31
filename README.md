@@ -58,6 +58,12 @@ On a Mac there is also a script that needs nothing set up first: `bash scripts/a
 
 The bubble isn't in the pictures Aura takes, Aura's own clicks go through it, and what Aura types never lands in it, so it can't answer its own questions. Only one job at a time has the mouse, the keyboard and your apps. Helpers read web pages, work with files and run commands in the background.
 
+### Files
+
+Drop a file on the bubble or the window, paste a picture, or press the paperclip. Or say where it is. Aura opens PDF, Word, Excel, CSV, slides, books (EPUB), web pages, saved mail with what is attached, zip files, and photos such as an iPhone's. Pages that were scanned it looks at as pictures, and a model that can't see gets the words that your Mac or Windows reads from them. Sound, video and the old .ppt can't be opened yet.
+
+A small file is read whole. Of a big one the model first gets an overview, then searches in it and reads the pages, sections or rows it needs, so a long file never fills up a job. Sums over a big table are worked out over all its rows, not read by the model. Your file is never changed by reading it.
+
 ### The full window
 
 The arrows on the bubble's card open it. It has the jobs of today and before, each with its checklist, every step, the files it made and what it cost. There you also:

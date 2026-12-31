@@ -10,8 +10,10 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .. import opened
 from ..gate import DELETE, READ_OUTSIDE, WRITE_OUTSIDE, inside
 from ..models import Image
+from . import document
 from .base import SKIP, Out, Tool, ToolError, b, clip, i, rel, s
 
 if TYPE_CHECKING:
@@ -20,14 +22,27 @@ if TYPE_CHECKING:
 PICTURES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 
 
+#: How a file starts that has two bytes for each letter, as some Windows programs write them.
+WIDE = (b"\xff\xfe", b"\xfe\xff")
+#: A web page is text to a job that writes one, so it is shown as it is written; its parts are there when asked for.
+HTML = {".html", ".htm", ".xhtml"}
+ARCHIVES = {".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz"}
+
+
 def resolve(run: "Run", path: str) -> Path:
     p = Path(path).expanduser()
     return (p if p.is_absolute() else run.folder / p).resolve()
 
 
+def place(run: "Run", path: str) -> tuple[Path, str]:
+    """The file, and the way inside it when it is a file in a zip or an attachment of a mail."""
+    p = resolve(run, path)
+    return (p, "") if "open-files" in run.without else opened.split(p)
+
+
 def _read_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
-    p = resolve(run, a.get("path", "."))
-    return f"Read {p}", set() if inside(p, run.may_read()) else {READ_OUTSIDE}, ""
+    p = place(run, a.get("path", "."))[0]
+    return f"Read {resolve(run, a.get('path', '.'))}", set() if inside(p, [*run.may_read(), *run.given]) else {READ_OUTSIDE}, ""
 
 
 def _write_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
@@ -39,27 +54,41 @@ def _write_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
     return f"Write {p}", risks, clip(str(text), 1500)
 
 
-def read_file(run: "Run", path: str, start: int = 1, lines: int = 400) -> Out | str:
-    p = resolve(run, path)
+def read_file(run: "Run", path: str, start: int = 1, lines: int = 400, part: str = "") -> Out | str:
+    p, rest = place(run, path)
     if p.is_dir():
         return list_files(run, path)
     if not p.exists():
         near = sorted((x.name for x in p.parent.iterdir()), key=lambda n: -_alike(n, p.name))[:5] if p.parent.is_dir() else []
         raise ToolError(f"there is no file {path}." + (f" In that folder: {', '.join(near)}" if near else ""))
     run.seen_files[p] = p.stat().st_mtime_ns
+    whole = "open-files" not in run.without
+    if whole and (rest or opened.is_document(p) and p.suffix.lower() not in HTML or part and p.suffix.lower() in {*HTML, ".csv", ".tsv"} or p.suffix.lower() in {".csv", ".tsv"} and p.stat().st_size > document.budget(run)):
+        return document.read(run, path, p, rest, part, start, lines)
     if p.suffix.lower() in PICTURES:
         return Out(f"{path} ({p.stat().st_size:,} bytes)", [Image(p.read_bytes(), PICTURES[p.suffix.lower()])])
     raw = p.read_bytes()
-    if b"\0" in raw[:4000]:
+    if b"\0" in raw[:4000] and raw[:2] not in WIDE:
         return f"{path} is not text ({len(raw):,} bytes). Use a command or a script to open it."
-    all_lines = raw.decode("utf-8", errors="replace").splitlines()
-    part = all_lines[max(0, start - 1): max(0, start - 1) + lines]
-    more = len(all_lines) - (start - 1) - len(part)
-    if not part:
+    all_lines = _text(raw).splitlines()
+    got = all_lines[max(0, start - 1): max(0, start - 1) + lines]
+    if whole:                                        # as much as this model has room for, in whole lines
+        size, most = 0, min(40_000, document.budget(run))
+        for n, x in enumerate(got):
+            size += min(len(x), 2000) + 1
+            if size > most and n:
+                got = got[:n]
+                break
+    more = len(all_lines) - (start - 1) - len(got)
+    if not got:
         return "(empty file)" if not all_lines else f"[There is nothing from line {start} on. The file has {len(all_lines)} lines]"
     # just what is in the file: line numbers in front were taken for part of the data
-    told = f"[Lines {start} to {start + len(part) - 1} of {len(all_lines)}" + (f"; read on with start={start + len(part)}]" if more > 0 else "]") if more > 0 or start > 1 else ""
-    return clip("\n".join(x[:2000] for x in part), 40_000) + (f"\n{told}" if told else "")
+    told = f"[Lines {start} to {start + len(got) - 1} of {len(all_lines)}" + (f"; read on with start={start + len(got)}]" if more > 0 else "]") if more > 0 or start > 1 else ""
+    return clip("\n".join(x[:2000] for x in got), 40_000) + (f"\n{told}" if told else "")
+
+
+def _text(raw: bytes) -> str:
+    return raw.decode("utf-16" if raw[:2] in WIDE else "utf-8", errors="replace")
 
 
 def _alike(a: str, b_: str) -> int:
@@ -128,10 +157,27 @@ def find_text(run: "Run", pattern: str, path: str = ".", match: str = "") -> str
         rx = re.compile(pattern, re.I)
     except re.error as e:
         raise ToolError(f"that pattern isn't a valid regular expression: {e}") from None
-    p, rows = resolve(run, path), []
+    (p, rest), rows = place(run, path), []
+    docs, notes, spent = "open-files" not in run.without, [], time.monotonic()
+    if docs and (rest or p.is_file() and (opened.is_document(p) and p.suffix.lower() not in HTML)):
+        rows, note = document.find(run, p, rest, rx)
+        return "\n".join(x for x in ([run.outside(path, "\n".join(rows))] if rows else ["No matches."]) + [note] if x)
     files = [p] if p.is_file() else (Path(r) / f for r, ds, fs in os.walk(p) if not _prune(ds) for f in sorted(fs))
     for f in files:
         if match and not fnmatch.fnmatch(f.name, match):
+            continue
+        if docs and f.suffix.lower() in opened.DOCUMENTS - HTML - ARCHIVES:
+            if time.monotonic() - spent > 40:
+                notes.append(rel(f, run.folder))
+                continue
+            try:
+                got, note = document.find(run, f, "", rx, 10)
+            except ToolError:
+                continue
+            rows += got
+            notes += [note] if note.startswith("[" + rel(f, run.folder)) else []
+            if len(rows) >= 200:
+                break
             continue
         try:
             if f.stat().st_size > 5_000_000:
@@ -139,14 +185,16 @@ def find_text(run: "Run", pattern: str, path: str = ".", match: str = "") -> str
             raw = f.read_bytes()
         except OSError:
             continue
-        if b"\0" in raw[:2000]:
+        if b"\0" in raw[:2000] and raw[:2] not in WIDE:
             continue
-        for n, line in enumerate(raw.decode("utf-8", errors="replace").splitlines(), 1):
+        for n, line in enumerate(_text(raw).splitlines(), 1):
             if rx.search(line):
                 rows.append(f"{rel(f, run.folder)}:{n}: {line.strip()[:300]}")
                 if len(rows) >= 200:
                     return "\n".join(rows) + "\n[stopped at 200 matches; narrow the search]"
-    return "\n".join(rows) or "No matches."
+    late = [n for n in notes if not n.startswith("[")]
+    more = [n for n in notes if n.startswith("[")] + ([f"[There was no time to search {', '.join(late[:10])}{' and more' if len(late) > 10 else ''}. Search them one at a time.]"] if late else [])
+    return "\n".join([*rows, *more]) if rows else "\n".join(["No matches.", *more])
 
 
 def _prune(dirs: list[str]) -> bool:
@@ -193,9 +241,14 @@ def _delete_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
 
 
 TOOLS = [
-    Tool("read_file", "Read a text file, or look at a picture. Lines are numbered.",
-         {"path": s("File, relative to your folder or absolute"), "start": i("First line, default 1"), "lines": i("How many, default 400")},
+    Tool("read_file", "Open a file: text, PDF, Word, Excel, slides, picture, saved mail, zip and more. A big one gives an overview first; then ask for the part you need.",
+         {"path": s("File, relative to your folder or absolute. A file in a zip or mail: all.zip/inside.pdf"), "part": s("Of a document: page, slide or section, like 12 or 12-15, or a sheet's name"),
+          "start": i("First line or row, default 1"), "lines": i("How many, default 400")},
          read_file, ["path"], reads=True, risk=_read_risk),
+    Tool("ask_table", "Work something out over all rows of a table (Excel, CSV). read_file shows its tables and columns first.",
+         {"path": s("File"), "sql": s("One SQLite SELECT, like SELECT region, SUM(num(amount)) FROM t1 WHERE void IS NULL GROUP BY region. t1 is the first sheet. num() makes a number of text like $1,200.50. "
+                                      "The column row is the row's number in the file"), "header": i("The row with the names of the columns, only if it was found wrong")},
+         document.ask_table, ["path", "sql"], reads=True, risk=_read_risk),
     Tool("write_file", "Make a file or replace one with new text.",
          {"path": s("File"), "text": s("The whole text"), "append": b("Add to the end instead")}, write_file, ["path", "text"], risk=_write_risk),
     Tool("edit_file", "Change part of a file you have read. `old` must match exactly.",
@@ -203,8 +256,12 @@ TOOLS = [
          edit_file, ["path", "old", "new"], risk=_write_risk),
     Tool("list_files", "List a folder.", {"path": s("Folder, default yours"), "match": s("Only names like *.csv"), "deep": b("Include folders inside it")},
          list_files, reads=True, risk=_read_risk),
-    Tool("find_text", "Search inside files with a regular expression.",
+    Tool("find_text", "Search inside files with a regular expression, documents too.",
          {"pattern": s("What to look for"), "path": s("File or folder"), "match": s("Only files like *.py")}, find_text, ["pattern"], reads=True, risk=_read_risk),
     Tool("move_file", "Move or rename a file or folder.", {"path": s("From"), "to": s("To")}, move_file, ["path", "to"], risk=_move_risk),
     Tool("delete_file", "Delete a file or folder (it goes to Aura's trash).", {"path": s("What to delete")}, delete_file, ["path"], risk=_delete_risk),
 ]
+#: Without documents, as they were before: for the lab, to see whether opening them helps.
+OLD_TOOLS = [Tool("read_file", "Read a text file, or look at a picture.",
+                  {"path": s("File, relative to your folder or absolute"), "start": i("First line, default 1"), "lines": i("How many, default 400")}, read_file, ["path"], reads=True, risk=_read_risk),
+             *(t for t in TOOLS if t.name not in ("read_file", "ask_table"))]
