@@ -7,6 +7,7 @@ import ctypes.util
 import os
 import signal
 import threading
+import time
 from typing import Any, Callable
 
 import AppKit
@@ -51,6 +52,10 @@ class AuraBridge(NSObject):
 
     def tick_(self, t: Any) -> None:
         self.stage.tick()
+
+    def applicationShouldHandleReopen_hasVisibleWindows_(self, app: Any, seen: bool) -> bool:
+        self.stage.open_full()                       # its icon was pressed again
+        return False
 
     def quit_(self, sender: Any) -> None:
         self.stage.close()
@@ -116,6 +121,7 @@ class MacStage(Stage):
                                  AppKit.NSWindowCollectionBehaviorStationary | AppKit.NSWindowCollectionBehaviorIgnoresCycle)
         self.bridge = AuraBridge.alloc().init()
         self.bridge.stage = self
+        a.setDelegate_(self.bridge)
         cfg = WebKit.WKWebViewConfiguration.alloc().init()
         cfg.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.nonPersistentDataStore())
         cfg.userContentController().addScriptMessageHandler_name_(self.bridge, "shell")
@@ -124,6 +130,7 @@ class MacStage(Stage):
         self.web.setValue_forKey_(False, "drawsBackground")
         p.setContentView_(self.web)
         self._through = True
+        self._want_keys = 0.0
         self.full: Any = None                        # the full window, while it is open
         app.pick_folder = self.pick_folder
         if app.aura.desktop is not None and hasattr(app.aura.desktop.sys, "ax"):
@@ -226,6 +233,7 @@ class MacStage(Stage):
     def full_closed(self) -> None:
         self.full = None
         AppKit.NSApp.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
+        AppKit.NSApp.deactivate()
         self.panel.orderFrontRegardless()
 
     def pick_folder(self) -> str:
@@ -294,7 +302,14 @@ class MacStage(Stage):
     def has_keys(self) -> bool:
         return bool(self.panel.isKeyWindow() or self.full is not None and self.full.isKeyWindow() and AppKit.NSApp.isActive())
 
-    def take_keys(self) -> None:
+    def tick(self) -> None:
+        super().tick()
+        if self.typing and time.monotonic() < self._want_keys and not self.panel.isKeyWindow():
+            self.take_keys(again=True)               # another program was just coming to the front
+
+    def take_keys(self, again: bool = False) -> None:
+        if not again:
+            self._want_keys = time.monotonic() + 1.5
         self.panel.makeKeyWindow()
         self.panel.makeFirstResponder_(self.web)
 

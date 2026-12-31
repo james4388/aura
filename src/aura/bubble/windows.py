@@ -66,6 +66,7 @@ class WindowsStage(Stage):
             u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
         except AttributeError:
             u.SetProcessDPIAware()
+        ctypes.WinDLL("shell32").SetCurrentProcessExplicitAppUserModelID("Aura")      # an own place in the taskbar, not Python's
         self.webview = webview
         self.hwnd, self.before = 0, 0
         self._through: bool | None = None
@@ -129,13 +130,29 @@ class WindowsStage(Stage):
             return
         if self.full is not None:
             return                                   # it is on its way
-        self.full = self.webview.create_window("Aura · window", self.full_url, js_api=_Full(self), width=1120, height=760, min_size=(560, 420), background_color="#f6f8f7", text_select=True)
+        w, k = self.box.work, self.scale()
+        width, height = (min(want, int((b - a) / k) - 24) for want, a, b in ((1120, w.left, w.right), (780, w.top, w.bottom)))
+        self.full = self.webview.create_window("Aura · window", self.full_url, js_api=_Full(self), width=width, height=height, x=int((w.left + (w.right - w.left - width * k) / 2) / k), y=int((w.top + (w.bottom - w.top - height * k) / 2) / k), min_size=(560, 420), background_color="#f6f8f7", text_select=True)
         self.full.events.shown += self._full_shown
         self.full.events.closed += self._full_closed
 
     def _full_shown(self) -> None:
         self.full_hwnd = int(self.full.native.Handle.ToInt64())
+        self._icon(self.full.native)
         self.u.SetForegroundWindow(self.full_hwnd)
+
+    def _icon(self, form: Any) -> None:
+        from System import Action
+        from System.Drawing import Icon
+
+        from ..install import _icon
+        f = self.app.aura.cfg.home / "aura.ico"
+        try:
+            if not f.exists():
+                _icon(f, "ICO")
+            form.BeginInvoke(Action(lambda: setattr(form, "Icon", Icon(str(f)))))
+        except Exception:  # noqa: BLE001 - only a picture hangs on it
+            pass
 
     def _full_closed(self) -> None:
         self.full, self.full_hwnd = None, 0
