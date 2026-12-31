@@ -3,7 +3,10 @@
     python tests/bubble_try.py FOLDER
 """
 
+import base64
+import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -172,11 +175,18 @@ def person(app, hands):
     else:
         check("the bubble isn't in what Aura sees", False, shot)
     check("the bubble isn't in Aura's list of windows", not [w for w in aura.windows() if "Aura" in w.title], [w.title for w in aura.windows()])
-    yes = spot('[data-do=yes]')
+    if not state()["open"]:
+        hands.click(*spot("#grab"))
+        time.sleep(0.6)
+    yes = spot('#card [data-do=yes]')
     aura.click(*yes)
     time.sleep(0.8)
     check("Aura can't press its own yes", bool(app.window.cards))
-    hands.click(*yes)
+    if not stage.value("!!document.querySelector('[data-do=yes]')?.offsetWidth") or not state()["open"]:
+        hands.click(*spot("#grab"))                  # the card stepped aside for Aura's press: the person opens it again
+        until(lambda: state()["open"], 5)
+        time.sleep(0.5)
+    hands.click(*spot('#card [data-do=yes]'))
     until(lambda: not app.window.cards, 5, "a person's yes didn't arrive")
     check("a person can press yes", True)
     until(lambda: not app.live, 60)
@@ -254,6 +264,13 @@ def main():
         else:
             check("got to the end", True)
         (OUT / "found.json").write_text(json.dumps(found, indent=1))
+        if os.environ.get("AURA_TRY_PRINT"):         # so they can be looked at where only the log can be read
+            from PIL import Image
+            for f in sorted(OUT.glob("*.png")):
+                im, buf = Image.open(f).convert("RGB"), io.BytesIO()
+                im.thumbnail((1400, 1400))
+                im.save(buf, "JPEG", quality=70)
+                print(f"PICTURE {f.stem} {base64.b64encode(buf.getvalue()).decode()}", flush=True)
         stage.close()
 
     real = shell.watch

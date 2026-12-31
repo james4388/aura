@@ -56,10 +56,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@v6
       - run: uv run --frozen pytest -q -s --tb=short tests/test_bubble_real.py
-        env: { AURA_TRY_DESKTOP: "1", AURA_TRY_PICTURES: "bubble-pictures" }
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with: { name: "bubble-${{ matrix.os }}", path: bubble-pictures, retention-days: 3 }
+        env: { AURA_TRY_DESKTOP: "1", AURA_TRY_PRINT: "1" }
   tests:
     if: ${{ !endsWith(github.ref_name, 'bubble') }}
     strategy:
