@@ -147,6 +147,8 @@ def serve(home: Path, take: Any, give: Any) -> None:
 
     def out(m: dict[str, Any]) -> None:
         data = json.dumps(m).encode()
+        if len(data) > MOST:                         # Chrome would close the program for it
+            raise OverflowError
         with lock:
             give.write(struct.pack("=I", len(data)) + data)
             give.flush()
@@ -167,10 +169,11 @@ def serve(home: Path, take: Any, give: Any) -> None:
                     continue
                 if m.get("method") == "SystemInfo.getProcessInfo":
                     ws.send(json.dumps({"id": m["id"], "result": {"processInfo": [{"type": "browser", "id": _browser()}]}}))
-                elif len(raw) > MOST:
-                    ws.send(json.dumps({"id": m["id"], "error": {"message": "that is too long to send to this Chrome"}}))
-                else:
+                    continue
+                try:
                     out(m)
+                except OverflowError:
+                    ws.send(json.dumps({"id": m["id"], "error": {"message": "that is too long to send to this Chrome"}}))
         except (ConnectionClosed, OSError, ValueError):
             pass
         finally:

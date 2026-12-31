@@ -201,7 +201,7 @@ class Browser:
         port_file = profile / "DevToolsActivePort"
         port_file.unlink(missing_ok=True)
         args = [find_chrome(self.set.get("path", "")), "--remote-debugging-port=0", f"--user-data-dir={profile}", "--no-first-run",
-                "--no-default-browser-check", "--disable-features=Translate", f"--window-size={VIEW[0]},{VIEW[1] + 90}", "--disable-session-crashed-bubble",
+                "--no-default-browser-check", "--disable-features=Translate,MediaRouter", f"--window-size={VIEW[0]},{VIEW[1] + 90}", "--disable-session-crashed-bubble",
                 *self.set.get("args", [])]
         if self.set.get("headless"):
             args += ["--headless=new", "--hide-scrollbars", "--disable-gpu"]

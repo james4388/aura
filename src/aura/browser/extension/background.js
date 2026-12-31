@@ -27,6 +27,9 @@ const ready = chrome.storage.session.get('group').then(async s => {
   }
 });
 
+const born = new Set();      // tabs that began in the group
+let worked = null;           // the tab Aura pressed or typed in last
+
 async function inside(tab) {
   if (group === null) return false;
   const t = await chrome.tabs.get(tab).catch(() => null);
@@ -63,7 +66,7 @@ async function joined(tab, opener) {
   if (mine.has(tab)) return;
   const x = {target: await targetOf(tab), on: false};
   if (mine.has(tab) || !await inside(tab)) return;
-  const from = opener && mine.get(opener);
+  const from = opener && mine.get(opener) || (born.has(tab) ? mine.get(worked) : undefined);
   if (from) x.opener = from.target; else x.given = true;
   mine.set(tab, x);
   say({method: 'Target.targetCreated', params: {targetInfo: info(tab, x)}});
@@ -115,6 +118,7 @@ async function obey(m) {
   if (!MAY.has(m.method)) throw new Error(m.method + ' isn’t something Aura may do here');
   if (m.method === 'Page.navigate' && !/^(https?:|about:blank$)/i.test(m.params?.url || '')) throw new Error('Aura only opens web pages here');
   if (!await inside(tab)) { await lose(tab, 'it left the group'); throw new Error('that tab isn’t in the Aura group any more'); }
+  if (m.method.startsWith('Input.')) worked = tab;
   return await chrome.debugger.sendCommand({tabId: tab}, m.method, m.params || {}) || {};
 }
 
@@ -135,9 +139,12 @@ chrome.debugger.onDetach.addListener((src, why) => {
 });
 
 const look = (id, opener) => turn(async () => { await ready; if (await inside(id)) await joined(id, opener); else await lose(id, 'it left the group'); });
-chrome.tabs.onCreated.addListener(t => look(t.id, t.openerTabId));
+chrome.tabs.onCreated.addListener(t => {
+  if (t.groupId === group && !/^chrome:/.test(t.pendingUrl || '')) born.add(t.id);      // a page in the group opened it; a new tab of the person's own starts empty
+  look(t.id, t.openerTabId);
+});
 chrome.tabs.onUpdated.addListener((id, what, t) => { if (what.groupId !== undefined) look(id, t.openerTabId); });
-chrome.tabs.onRemoved.addListener(id => lose(id, 'it was closed'));
+chrome.tabs.onRemoved.addListener(id => { born.delete(id); lose(id, 'it was closed'); });
 chrome.tabGroups.onRemoved.addListener(g => turn(async () => { await ready; if (g.id === group) { for (const id of [...mine.keys()]) if (!await inside(id)) await lose(id, 'the group was closed'); await remember(null); } }));
 
 // The button: this tab in, or out again.

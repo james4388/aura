@@ -135,6 +135,8 @@ def test_the_extension_holds_the_limit_whatever_aura_asks(theirs, site):  # noqa
         with pytest.raises(CDPError):
             c.call(m, p, on, timeout=5)
     assert c.call("Target.getTargets")["targetInfos"][0]["targetId"] == t and len(c.call("Target.getTargets")["targetInfos"]) == 1
+    with pytest.raises(CDPError, match="too long"):
+        c.call("Runtime.evaluate", {"expression": f"'{'é' * 400_000}'.length"}, s, timeout=5)
     assert c.call("Runtime.evaluate", {"expression": "1+1"}, s)["result"]["value"] == 2
     theirs.do("await chrome.tabs.ungroup((await chrome.tabs.query({groupId:group})).map(t=>t.id))")
     theirs.until(lambda: not theirs.tabs()[tab][2])
