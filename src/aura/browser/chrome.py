@@ -64,7 +64,7 @@ _CONTROL = re.compile(r'\[(e\d+)\] ([\w ]+ "[^"]*")')
 
 #: How long to wait for the person to press Allow in their Chrome.
 ALLOW = 120
-NOT_OPEN = ("Your Chrome isn't open for me yet. In Chrome, open chrome://inspect/#remote-debugging and switch on remote debugging. "
+NOT_OPEN = ("Your Chrome isn't open for me yet. In Chrome, open chrome://inspect/#remote-debugging and tick \"Allow remote debugging for this browser instance\". "
             "It needs Chrome 144 or newer, and a company can have it switched off. Shall I try again?")
 NOT_ALLOWED = "Chrome didn't let me in. When it asks whether to allow remote debugging, press Allow. Shall I try again?"
 
