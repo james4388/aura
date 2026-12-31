@@ -53,8 +53,34 @@ class AuraBridge(NSObject):
     def tick_(self, t: Any) -> None:
         self.stage.tick()
 
+    def quit_(self, sender: Any) -> None:
+        self.stage.close()
+
+    def windowWillClose_(self, n: Any) -> None:
+        self.stage.full_closed()
+
     def moved_(self, n: Any) -> None:
         self.stage.go_to(self.stage.screen)
+
+
+def _paper(look: Any) -> Any:
+    """The page's own background, light or dark, so that nothing flashes before it is drawn."""
+    dark = "Dark" in str(look.name())
+    r, g, b = (0x0c, 0x17, 0x16) if dark else (0xf6, 0xf8, 0xf7)
+    return AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(r / 255, g / 255, b / 255, 1)
+
+
+def _menu() -> Any:
+    """Just enough of a menu: hide, close, quit, and what every text box needs."""
+    bar = AppKit.NSMenu.alloc().init()
+    for name, rows in (("Aura", (("Hide Aura", "hide:", "h"), ("Close the window", "performClose:", "w"), ("Quit Aura", "quit:", "q"))),
+                       ("Edit", (("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")))):
+        top, m = AppKit.NSMenuItem.alloc().init(), AppKit.NSMenu.alloc().initWithTitle_(name)
+        for title, do, k in rows:
+            m.addItemWithTitle_action_keyEquivalent_(title, do, k)
+        top.setSubmenu_(m)
+        bar.addItem_(top)
+    return bar
 
 
 def _plain(x: Any) -> Any:
@@ -99,6 +125,8 @@ class MacStage(Stage):
         self.web.setValue_forKey_(False, "drawsBackground")
         p.setContentView_(self.web)
         self._through = True
+        self.full: Any = None                        # the full window, while it is open
+        app.pick_folder = self.pick_folder
         if app.aura.desktop is not None and hasattr(app.aura.desktop.sys, "ax"):
             app.aura.desktop.sys.without = os.getpid()       # pictures leave the bubble out
 
@@ -125,16 +153,18 @@ class MacStage(Stage):
 
     def _close(self) -> None:
         self.panel.orderOut_(None)
+        if self.full is not None:
+            self.full.orderOut_(None)
         AppKit.NSApp.stop_(None)
         # it only stops once another event comes by
         AppKit.NSApp.postEvent_atStart_(AppKit.NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
             AppKit.NSEventTypeApplicationDefined, (0, 0), 0, 0, 0, None, 0, 0, 0), True)
 
-    def on_main(self, fn: Callable[[], Any], wait: bool = True) -> None:
+    def on_main(self, fn: Callable[[], Any], wait: bool = True, done: threading.Event | None = None) -> None:
         if threading.current_thread() is threading.main_thread():
             fn()
             return
-        done = threading.Event()
+        done = done or threading.Event()
 
         def go() -> None:
             try:
@@ -148,14 +178,73 @@ class MacStage(Stage):
     def js(self, code: str) -> None:
         self.on_main(lambda: self.web.evaluateJavaScript_completionHandler_(code, None), wait=False)
 
-    def value(self, code: str) -> Any:
+    def value(self, code: str, full: bool = False) -> Any:
         done, got = threading.Event(), []
 
         def back(v: Any, e: Any) -> None:
             got.append(_plain(v))
             done.set()
-        self.on_main(lambda: self.web.evaluateJavaScript_completionHandler_(code, back), wait=False)
+        self.on_main(lambda: (self.full_web if full else self.web).evaluateJavaScript_completionHandler_(code, back), wait=False)
         return got[0] if done.wait(5) else None
+
+    # -- the full window ---------------------------------------------------------------------------------
+
+    def open_full(self) -> None:
+        self.on_main(self._open_full, wait=False)
+
+    def _open_full(self) -> None:
+        a = AppKit.NSApp
+        if self.full is None:
+            style = AppKit.NSWindowStyleMaskTitled | AppKit.NSWindowStyleMaskClosable | AppKit.NSWindowStyleMaskMiniaturizable | AppKit.NSWindowStyleMaskResizable | AppKit.NSWindowStyleMaskFullSizeContentView
+            w = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(((0, 0), (1120, 760)), style, AppKit.NSBackingStoreBuffered, False)
+            w.setReleasedWhenClosed_(False)
+            w.setMinSize_((560, 420))
+            w.setTitle_("Aura · window")             # Aura's hands stay off any window whose name starts like this
+            w.setTitleVisibility_(AppKit.NSWindowTitleHidden)
+            w.setTitlebarAppearsTransparent_(True)
+            w.setBackgroundColor_(AppKit.NSColor.colorWithName_dynamicProvider_(None, _paper))
+            cfg = WebKit.WKWebViewConfiguration.alloc().init()
+            cfg.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.nonPersistentDataStore())
+            cfg.userContentController().addScriptMessageHandler_name_(self.bridge, "shell")
+            web = AuraWeb.alloc().initWithFrame_configuration_(((0, 0), (1120, 760)), cfg)
+            web.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
+            web.setValue_forKey_(False, "drawsBackground")
+            w.setContentView_(web)
+            w.setDelegate_(self.bridge)
+            w.center()
+            w.setFrameAutosaveName_("AuraWindow")
+            self.full, self.full_web = w, web
+            web.loadRequest_(NSURLRequest.requestWithURL_(NSURL.URLWithString_(self.full_url)))
+        a.setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)       # with a window it is a program like any other, in the Dock and with a menu
+        if a.mainMenu() is None:
+            a.setMainMenu_(_menu())
+            for i in a.mainMenu().itemAtIndex_(0).submenu().itemArray():
+                if str(i.title()).startswith("Quit"):
+                    i.setTarget_(self.bridge)
+        self.full.makeKeyAndOrderFront_(None)
+        a.activateIgnoringOtherApps_(True)
+
+    def full_closed(self) -> None:
+        self.full = None
+        AppKit.NSApp.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
+        self.panel.orderFrontRegardless()
+
+    def pick_folder(self) -> str:
+        got: list[str] = []
+
+        def ask() -> None:
+            p = AppKit.NSOpenPanel.openPanel()
+            p.setCanChooseDirectories_(True)
+            p.setCanChooseFiles_(False)
+            p.setCanCreateDirectories_(True)
+            p.setPrompt_("Use this folder")
+            p.setMessage_("Pick the folder Aura may work in")
+            AppKit.NSApp.activateIgnoringOtherApps_(True)
+            if p.runModal() == AppKit.NSModalResponseOK and p.URL() is not None:
+                got.append(str(p.URL().path()))
+        self.on_main(ask, wait=False, done=(done := threading.Event()))
+        done.wait(600)
+        return got[0] if got else ""
 
     # -- where things are --------------------------------------------------------------------------------
 
@@ -193,6 +282,8 @@ class MacStage(Stage):
         if on != self._through:
             self._through = on
             self.panel.setIgnoresMouseEvents_(on)
+        if self.full is not None and bool(self._clear) != bool(self.full.ignoresMouseEvents()):
+            self.full.setIgnoresMouseEvents_(bool(self._clear))      # Aura's own clicks go through this window too
 
     def mouse(self) -> tuple[float, float, bool]:
         p = AppKit.NSEvent.mouseLocation()
@@ -202,7 +293,7 @@ class MacStage(Stage):
         return bool(Quartz.CGEventSourceKeyState(Quartz.kCGEventSourceStateHIDSystemState, 53))
 
     def has_keys(self) -> bool:
-        return bool(self.panel.isKeyWindow())
+        return bool(self.panel.isKeyWindow() or self.full is not None and self.full.isKeyWindow() and AppKit.NSApp.isActive())
 
     def take_keys(self) -> None:
         self.panel.makeKeyWindow()
@@ -213,6 +304,8 @@ class MacStage(Stage):
             self.typing = False
             self.panel.orderOut_(None)               # the only way a panel gives the keyboard back to the program behind it
             self.panel.orderFrontRegardless()
+        elif self.full is not None and self.full.isKeyWindow():
+            AppKit.NSApp.deactivate()
 
     # -- the window in use ---------------------------------------------------------------------------------------
 

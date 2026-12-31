@@ -52,8 +52,8 @@ class Stage:
         """Run a line in the page, from any thread."""
         raise NotImplementedError
 
-    def value(self, code: str) -> Any:
-        """What a line in the page comes to. Not for the main thread."""
+    def value(self, code: str, full: bool = False) -> Any:
+        """What a line in the page, or in the full window's, comes to. Not for the main thread."""
         raise NotImplementedError
 
     def on_main(self, fn: Callable[[], Any], wait: bool = True) -> None:
@@ -116,12 +116,25 @@ class Stage:
             self.place(first=True)
             self.ready.set()
         elif what == "full":
-            webbrowser.open(self.url.replace("/bubble#", "/#"))
+            self.open_full()
         elif what == "quit":
             self.close()
 
     def take_keys(self) -> None:
         pass
+
+    def open_full(self) -> None:
+        """The full window: the program's own one where the system has it."""
+        webbrowser.open(self.full_url)
+
+    @property
+    def full_url(self) -> str:
+        return self.url.replace("/bubble#", "/#")
+
+    @contextmanager
+    def unseen(self) -> Iterator[None]:
+        """Aura takes a picture of the screen: its own windows stay out of it."""
+        yield
 
     def place(self, first: bool = False) -> None:
         """Tell the page how much of the screen's edge is taken."""
@@ -198,7 +211,7 @@ class Stage:
         """Aura's own keys never land in the bubble. A person who is writing there is let finish."""
         with self._lock:
             end = time.monotonic() + 60
-            while self.typing and time.monotonic() - self.typed < 4 and time.monotonic() < end and not stop():
+            while (self.typing or self.has_keys()) and time.monotonic() - self.typed < 4 and time.monotonic() < end and not stop():
                 time.sleep(0.1)
             if self.has_keys():
                 self.on_main(self.give_keys_back)
@@ -255,6 +268,10 @@ class Watched:
         self._stage.aim(x, y)
         with self._stage.aside():
             self._sys.drag(x, y, to_x, to_y)
+
+    def grab(self, area: Any) -> Any:
+        with self._stage.unseen():
+            return self._sys.grab(area)
 
     def scroll(self, x: float, y: float, notches: int) -> None:
         with self._stage.aside():
@@ -321,8 +338,7 @@ def open_bubble(cfg: Any, app: "App | None" = None) -> int:
         stage.run()
     finally:
         stage.closed.set()
-        app.window.drop_all()
-        app.aura.close()
+        app.close()
         srv.shutdown()
     print("The bubble is closed.")
     return 0

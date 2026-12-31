@@ -25,8 +25,10 @@ from ..config import Config
 from ..gate import Approval, Decision
 from ..local_server import LocalServer
 from ..models import ModelError
+from ..tools.base import ToolError
 from ..trace import Trace
-from .now import Now, view
+from . import setup
+from .now import Now, steps, view
 
 
 class Window:
@@ -100,7 +102,7 @@ class Window:
 def slim(row: dict[str, Any]) -> dict[str, Any]:
     """A trace row without what the page doesn't show."""
     keep = {k: v for k, v in row.items() if k in ("n", "t", "kind", "text", "calls", "tool", "args", "ok", "result", "status", "answer", "steps", "goal", "name", "task", "lessons",
-                                                   "ids", "by", "error", "question", "denied", "note", "usage", "problems", "run", "state", "holder")}
+                                                   "ids", "by", "error", "question", "denied", "note", "usage", "problems", "run", "state", "holder", "seconds")}
     if "result" in keep:
         keep["result"] = keep["result"][:1500]
     if "args" in keep:
@@ -116,6 +118,9 @@ class App:
         self.aura = Aura(cfg, self.window, self._listen, **kw)
         self.secret = secrets.token_urlsafe(24)
         self.live: dict[str, Any] = {}
+        self.pick_folder: Callable[[], str] | None = None      # asks the person for a folder; the program's own window can, a page in a browser can't
+        self.testing: dict[str, Any] = {}            # the lessons being tried now
+        self._lab: Any = None
         self.idle: Callable[[], None] = lambda: None     # what to do once no job is at work: the bubble takes its outline away
 
     def _listen(self, run_id: str, row: dict[str, Any]) -> None:
@@ -151,10 +156,84 @@ class App:
             model = self.aura.cfg.model_name() if not self.aura._models else self.aura.model().name
         except ModelError as e:
             model = f"none ({e})"
-        return {"model": model, "live": list(self.live), "control": self.aura.control.state(), "background": [r.id for r in self.live.values() if r.background], "cards": list(self.window.cards.values()), "at": at,
+        return {"model": model, "live": list(self.live), "control": self.aura.control.state(), "background": [r.id for r in self.live.values() if r.background], "cards": self.cards(), "at": at,
                 "runs": st.all("SELECT id,goal,status,outcome,steps,cost,started FROM runs WHERE parent IS NULL ORDER BY started DESC LIMIT 40"),
                 "tasks": st.all("SELECT * FROM tasks ORDER BY id DESC LIMIT 100"), "lessons": [
-                    {k: x[k] for k in ("id", "situation", "advice", "status", "why")} for x in self.aura.lessons.all(model) if x["status"] != "dropped"]}
+                    {**{k: x[k] for k in ("id", "situation", "advice", "status", "why", "goal", "created")}, "used": st.one("SELECT count(*) n FROM uses WHERE lesson=?", (x["id"],))["n"]} for x in self.aura.lessons.all(model)],       # type: ignore[index]
+                "testing": self.testing, "setup": setup.view(self)}
+
+    def cards(self) -> list[dict[str, Any]]:
+        """The open questions, each with the job it belongs to: a helper's question is its job's."""
+        out = []
+        for c in list(self.window.cards.values()):
+            run = self._run(c["run"])
+            out.append({**c, "root": run.root_id if run is not None else c["run"]})
+        return out
+
+    def job(self, run_id: str) -> dict[str, Any]:
+        """Everything the window shows about one job."""
+        row = self.aura.store.get_run(run_id)
+        if row is None:
+            raise KeyError("there is no such job")
+        rows = Trace(self.aura.cfg.home / "runs" / row["id"]).rows()
+        j = next((x for x in view(self, [run_id])["jobs"]), {})
+        run = self.live.get(run_id)
+        spent = run.usage.cost if run else row["cost"] or 0
+        folder = next((r["folder"] for r in rows if r["kind"] == "start" and r.get("folder")), "")
+        ended = next((r["t"] for r in reversed(rows) if r["kind"] == "end"), None)
+        return {**j, "steps": steps(rows), "files": [] if run else setup.made(rows), "folder": folder, "started": row["started"], "seconds": round((ended or time.time()) - row["started"]) if row["started"] else 0,
+                "cost": spent, "count": run.steps if run else row["steps"] or 0, "model": row["model"], "note": row["note"] or "", "by": row["outcome_by"] or ""}
+
+    # -- trying lessons ----------------------------------------------------------------------------------
+
+    def test_lessons(self, sure: bool) -> dict[str, Any]:
+        """Try the lessons nobody has tried yet, on practice jobs, with and without each. Stops by itself after 25 minutes."""
+        from ..lab.run import Lab
+        if self.testing.get("on"):
+            return {}
+        if self.live:
+            raise ValueError("Wait until no job is at work: they would get in each other's way.")
+        lab = Lab(self.aura, limit=self.aura.cfg.max_cost or 5.0, say=lambda s: self._tested(line=" ".join(s.split())))
+        items = [x for x in self.aura.lessons.all(lab.model_name) if x["status"] in ("new", "unclear")]
+        if not items:
+            return {"nothing": True}
+        if max(getattr(self.aura.model("main"), "price", (0, 0))) > 0 and not sure:
+            return {"asks": f"This runs practice jobs on a paid model and can cost up to ${lab.limit:.2f}. Go on?"}
+        self._lab, self.testing = lab, {"on": True, "line": "Getting ready", "done": 0, "of": len(items)}
+        lab.until = time.monotonic() + 25 * 60
+
+        def go() -> None:
+            try:
+                for n, x in enumerate(items):
+                    if lab.stopping or not lab.time_for(60):
+                        break
+                    self._tested(lesson=x["id"], done=n)
+                    lab.test(f"lesson:{x['id']}")
+            except Exception as e:  # noqa: BLE001 - shown where the test was started
+                self._tested(error=str(e))
+            finally:
+                self.testing = {**self.testing, "on": False, "line": ""}
+                self._lab = None
+                self.window.push("changed")
+        threading.Thread(target=go, name="aura-lab", daemon=True).start()
+        return {}
+
+    def _tested(self, **d: Any) -> None:
+        self.testing = {**self.testing, **d}
+        self.window.nudge()
+
+    def close(self) -> None:
+        if self._lab:
+            self._lab.stop()
+        runs = list(self.live.values())
+        for r in runs:
+            r.stop()
+        self.window.drop_all()
+        end = time.monotonic() + 4                   # so that what they did is written down before the book is closed
+        while self.live and time.monotonic() < end:
+            self.window.drop_all()
+            time.sleep(0.05)
+        self.aura.close()
 
     def do(self, what: str, d: dict[str, Any]) -> dict[str, Any]:
         run = self.live.get(str(d.get("run", "")))
@@ -162,6 +241,8 @@ class App:
             goal = str(d.get("goal", "")).strip()
             if not goal:
                 return {"error": "Say what to do first."}
+            if self.testing.get("on"):
+                return {"error": "I'm trying out lessons. Stop that first, or wait for it."}
             self.aura.model("main")                  # a missing model or key shows at once
             return {"run": self.start(self.aura.new_run(goal, background=bool(d.get("background"))))}
         if what == "say":
@@ -192,11 +273,31 @@ class App:
             return {}
         if what == "drop_lesson":
             self.aura.lessons.drop(int(d["id"]))
+            self.window.push("changed")
+            return {}
+        if what == "change_lesson":                  # the person's own wording is a lesson of its own: it has to prove itself again
+            old = self.aura.lessons.get(int(d["id"]))
+            if old is None:
+                return {"error": "That lesson is gone."}
+            new = self.aura.lessons.change(old["id"], str(d["situation"]), str(d["advice"]))
+            if new is None:
+                return {"error": "I can't keep that as a lesson. It may be empty, or tell me to skip asking you."}
+            self.window.push("changed")
+            return {"id": new}
+        if what == "test_lessons":
+            return self.test_lessons(bool(d.get("sure")))
+        if what == "stop_test":
+            if self._lab:
+                self._lab.stop()
+            return {}
+        if what in ("open", "show"):
+            setup.open_file(str(d["path"]), Trace(self.aura.cfg.home / "runs" / self.aura.store.get_run(str(d["run"]))["id"]).rows(), what == "show")      # type: ignore[index]
             return {}
         if what == "task":
             self.aura.store.set_task(int(d["id"]), str(d["status"]))
             return {}
-        return {"error": "unknown"}
+        got = setup.do(self, what, d)
+        return {"error": "unknown"} if got is None else got
 
 
 def handler(app: App) -> type[http.server.BaseHTTPRequestHandler]:
@@ -241,6 +342,14 @@ def handler(app: App) -> type[http.server.BaseHTTPRequestHandler]:
             if u.path == "/api/bubble":
                 mark = app.window.wait(q.get("at", [""])[0], 20)
                 return self._json({**view(app), "mark": mark})
+            if u.path == "/api/window":
+                mark = app.window.wait(q.get("at", [""])[0], 20)
+                rid = q.get("run", [""])[0]
+                try:
+                    j = app.job(rid) if rid else None
+                except KeyError:
+                    j = None
+                return self._json({**app.state(), "job": j, "mark": mark})
             if u.path == "/api/events":
                 return self._json(app.window.since(int(q.get("since", ["0"])[0]), 20))
             if u.path == "/api/run":
@@ -258,8 +367,8 @@ def handler(app: App) -> type[http.server.BaseHTTPRequestHandler]:
                 return self._json({"error": "no"}, 403)
             try:
                 self._json(app.do(self.path.removeprefix("/api/"), json.loads(body or b"{}")))
-            except (ModelError, KeyError, ValueError) as e:
-                self._json({"error": str(e.args[0] if e.args else e)}, 400)
+            except (ModelError, KeyError, ValueError, ToolError) as e:
+                self._json({"error": str(e.args[0] if e.args else e), "kind": getattr(e, "kind", "")}, 400)
 
         def log_message(self, *a: Any) -> None:
             pass
@@ -286,7 +395,6 @@ def serve(cfg: Config, port: int = 0, open_it: bool = True) -> int:
     except KeyboardInterrupt:
         print("\nClosing...")
     finally:
-        app.window.drop_all()
-        app.aura.close()
+        app.close()
         srv.shutdown()
     return 0

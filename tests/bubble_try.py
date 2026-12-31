@@ -18,6 +18,7 @@ import traceback
 from pathlib import Path
 
 from helpers import FakeModel, call, last_results
+from PIL import Image
 
 from aura.app.server import App
 from aura.bubble import shell
@@ -117,7 +118,6 @@ def check(name, ok, more=""):
 
 def person(app, hands):
     """Everything here goes through the plain mouse and keyboard, as a person's would, except where it says Aura."""
-    from PIL import Image
     aura = app.aura.desktop.sys                      # Aura's own hands, which know of the bubble
     stage.ready.wait(30)
     time.sleep(1.5)
@@ -218,6 +218,7 @@ def person(app, hands):
     until(lambda: not app.live, 60)
     stage.value("document.querySelector('[data-do=shut]')?.click()")
     time.sleep(0.5)
+    full_window(hands, aura)
     # another job, stopped with Escape twice
     if state()["open"]:
         hands.click(*spot('[data-do=shut]'))
@@ -255,6 +256,70 @@ def person(app, hands):
     time.sleep(1)
     s = state()
     check("it can be dragged, and goes to the nearest edge", abs(s["pos"]["y"] - (y - stage.origin()[1]) / stage.origin()[2]) > 100, s["pos"])
+
+
+def full_spot(hands, css):
+    """Where something in the full window is on the screen."""
+    x, y, w, h = json.loads(stage.value(f"(()=>{{const r=document.querySelector({json.dumps(css)}).getBoundingClientRect();return JSON.stringify([r.left+r.width/2,r.top+r.height/2,innerWidth,innerHeight])}})()", True))
+    if MAC:
+        b = next(w.bounds for w in hands.windows() if w.title == "Aura · window")
+        return b.x + x, b.y + b.height - h + y
+    import ctypes
+    from ctypes import wintypes
+    p = wintypes.POINT(0, 0)
+    stage.u.ClientToScreen(wintypes.HWND(stage.full_hwnd), ctypes.byref(p))
+    k = stage.u.GetDpiForWindow(wintypes.HWND(stage.full_hwnd)) / 96
+    return p.x + x * k, p.y + y * k
+
+
+def full_window(hands, aura):
+    """The full window opens from the bubble, takes a job, and stays out of the way of Aura's own hands and eyes."""
+    if not state()["open"]:
+        hands.click(*spot("#grab"))
+        until(lambda: state()["open"], 5)
+        time.sleep(0.6)
+    hands.click(*spot("[data-do=full]"))
+    until(lambda: stage.full is not None and (MAC or stage.full_hwnd), 15, "no full window came")
+    until(lambda: stage.value("typeof S!='undefined'&&!!S&&!!document.querySelector('#text')", True), 20, "the full window's page didn't load")
+    time.sleep(1.2)
+    f = picture("8a-full-window")
+    check("the full window opens, and can be typed in", stage.has_keys(), [w.title for w in hands.windows()])
+    if state()["open"]:
+        stage.value("document.querySelector('[data-do=shut]')?.click()")
+        time.sleep(0.5)
+    check("the full window isn't in Aura's list of windows", not [w for w in aura.windows() if "Aura" in w.title], [w.title for w in aura.windows()])
+    seen, _ = aura.grab(None)
+    shown = Image.open(f)
+    paper = lambda im: sum(n for n, c in im.convert("RGB").resize((700, 440)).getcolors(1 << 24) if any(all(abs(p - q) < 5 for p, q in zip(c, tone)) for tone in ((246, 248, 247), (12, 23, 22))))      # noqa: E731
+    seen.convert("RGB").save(OUT / "8b-what-Aura-sees.png")
+    check("the full window isn't in what Aura sees", paper(shown) > 20_000 and paper(seen) < paper(shown) / 4, (paper(shown), paper(seen)))
+    at = full_spot(hands, "[data-do=settings]")
+    aura.click(*at)
+    time.sleep(0.8)
+    check("Aura's own click goes through the full window", stage.value("tab", True) == "job", stage.value("tab", True))
+    hands.click(*at)
+    try:
+        until(lambda: stage.value("tab", True) == "settings", 4)
+        check("a person's click works in the full window", True)
+    except TimeoutError:
+        hands.click(*at)                              # the first one may only have brought it to the front
+        time.sleep(1)
+        check("a person's click works in the full window", stage.value("tab", True) == "settings", stage.value("tab", True))
+    time.sleep(0.6)
+    picture("8c-settings")
+    hands.click(*full_spot(hands, "[data-do=new]"))
+    time.sleep(0.6)
+    hands.type("Look here")
+    time.sleep(0.5)
+    check("a person can write a job in the full window", stage.value("document.getElementById('text').value", True) == "Look here", stage.value("document.getElementById('text').value", True))
+    stage.value("document.getElementById('text').value=''", True)
+    if MAC:
+        hands.press(["cmd"], "w")
+    else:
+        hands.press(["alt"], "f4")
+    until(lambda: stage.full is None, 8, "the full window didn't close")
+    time.sleep(0.8)
+    check("the bubble stays when the full window closes", bool(state()), state())
 
 
 def press_escape(hands):
@@ -313,7 +378,6 @@ def main():
             check("got to the end", True)
         (OUT / "found.json").write_text(json.dumps(found, indent=1))
         if os.environ.get("AURA_TRY_PRINT"):         # so they can be looked at where only the log can be read
-            from PIL import Image
             for f in sorted(OUT.glob("*.png")):
                 im, buf = Image.open(f).convert("RGB"), io.BytesIO()
                 im.thumbnail((1400, 1400))

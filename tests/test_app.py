@@ -8,7 +8,9 @@ import urllib.request
 import pytest
 from helpers import FakeModel, call
 from test_browser import chrome_path
+from test_connect import server  # noqa: F401 - a made-up model server
 
+from aura.app import setup
 from aura.app.server import App, start
 from aura.config import Config
 from aura.tools.base import ToolError
@@ -44,48 +46,180 @@ def test_only_the_secret_gets_in(app):
     assert code == 200 and a.secret not in page and "Aura · " in page and ask(url + "/api/state", a.secret)[0] == 200
 
 
-@pytest.mark.skipif(not chrome_path(), reason="no Chrome here")
-def test_a_job_through_the_page(app, make, tmp_path):
-    a, url = app
+@pytest.fixture
+def browse(make):
+    """A page in a real browser, with a few hands for it."""
+    if not chrome_path():
+        pytest.skip("no Chrome here")
     b = make(browser={"path": chrome_path(), "headless": True, "allow_local": True})
     p = b.browser.page(b.new_run("drive the page"))
-    p.goto(f"{url}/#{a.secret}")
 
-    def ref(words):
-        return next(x for x in p.js("view", 20000)["lines"] if words in x and "[e" in x).split("[")[1].split("]")[0]
+    class Hands:
+        page = p
 
-    def until(words, wait=15):
-        end = time.monotonic() + wait
-        while not p.js("has", words):
-            if time.monotonic() > end:
-                pytest.fail(f"no {words!r} on the page:\n" + "\n".join(p.js("view", 20000)["lines"]) + f"\nwaiting: {a.window.cards}")
-            time.sleep(0.05)
+        def js(self, code):
+            r = p.cmd("Runtime.evaluate", {"expression": code, "awaitPromise": True, "returnByValue": True})
+            assert "exceptionDetails" not in r, (code, r["exceptionDetails"])
+            return r["result"].get("value")
 
-    def tap(words):
-        """The page redraws as the job goes on, so a button may move between looking and clicking."""
-        for _ in range(20):
-            try:
-                return p.click(ref(words))
-            except (StopIteration, ToolError):
-                time.sleep(0.1)
-        raise AssertionError((words, p.js("view", 20000)["lines"]))
+        def until(self, code, wait=15):
+            end = time.monotonic() + wait
+            while not (got := self.js(code)):
+                if time.monotonic() > end:
+                    pytest.fail(f"never true: {code}\n" + self.js("document.body.innerText"))
+                time.sleep(0.05)
+            return got
 
-    p.type(ref("What should Aura do"), "Write hi to a.txt")
-    p.press("Enter")
-    until("Save a skill called hello?")
+        def has(self, words, wait=15):
+            return self.until(f"document.body.innerText.includes({json.dumps(words)})", wait)
+
+        def ref(self, words):
+            return next(x for x in p.js("view", 20000)["lines"] if words in x and "[e" in x).split("[")[1].split("]")[0]
+
+        def tap(self, words):
+            """The page redraws as the job goes on, so a button may move between looking and clicking."""
+            for _ in range(20):
+                try:
+                    return p.click(self.ref(words))
+                except (StopIteration, ToolError):
+                    time.sleep(0.1)
+            raise AssertionError((words, p.js("view", 20000)["lines"]))
+
+        def type(self, words, text):
+            p.type(self.ref(words), text)
+    return Hands()
+
+
+def test_a_job_through_the_page(app, browse, tmp_path):
+    a, url = app
+    h = browse
+    h.page.goto(f"{url}/#{a.secret}")
+    h.type("What should Aura do", "Write hi to a.txt")
+    h.page.press("Enter")
+    h.has("Save a skill called hello?")
     # an answer from before the card came, arriving late, must not hide the card
-    p.cmd("Runtime.evaluate", {"awaitPromise": True, "expression": """(async () => { const real = api; let first = true;
-        api = async (path, body) => { const old = path === 'state' && first; first = false; const d = await real(path, body);
-            if (old) { await new Promise(r => setTimeout(r, 500)); d.cards = [] } return d };
-        await Promise.all([refresh(), refresh()]); api = real })()"""})
-    until("Save a skill called hello?", 0)
-    (tmp_path / "card.jpg").write_bytes(p.picture().data)
+    h.js("take({...S, at: S.at - 1, cards: []}, cur)")
+    assert h.js("document.body.innerText.includes('Save a skill called hello?')")
     assert not a.aura.skills.get("hello")
-    tap('"Yes"')
-    until("Wrote a.txt.")
+    h.tap('"Yes"')
+    h.has("Wrote a.txt.")
     assert (a.aura.cfg.workspace / "a.txt").read_text() == "hi"
-    until("Look")
-    (tmp_path / "page.jpg").write_bytes(p.picture().data)
-    tap("It was right")
-    until("Marked as right")
-    assert a.aura.store.one("SELECT * FROM runs")["outcome"] == "ok"
+    assert h.js("J.files.map(f => f.name).join()") == "a.txt" and h.js("document.querySelectorAll('ol.list li.done').length") == 2
+    h.tap("Every step")
+    h.has("Writing a.txt")
+    (tmp_path / "page.jpg").write_bytes(h.page.picture().data)
+    h.tap("something")
+    h.type("What was wrong?", "it should say hello")
+    h.tap('"Send"')
+    h.has("You said this is wrong: it should say hello")
+    row = a.aura.store.one("SELECT * FROM runs")
+    assert (row["outcome"], row["note"]) == ("bad", "it should say hello")
+
+
+def test_connecting_models_and_sharing_the_work(tmp_path, browse, server, monkeypatch):
+    """From nothing to two models with their own parts, all through the page."""
+    from test_connect import green
+    monkeypatch.delenv("AURA_MODEL", raising=False)
+    server.pages.update({"/api/tags": {"models": [{"name": "small", "size": 17e9}, {"name": "big", "size": 20e9}]}, "/api/ps": {"models": [{"name": "small", "context_length": 65536}, {"name": "big", "context_length": 65536}]},
+                         "/api/show": {"capabilities": ["completion", "tools"], "model_info": {"x.context_length": 262144}}, "/v1/chat/completions": green})
+    ws = tmp_path / "w"
+    a = App(Config(home=tmp_path / "h", workspace=ws, browser={"enabled": False}, sandbox="none"), desktop=None)
+    srv = start(a)
+    h = browse
+    try:
+        h.page.goto(f"http://127.0.0.1:{srv.server_port}/#{a.secret}")
+        h.has("Connect a model")
+        h.type("Address", server.url)
+        h.type('"Name"', "Home server")
+        h.tap('"Connect"')
+        h.has("Connected. 2 models")
+        h.tap("small")
+        h.tap("Start using Aura")
+        h.has("What should I do?")
+        assert a.aura.cfg.model_name() == "local-small" and a.aura.cfg.workspace == ws.resolve() and a.aura.model().name == "local-small"
+        h.tap("Settings")
+        h.tap("Connect a model")
+        h.type("Address", server.url)
+        h.tap('"Connect"')
+        h.has("Connected. 2 models")
+        h.tap('"big')
+        h.tap("Add this model")
+        h.until("!F && S.setup.models.length == 2")
+        assert a.aura.cfg.model_name() == "local-small"            # added, and nothing else changed
+        h.tap("Deep plan")
+        h.tap("See if they fit together")
+        h.has("They fit")
+        h.tap('"Save"')
+        h.until("S.setup.mode == 'deep'")
+        assert a.aura.cfg.roles == {"main": "local-small", "planner": "local-big", "checker": "local-big"} and a.aura.planner().name == "local-big"
+        h.tap("Remove big")
+        h.until("S.setup.models.length == 1")
+        assert a.aura.cfg.roles == {"main": "local-small"} and a.aura.planner() is None
+        more = tmp_path / "more"
+        more.mkdir()
+        h.tap("Allow another folder")
+        h.type("The whole path", str(more))
+        h.tap("Use it")
+        h.until("S.setup.folders.length == 1")
+        assert a.aura.cfg.folders == [more.resolve()]
+        h.js("document.querySelector('[data-k=learn]').click()")
+        h.until("S.setup.learn === false")
+        assert a.aura.cfg.learn is False
+    finally:
+        a.close()
+        srv.shutdown()
+
+
+def test_what_it_learned_can_be_changed_and_forgotten(app, browse):
+    a, url = app
+    n = a.aura.lessons.add("adding up a ledger", "leave out rows marked V", goal="Sum up March")
+    h = browse
+    h.page.goto(f"{url}/#{a.secret}")
+    h.tap("What it learned")
+    h.has("leave out rows marked V")
+    h.tap("Change it")
+    h.type("Do this", "leave out rows marked V or X")
+    h.tap("Keep my wording")
+    h.has("leave out rows marked V or X")
+    assert a.aura.lessons.get(n)["dropped"] == "you wrote it anew" and a.aura.lessons.status(n + 1, "fake") == "new"
+    h.tap("Forget it")
+    h.has("You removed it")
+    assert a.aura.lessons.get(n + 1)["dropped"]
+
+
+def test_only_a_jobs_own_files_open_and_never_a_program(tmp_path, monkeypatch):
+    w = tmp_path / "w"
+    w.mkdir()
+    for f in ("a.txt", "run.sh", "other.txt"):
+        (w / f).write_text("x")
+    rows = [{"kind": "start", "folder": str(w)}, *({"kind": "tool", "ok": True, "tool": "write_file", "args": {"path": f}} for f in ("a.txt", "run.sh", "gone.txt"))]
+    assert [(f["name"], f["opens"]) for f in setup.made(rows)] == [("a.txt", True), ("run.sh", False)]
+    ran = []
+    monkeypatch.setattr(setup.subprocess, "run", lambda c, **k: ran.append(c))
+    monkeypatch.setattr(setup.sys, "platform", "darwin")
+    a, sh = ((w / f).resolve() for f in ("a.txt", "run.sh"))
+    setup.open_file(str(a), rows, False)
+    setup.open_file(str(sh), rows, False)
+    assert ran == [["/usr/bin/open", str(a)], ["/usr/bin/open", "-R", str(sh)]]
+    for bad in (w / "other.txt", tmp_path / "x", "/etc/passwd"):
+        with pytest.raises(ValueError):
+            setup.open_file(str(bad), rows, False)
+
+
+def test_a_folder_that_is_everything_is_refused(app):
+    a, url = app
+    a.aura.cfg.home.mkdir(exist_ok=True)
+    (a.aura.cfg.home / "config.toml").write_text("")
+    from pathlib import Path
+    for bad in (str(Path.home()), Path.home().anchor, "/no/such/folder"):
+        assert ask(url + "/api/folder", a.secret, {"path": bad})[0] == 400
+
+
+def test_closing_waits_until_what_a_job_did_is_written_down(tmp_path):
+    a = App(Config(home=tmp_path / "h", workspace=tmp_path / "w", browser={"enabled": False}, sandbox="none", check=False, learn=False),
+            models={"main": FakeModel(lambda t: time.sleep(0.4) or call("list_files"), *[lambda t: time.sleep(0.2) or call("list_files")] * 50)}, desktop=None)
+    rid = a.do("run", {"goal": "Look around"})["run"]
+    time.sleep(0.2)
+    a.close()
+    from aura.store import Store
+    assert Store(tmp_path / "h" / "aura.db").get_run(rid)["status"] == "stopped"

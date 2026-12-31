@@ -39,6 +39,8 @@ def kind(tool: str) -> str:
 
 def named(run: Any, tool: str, ref: Any) -> str:
     """The name of the control behind a ref, as this run last saw it."""
+    if run is None:
+        return ""
     try:
         if tool.startswith("desktop_"):
             return f"“{clip(run.aura.desktop.seen[ref].name, 40)}”"
@@ -49,9 +51,9 @@ def named(run: Any, tool: str, ref: Any) -> str:
         return ""
 
 
-def sentence(run: Any, tool: str, a: dict[str, Any]) -> str:
-    """The step in everyday words."""
-    at = named(run, tool, a["ref"]) if a.get("ref") else ""
+def sentence(run: Any, tool: str, a: dict[str, Any], name: str = "") -> str:
+    """The step in everyday words. ``name``: what the control is called, where the record says so."""
+    at = _q(name) if name else named(run, tool, a["ref"]) if a.get("ref") else ""
     what = tool.split("_", 1)[-1]
     if tool in ("browser_open", "fetch_page"):
         return f"Opening {_site(a.get('url', ''))}"
@@ -87,6 +89,46 @@ def sentence(run: Any, tool: str, a: dict[str, Any]) -> str:
     return {"wait_agents": "Waiting for my helpers", "run_command": "Running a command", "run_python": "Running a small script", "run_script": "Doing it the way that worked before",
             "add_tasks": "Writing down the steps", "set_task": "Ticking off a step", "use_skill": f"Reading what I know about {a.get('name', 'this')}", "save_skill": "Saving how this is done",
             "new_sandbox": "Making a safe copy to try this in", "end_sandbox": "Clearing up the safe copy"}.get(tool, "Using " + tool.replace("_", " "))
+
+
+def steps(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A record as plain lines: one for each step, with the model's own words where it gave some, and same steps in a row as one."""
+    out: list[dict[str, Any]] = []
+    t0, said = next((r["t"] for r in rows if r["kind"] == "start"), 0), ""
+
+    def add(line: str, icon: str, r: dict[str, Any], **more: Any) -> None:
+        if out and out[-1]["line"] == line and out[-1]["kind"] == icon and not more:
+            out[-1].update(times=out[-1]["times"] + 1, at=round(r["t"] - t0), ok=r.get("ok", True))
+        else:
+            out.append({"n": r["n"], "line": line, "kind": icon, "at": round(r["t"] - t0), "ok": r.get("ok", True), "times": 1, **more})
+    for r in rows:
+        k = r["kind"]
+        if k == "think":
+            said = own_words(r.get("text") or "") if r.get("calls") else ""
+        elif k == "tool":
+            if r["tool"] not in ("add_tasks", "set_task", "ask_person", "start_agents"):
+                target = r.get("target") if isinstance(r.get("target"), dict) else {}
+                add(said or sentence(None, r["tool"], r.get("args") or {}, str(target.get("name") or "")), kind(r["tool"]), r, **({"no": True} if r.get("denied") else {}))
+            said = ""
+        elif k == "said":
+            add(r["text"], "you", r)
+        elif k == "question":
+            add(f"{r['question']} You said: {r['answer'] or 'nothing'}", "you", r)
+        elif k == "helper":
+            add(f"Started a helper: {clip(r['task'], 120)}", "helpers", r)
+        elif k == "check" and r.get("problems"):
+            add("Looked it over again and found: " + "; ".join(r["problems"]), "check", r)
+        elif k == "plan" and r.get("text"):
+            add("The bigger model stepped in" if r.get("stuck") else "The bigger model made a plan", "plan", r, more=r["text"])
+        elif k == "room":
+            add("Made room by putting older results away", "room", r)
+        elif k == "learned" and r.get("lessons"):
+            add("Something to remember, not proven yet: " + " ".join(f"when {x['when']}, {x['do']}" for x in r["lessons"]), "learned", r)
+        elif k == "lessons":
+            add(f"Used {len(r['ids'])} lesson{'s' if len(r['ids']) > 1 else ''} from earlier jobs", "learned", r)
+        elif k == "error":
+            add("Problem: " + (str(r["error"]).strip().splitlines() or [""])[-1], "error", {**r, "ok": False})
+    return out
 
 
 def own_words(text: str) -> str:
@@ -127,12 +169,12 @@ class Now:
             return True
 
 
-def view(app: "App") -> dict[str, Any]:
-    """Everything the bubble shows, in one piece."""
+def view(app: "App", only: list[str] | None = None) -> dict[str, Any]:
+    """Everything the bubble shows, in one piece, or the same for some jobs alone."""
     st, control = app.aura.store, app.aura.control.state()
-    cards = list(app.window.cards.values())
+    cards = app.cards()
     jobs = []
-    for rid in list(app.session)[-12:]:
+    for rid in only if only is not None else list(app.session)[-12:]:
         run, row = app.live.get(rid), st.get_run(rid)
         if row is None:
             continue

@@ -261,6 +261,7 @@ def _pick_local(a: argparse.Namespace) -> str:
 
 def _find_local(at: str, part: str, yes: bool) -> tuple[str, dict[str, Any]]:
     """The model on that server with this in its name, or the one the person picks, tried and ready for the settings."""
+    from .connect import warm
     from .models import local
     var, token = "AURA_LOCAL_TOKEN", ""
     try:
@@ -296,10 +297,10 @@ def _find_local(at: str, part: str, yes: bool) -> tuple[str, dict[str, Any]]:
     if token:
         d["key_env"] = var
     trial = build_model("local", d)
-    took = _warm(trial)
+    took = warm(trial)
     if took is None and d["tools"] == "native":
         d["tools"] = "text"
-        took = _warm(build_model("local", d))
+        took = warm(build_model("local", d))
     if took is None:
         raise ModelError(f"{m['name']} answered but didn't use a tool when asked to, so it can't do Aura's jobs", "bad_request")
     now = next((x for x in local.look(at, token)["models"] if x["name"] == m["name"]), m)
@@ -312,15 +313,6 @@ def _find_local(at: str, part: str, yes: bool) -> tuple[str, dict[str, Any]]:
     name = "local-" + m["name"].replace("/", "-")
     print(f"{m['name']} is ready: it used a tool when asked to, in {took:.0f} s." + (f" Context: {have:,} tokens." if have else ""))
     return name, d
-
-
-def _warm(model: Any) -> float | None:
-    """Ask for one tool call. None when the model doesn't make it."""
-    from .models import ToolSpec, Turn
-    t0 = time.monotonic()
-    tool = ToolSpec("report_color", "Report a color.", {"type": "object", "properties": {"color": {"type": "string"}}, "required": ["color"], "additionalProperties": False})
-    r = model.complete("You work only through your tools.", [Turn("user", "Call report_color with the color green.")], [tool])
-    return time.monotonic() - t0 if any(c.name == "report_color" and "green" in str(c.args).lower() for c in r.calls) else None
 
 
 def _pick_paid(name: str) -> str:

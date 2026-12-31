@@ -22,6 +22,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .planner import plan, step_in
 from .context import DOWN_TO, STILL_TOO_MUCH, Room, persons_words, put_away
 from .gate import Denied, Gate
 from .learn.lessons import Knowledge
@@ -126,6 +127,7 @@ class Run:
         self._new_tags: list[str] = []
         self._repeat: tuple[str, int] = ("", 0)
         self._fails = 0
+        self.helped, self.helped_at = 0, 0     # how often the planner stepped in, and at which step it last did
         self._system = ""
 
     def _uses(self, change: str) -> bool:
@@ -344,7 +346,8 @@ class Run:
             done = self.aura.try_script(self)
             if done is not None:
                 return done
-            self._add(Turn("user", self._opening()))
+            opening = self._opening()
+            self._add(Turn("user", "\n\n".join(x for x in (opening, plan(self, opening)) if x)))
         checks, cut, empty = 0, 0, 0
         while True:
             self._break()
@@ -360,7 +363,10 @@ class Run:
                 return "refused", "The model declined this job." + (f" It said: {reply.detail}" if reply.detail else "")
             self._add(reply.turn())
             if reply.stop == "tools":
-                self._add(self._act(reply.calls))
+                did = self._act(reply.calls)
+                if (advice := step_in(self)):
+                    did.text = "\n\n".join(x for x in (did.text, advice) if x)
+                self._add(did)
                 if self._fails >= 12 or self._repeat[1] >= 6:
                     return "stuck", f"I kept getting stuck on the same thing.\n\n{self._progress()}"
                 continue
