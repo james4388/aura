@@ -24,8 +24,6 @@ class Theirs:
     def __init__(self, d, home, url, *args):
         self.d, self.home = d, home
         ext = link.install(home, d)
-        (d / "Default").mkdir(parents=True)
-        (d / "Default" / "Preferences").write_text('{"extensions":{"ui":{"developer_mode":true}}}')      # as the person has it who added one by hand
         self.p = subprocess.Popen([FULL, "--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", f"--user-data-dir={d}", "--no-first-run", f"--load-extension={ext}",
                                    "--disable-features=DisableLoadExtensionCommandLineSwitch", *args, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.until(lambda: _port_of(str(d)))
@@ -33,6 +31,16 @@ class Theirs:
         self.until(lambda: self.worker())
         self.s = self.c.call("Target.attachToTarget", {"targetId": self.worker(), "flatten": True})["sessionId"]
         self.until(lambda: link.places(home))
+        self.developer_mode()
+
+    def developer_mode(self):
+        """The switch the person turned on when they added the extension: without it, Chrome keeps one like this off once it starts again."""
+        t = self.c.call("Target.createTarget", {"url": "chrome://extensions", "background": True})["targetId"]
+        s = self.c.call("Target.attachToTarget", {"targetId": t, "flatten": True})["sessionId"]
+        code = "new Promise(r=>chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true},()=>chrome.developerPrivate.getProfileConfiguration(x=>r(x.inDeveloperMode))))"
+        self.until(lambda: self.c.call("Runtime.evaluate", {"expression": "!!globalThis.chrome?.developerPrivate"}, s)["result"].get("value"))
+        assert self.c.call("Runtime.evaluate", {"expression": code, "awaitPromise": True, "returnByValue": True}, s)["result"].get("value") is True
+        self.c.call("Target.closeTarget", {"targetId": t})
 
     def until(self, what, secs=30):
         end = time.monotonic() + secs
