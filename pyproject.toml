@@ -42,7 +42,7 @@ dev = ["pytest>=8", "pytest-xdist>=3"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-"aura.browser" = ["*.js"]
+"aura.browser" = ["*.js", "extension/*"]
 "aura.app" = ["*.html", "*.png"]
 "aura.bubble" = ["*.html", "*.txt"]
 "aura.desktop" = ["data/*.json"]

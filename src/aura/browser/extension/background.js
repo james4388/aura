@@ -1,0 +1,177 @@
+// Aura in one group of tabs. The limit is held here, not in Aura: whatever Aura asks for, only a tab that is in the group
+// at that moment can be reached, and only with the commands below. A tab gets into the group when Aura opened it, when a page
+// in the group opened it, or when the person puts it there. When it leaves the group, Aura is let go of it at once.
+'use strict';
+
+const HOST = 'app.aura.chrome', NAME = 'Aura', COLOR = 'cyan';
+// What Aura may ask of a page. Nothing here reads cookies, saved passwords, other tabs or the browser's own settings.
+const MAY = new Set(['Page.enable', 'Page.navigate', 'Page.reload', 'Page.getFrameTree', 'Page.getLayoutMetrics', 'Page.captureScreenshot', 'Page.createIsolatedWorld', 'Page.getNavigationHistory',
+  'Page.navigateToHistoryEntry', 'Page.handleJavaScriptDialog', 'Page.bringToFront', 'Page.stopLoading', 'Inspector.enable', 'Runtime.enable', 'Runtime.disable', 'Runtime.evaluate', 'Runtime.compileScript',
+  'Runtime.callFunctionOn', 'Runtime.releaseObject', 'Network.enable', 'Network.disable', 'DOM.enable', 'DOM.getDocument', 'DOM.resolveNode', 'DOM.describeNode', 'DOM.setFileInputFiles', 'DOM.scrollIntoViewIfNeeded',
+  'DOM.getBoxModel', 'DOM.requestNode', 'DOMDebugger.getEventListeners', 'Emulation.setFocusEmulationEnabled', 'Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Input.insertText', 'Input.dispatchDragEvent',
+  'Input.setInterceptDrags']);
+
+let port = null;            // to Aura's helper program, which Chrome starts
+let group = null;           // the group's number, for as long as it exists
+let line = Promise.resolve();      // one thing at a time, where tabs come and go
+const turn = f => line = line.then(f, f);
+const mine = new Map();     // tab number -> {target, on, opener}
+
+const say = m => { try { port?.postMessage(m); } catch { /* it went away; onDisconnect says so */ } };
+const remember = g => { group = g; return chrome.storage.session.set({group: g}); };
+const ready = chrome.storage.session.get('group').then(async s => {
+  if (s.group && await chrome.tabGroups.get(s.group).catch(() => null)) group = s.group;
+  else {                                              // Chrome or the extension started again: the group that is still there from before
+    const old = (await chrome.tabGroups.query({title: NAME, color: COLOR}))[0];
+    if (old) await remember(old.id);
+  }
+});
+
+async function inside(tab) {
+  if (group === null) return false;
+  const t = await chrome.tabs.get(tab).catch(() => null);
+  return !!t && t.groupId === group;
+}
+
+async function put(tab, windowId) {
+  if (group !== null && !await chrome.tabGroups.get(group).catch(() => null)) await remember(null);
+  if (group === null) {
+    await remember(await chrome.tabs.group({tabIds: tab, createProperties: {windowId}}));
+    await chrome.tabGroups.update(group, {title: NAME, color: COLOR});
+  } else await chrome.tabs.group({tabIds: tab, groupId: group});
+}
+
+async function targetOf(tab) {
+  const t = (await chrome.debugger.getTargets()).find(x => x.tabId === tab && x.type === 'page');      // only its number is used
+  if (!t) throw new Error('that tab is gone');
+  return t.id;
+}
+
+const tabOf = target => { for (const [tab, x] of mine) if (x.target === target) return tab; throw new Error('that tab isn’t in the Aura group'); };
+const session = s => { const tab = Number(s.slice(1)); if (!mine.get(tab)?.on) throw new Error('that tab isn’t in the Aura group any more'); return tab; };
+const info = (tab, x) => ({targetId: x.target, type: 'page', title: '', url: '', attached: x.on, given: !!x.given, ...(x.opener ? {openerId: x.opener} : {})});
+
+async function lose(tab, why) {
+  const x = mine.get(tab);
+  if (!x) return;
+  mine.delete(tab);
+  if (x.on) await chrome.debugger.detach({tabId: tab}).catch(() => {});
+  say({method: 'Target.targetDestroyed', params: {targetId: x.target, why}});
+}
+
+async function joined(tab, opener) {
+  if (mine.has(tab)) return;
+  const x = {target: await targetOf(tab), on: false};
+  if (mine.has(tab) || !await inside(tab)) return;
+  const from = opener && mine.get(opener);
+  if (from) x.opener = from.target; else x.given = true;
+  mine.set(tab, x);
+  say({method: 'Target.targetCreated', params: {targetInfo: info(tab, x)}});
+}
+
+const BROWSER = {
+  'Browser.getVersion': () => ({product: 'Chrome/' + (navigator.userAgent.match(/Chrome\/([\d.]+)/)?.[1] || ''), extension: chrome.runtime.getManifest().version}),
+  'Target.setDiscoverTargets': async () => {
+    for (const t of group === null ? [] : await chrome.tabs.query({groupId: group})) {
+      if (mine.has(t.id)) say({method: 'Target.targetCreated', params: {targetInfo: info(t.id, mine.get(t.id))}}); else await joined(t.id);
+    }
+    return {};
+  },
+  'Target.getTargets': () => ({targetInfos: [...mine].map(([tab, x]) => info(tab, x))}),
+  'Target.createTarget': p => turn(async () => {
+    const at = group === null ? null : await chrome.tabGroups.get(group).catch(() => null);
+    const tab = await chrome.tabs.create({url: 'about:blank', active: !p.background, ...(at ? {windowId: at.windowId} : {})});
+    const x = {target: await targetOf(tab.id), on: false};
+    mine.set(tab.id, x);
+    await put(tab.id, tab.windowId);
+    return {targetId: x.target};
+  }),
+  'Target.attachToTarget': async p => {
+    const tab = tabOf(p.targetId), x = mine.get(tab);
+    if (!await inside(tab)) throw new Error('that tab isn’t in the Aura group');
+    if (!x.on) { await chrome.debugger.attach({tabId: tab}, '1.3'); x.on = true; }
+    return {sessionId: 't' + tab};
+  },
+  'Target.detachFromTarget': async p => {
+    const tab = session(p.sessionId);
+    mine.get(tab).on = false;
+    await chrome.debugger.detach({tabId: tab}).catch(() => {});
+    return {};
+  },
+  'Target.closeTarget': async p => { const tab = tabOf(p.targetId); if (!await inside(tab)) throw new Error('that tab isn’t in the Aura group'); await chrome.tabs.remove(tab); return {success: true}; },
+};
+
+async function obey(m) {
+  await ready;
+  if (!m.sessionId) {
+    const f = BROWSER[m.method];
+    if (!f) throw new Error(m.method + ' isn’t something Aura may do here');
+    return await f(m.params || {});
+  }
+  const tab = session(m.sessionId);
+  if (!MAY.has(m.method)) throw new Error(m.method + ' isn’t something Aura may do here');
+  if (m.method === 'Page.navigate' && !/^(https?:|about:blank$)/i.test(m.params?.url || '')) throw new Error('Aura only opens web pages here');
+  if (!await inside(tab)) { await lose(tab, 'it left the group'); throw new Error('that tab isn’t in the Aura group any more'); }
+  return await chrome.debugger.sendCommand({tabId: tab}, m.method, m.params || {}) || {};
+}
+
+chrome.debugger.onEvent.addListener((src, method, params) => {
+  const x = mine.get(src.tabId);
+  if (!x?.on || src.sessionId) return;
+  if (method === 'Inspector.targetCrashed') say({method: 'Target.targetCrashed', params: {targetId: x.target, status: 'crashed', errorCode: 0}});
+  say({method, params, sessionId: 't' + src.tabId});
+});
+// The person pressed Cancel in Chrome's bar, or Chrome itself let go.
+chrome.debugger.onDetach.addListener((src, why) => {
+  const x = mine.get(src.tabId);
+  if (!x?.on) return;
+  x.on = false;
+  mine.delete(src.tabId);
+  say({method: 'Target.targetDestroyed', params: {targetId: x.target, why}});
+  if (why === 'canceled_by_user') chrome.tabs.ungroup(src.tabId).catch(() => {});
+});
+
+const look = (id, opener) => turn(async () => { await ready; if (await inside(id)) await joined(id, opener); else await lose(id, 'it left the group'); });
+chrome.tabs.onCreated.addListener(t => look(t.id, t.openerTabId));
+chrome.tabs.onUpdated.addListener((id, what, t) => { if (what.groupId !== undefined) look(id, t.openerTabId); });
+chrome.tabs.onRemoved.addListener(id => lose(id, 'it was closed'));
+chrome.tabGroups.onRemoved.addListener(g => turn(async () => { await ready; if (g.id === group) { for (const id of [...mine.keys()]) if (!await inside(id)) await lose(id, 'the group was closed'); await remember(null); } }));
+
+// The button: this tab in, or out again.
+chrome.action.onClicked.addListener(t => turn(async () => {
+  await ready;
+  if (await inside(t.id)) await chrome.tabs.ungroup(t.id); else await put(t.id, t.windowId);
+}));
+
+function letGo() {
+  for (const [tab, x] of mine) if (x.on) { x.on = false; chrome.debugger.detach({tabId: tab}).catch(() => {}); }
+}
+
+function connect() {
+  if (port) return;
+  const p = port = chrome.runtime.connectNative(HOST);
+  p.onMessage.addListener(async m => {
+    if (m.method === 'Aura.gone') return letGo();                // Aura closed: nothing holds a tab any more
+    if (m.method === 'Aura.renew') return chrome.runtime.reload();
+    let a;
+    try { a = {id: m.id, result: await obey(m)}; } catch (e) {
+      let said = e?.message || String(e);
+      try { said = JSON.parse(said).message || said; } catch { /* plain words */ }
+      a = {id: m.id, error: {message: said}};
+    }
+    if (p === port) say(m.sessionId ? {...a, sessionId: m.sessionId} : a);
+  });
+  p.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError;
+    if (p === port) port = null;
+    letGo();
+    chrome.action.setBadgeText({text: '!'});
+  });
+  chrome.action.setBadgeText({text: ''});
+}
+
+chrome.runtime.onStartup.addListener(connect);
+chrome.runtime.onInstalled.addListener(connect);
+chrome.alarms.onAlarm.addListener(connect);
+chrome.alarms.create('aura', {periodInMinutes: 1});
+connect();

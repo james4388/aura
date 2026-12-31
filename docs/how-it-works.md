@@ -62,6 +62,16 @@ There Aura is a guest. It opens a window for its own tabs and works only in thos
 
 When a job ends, its page stays open, in either Chrome: a form may be half filled in, and the job may go on.
 
+### A group of tabs of its own
+
+`aura chrome`, or **Its own tab group there** in the settings, puts a small extension in a folder that the person drags onto `chrome://extensions` once. From then on Aura works in their Chrome in one colored group of tabs named Aura, with no switch to turn on and no question at each start. Without the extension, the way above stays as it is.
+
+**The extension holds the limit, not Aura.** It reaches a tab only while that tab is in the group, and it looks again before every single command. A tab is in the group when Aura opened it, when a page in the group opened it, or when the person put it there, by dragging it in or with the extension's button. Dragged out, or with the group closed, Chrome's connection to it is cut at once. Even then only a list of commands gets through: nothing for cookies, storage, saved passwords, downloads, other tabs or the browser itself, and no addresses but web pages. The extension asks for no right to read sites or the list of tabs. A tab the person gave is never closed. While Aura is connected, Chrome shows its bar about it, and Cancel on that bar ends it too.
+
+**Who can give it orders.** Chrome starts a small program (`browser/link.py`) for this extension and no other; the extension's number follows from a key, so another one can't take its place. That program waits for Aura on a port of this computer only, new each time, with a secret of 32 random bytes in a file that only the person's own account can read. Web pages are turned away by where they come from, before the secret is even looked at. Aura's own walled-in commands can't read that file. One Aura at a time can use it, and when Aura closes, every tab is let go. A program that already runs with all of the person's rights could read the file, as it could read Chrome's own.
+
+Everything that asks first elsewhere asks first here: handing in, sending, paying, deleting.
+
 ## When a page crashes
 
 A page can crash in Chrome ("Aw, Snap"). Its tab is still there, so Aura loads it again in the same tab and tells the model what may be lost; when the person loads it again by hand, Aura takes it up where it is. An answer to a sent form is never loaded a second time. Each time a site crashes, Aura adds less of its own to its pages: first it stops asking what the page's code listens to and stops telling the page that it has the keyboard, then it also stops following its console and network. After three crashes in one job it lets go of the tab. The desktop tools can still work the window from outside, and otherwise the person does that part. The record keeps the reason Chrome gave for each crash. To leave these off everywhere:

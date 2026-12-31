@@ -29,6 +29,7 @@ import PIL.Image
 
 from ..models import Image
 from ..tools.base import ToolError, clip
+from . import link
 from .cdp import CDP, CDPError, WebSocketException
 
 if TYPE_CHECKING:
@@ -66,6 +67,7 @@ _CONTROL = re.compile(r'\[(e\d+)\] ([\w ]+ "[^"]*")')
 ALLOW = 120
 NOT_OPEN = ("Your Chrome isn't open for me yet. In Chrome, open chrome://inspect/#remote-debugging and tick \"Allow remote debugging for this browser instance\". "
             "It needs Chrome 144 or newer, and a company can have it switched off. Shall I try again?")
+NO_EXTENSION = "I can't find your Chrome with the Aura extension in it. Is Chrome open, and is the extension switched on at chrome://extensions? Shall I try again?"
 NOT_ALLOWED = "Chrome didn't let me in. When it asks whether to allow remote debugging, press Allow. Shall I try again?"
 
 
@@ -95,6 +97,8 @@ class Browser:
         self.version = ""
         self.pid = 0                                 # the browser's own program, to find its window
         self.own = False                             # whether that is the person's own Chrome, which Aura is only a guest in
+        self.linked = False                          # and whether it came in through Aura's extension there, into one group of tabs
+        self.given: list[str] = []                   # tabs the person put into that group for Aura
         self.instead = False                         # they said to use Aura's window after all, until Aura starts again
         self.kept: set[str] = set()                  # jobs that have ended and whose page is still open
         self.rough: dict[str, int] = {}              # and in all of them, which says how much Aura leaves off there
@@ -106,7 +110,7 @@ class Browser:
         with self._lock:
             if self._cdp is None or self._cdp.closed:
                 self.pages.clear()
-                self.own = False
+                self.own = self.linked = False
                 self._cdp = CDP(self._attach(self.set["attach"]) if self.set.get("attach") else self._start())
                 self._ready()
             return self._cdp
@@ -131,14 +135,16 @@ class Browser:
         if self._cdp is not None and not self._cdp.closed:
             self.close()                             # the setting was changed, and nothing of Aura's is open any more
         while want:
+            if self._through_extension():
+                return
             url = _port_of(self.set.get("profile", ""))
-            why = NOT_OPEN
+            why = NO_EXTENSION if link.installed(self.cfg.home) else NOT_OPEN
             if url:
                 run.trace.add("note", text="waiting for the person to press Allow in their Chrome")
                 try:
                     cdp = CDP(url, ALLOW)            # Chrome asks them now, and answers when they do
                     self.pages.clear()
-                    self._cdp, self._proc, self.own = cdp, None, True
+                    self._cdp, self._proc, self.own, self.linked = cdp, None, True, False
                     self._ready()
                     return
                 except (OSError, TimeoutError, WebSocketException, CDPError):
@@ -150,6 +156,35 @@ class Browser:
                 return
             if not said.lower().startswith("try"):
                 raise ToolError("I couldn't get into the person's own Chrome, and they didn't say to use Aura's own window instead. Do what you can without a browser, and tell them.")
+
+    def _through_extension(self) -> bool:
+        """Into the group of tabs that Aura's extension keeps for it. The person added that extension, so Chrome doesn't ask again."""
+        home = self.cfg.home
+        if link.refresh(home):                       # Aura was updated: the extension in Chrome starts again from its new files
+            old = link.places(home)
+            for url in old:
+                try:
+                    cdp = CDP(url, 5)
+                    cdp.tell("Aura.renew")
+                    end = time.monotonic() + 10
+                    while not set(link.places(home)) - set(old) and time.monotonic() < end:
+                        time.sleep(0.05)
+                    cdp.close()
+                except (OSError, TimeoutError, WebSocketException, CDPError):
+                    pass
+        for url in link.places(home):
+            try:
+                cdp = CDP(url, 5)
+                self.pages.clear()
+                self.given.clear()
+                self._cdp, self._proc, self.own, self.linked = cdp, None, True, True
+                self._ready()
+                for info in cdp.call("Target.getTargets")["targetInfos"]:      # what the person gave before Aura came
+                    self._follow(info)
+                return True
+            except (OSError, TimeoutError, WebSocketException, CDPError):
+                self._cdp, self.own, self.linked = None, False, False      # a file left behind, or a Chrome another Aura is in
+        return False
 
     @staticmethod
     def _attach(url: str) -> str:
@@ -216,19 +251,41 @@ class Browser:
             self.kept.discard(run.id)
             tabs = [p for p in self.pages.get(run.id, []) if not p.gone]
             self.pages[run.id] = tabs
+            if not tabs and not (run.depth or run.background):
+                self._be_guest(run)
+                tabs = [*self.pages.get(run.id, []), *self._take(run)]
             return tabs[-1] if tabs else self.open_tab(run)
+
+    def _take(self, run: "Run") -> list["Page"]:
+        """The tabs the person gave Aura, for the job that has the browser now. One that was given to a job that has ended goes to the next."""
+        out = []
+        for old in [r for r in self.pages if r in self.kept and self.linked]:
+            for p in [p for p in self.pages[old] if p.given and not p.gone]:
+                self.pages[old].remove(p)
+                self.given.append(p.target)
+        while self.given:
+            try:
+                p = Page(self, self.given.pop(0), run)
+                p.url = str(p.cmd("Runtime.evaluate", {"expression": "location.href", "returnByValue": True}, timeout=5)["result"].get("value", ""))
+            except CDPError:
+                continue                             # taken back meanwhile, or one of Chrome's own pages
+            p.given = True
+            p.news.append("This is a tab the person gave you.")
+            self.pages.setdefault(run.id, []).append(p)
+            out.append(p)
+        return out
 
     def open_tab(self, run: "Run") -> "Page":
         self._be_guest(run)
         with self._lock:
             quiet = bool(run.depth or run.background)       # a helper's tab never comes to the front
             mine = next((p for p in reversed(self.pages.get(run.id, [])) if not p.gone), None)
-            if self.own and mine is not None and not quiet:
+            if self.own and not self.linked and mine is not None and not quiet:
                 mine.cmd("Page.bringToFront")        # a new tab opens in the window used last: that has to be Aura's, not theirs
-            t = self.cdp.call("Target.createTarget", {"url": "about:blank", "background": quiet, **({"newWindow": True} if self.own and (mine is None or quiet) else {})})["targetId"]
+            t = self.cdp.call("Target.createTarget", {"url": "about:blank", "background": quiet, **({"newWindow": True} if self.own and not self.linked and (mine is None or quiet) else {})})["targetId"]
             page = Page(self, t, run)
             if run.id not in self.pages:
-                run.trace.add("browser", browser=self.version, own_window=not self.own, off=sorted(page.off))
+                run.trace.add("browser", browser=self.version, own_window=not self.own, group=self.linked, off=sorted(page.off))
             self.pages.setdefault(run.id, []).append(page)
             return page
 
@@ -265,7 +322,20 @@ class Browser:
                     self.close_tabs(old)
 
     def _follow(self, info: dict[str, Any]) -> None:
-        """A link opened a new tab: go there."""
+        """A link opened a new tab: go there. Or the person gave Aura one."""
+        if info.get("given") and self.linked:
+            with self._lock:
+                if info["targetId"] in self.given or any(t.target == info["targetId"] for tabs in self.pages.values() for t in tabs):
+                    return
+                self.given.append(info["targetId"])
+                at = next((t for tabs in reversed(list(self.pages.values())) for t in reversed(tabs) if not t.gone and not (t.run.depth or t.run.background) and t.run.id not in self.kept), None)
+                if at is not None:
+                    new = self._take(at.run)
+                    if new:                          # it goes on where it was, and hears of it
+                        tabs = self.pages[at.run.id]
+                        self.pages[at.run.id] = [*new, *[t for t in tabs if t not in new]]
+                        at.news.append(f"The person gave you {'a tab' if len(new) == 1 else f'{len(new)} tabs'} of theirs. browser_tabs shows {'it' if len(new) == 1 else 'them'}.")
+            return
         if not info.get("openerId") or info["type"] != "page":
             return
         with self._lock:
@@ -282,6 +352,8 @@ class Browser:
         if method == "Target.targetCreated":
             self._follow(p["targetInfo"])
         elif method in ("Target.targetDestroyed", "Target.targetCrashed"):
+            if p["targetId"] in self.given:
+                self.given.remove(p["targetId"])
             for tabs in list(self.pages.values()):
                 for t in tabs:
                     if t.target == p["targetId"]:
@@ -319,6 +391,7 @@ class Page:
         self.posted = False                          # this page is the answer to a form that was sent
         self.left = False                            # it crashed too often, so Aura let go of the tab
         self.had: list[str] = []                     # what was left off when it crashed
+        self.given = False                           # the person's own tab, which they put into Aura's group
         self.fresh = False                           # opened by a link and not looked at yet
         self.news: list[str] = []                    # things that happened since the model last looked
         self.dialog: dict[str, Any] | None = None    # an alert/confirm/prompt that is open now
@@ -439,6 +512,9 @@ class Page:
                     raise
 
     def close(self) -> None:
+        if self.given and not self.gone:             # the person's own tab stays open; Aura only lets go of it
+            self.gone = True
+            self.leave()
         if not self.gone:
             self.gone = True
             try:

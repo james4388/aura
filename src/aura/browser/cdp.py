@@ -96,6 +96,11 @@ class CDP:
             raise CDPError(got["error"].get("message", "unknown browser error"))
         return got.get("result", {})
 
+    def tell(self, method: str) -> None:
+        """Something that gets no answer."""
+        with self._send_lock:
+            self._ws.send(json.dumps({"method": method}))
+
     def close(self) -> None:
         self.closed = True
         try:

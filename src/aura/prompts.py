@@ -95,6 +95,7 @@ def instructions(off: frozenset[str] = frozenset()) -> str:
 
 
 def system_prompt(run: "Run") -> str:
+    from .browser import link
     parts = [instructions(run.without), f"This computer\n- {os_name()}. Your folder is {run.folder}. Paths you give are taken from there."]
     if (more := [str(p) for p in run.may_write() if p not in (run.folder, *run.folder.parents)]):
         parts[-1] += "\n- You may also use: " + ", ".join(more)
@@ -104,7 +105,8 @@ def system_prompt(run: "Run") -> str:
         parts[-1] += OFFICE
     if run.cfg.own_chrome and run.cfg.browser.get("enabled", True):
         parts[-1] += ("\n- The browser is the Chrome this person uses themselves, with their sign-ins and add-ons. Your tabs are your own; you don't see or touch theirs. "
-                      "Signing in and their password add-on are theirs: use hand_over for that.")
+                      "Signing in and their password add-on are theirs: use hand_over for that."
+                      + (" Your tabs are in a group called Aura. A tab the person puts into that group is one they give you; one they take out is theirs again." if link.installed(run.cfg.home) else ""))
     if run.depth:
         parts.append("You are a helper for another agent. Do only the piece you were given. Your answer goes to that agent: start with one plain sentence on what came of it, then make it complete "
                      "and exact, with the paths of any files you made.")

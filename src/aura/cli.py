@@ -16,7 +16,7 @@ from typing import Any, Callable
 from . import __version__
 from .agent import Aura
 from . import keys
-from .config import PRESETS, Config, add_model, build_model, find_model, home, set_main, write_config
+from .config import PRESETS, Config, add_model, build_model, find_model, home, set_main, set_top, write_config
 from .gate import Approval, Decision
 from .measure import describe
 from .models import ModelError
@@ -745,6 +745,28 @@ def cmd_show(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_chrome(a: argparse.Namespace) -> int:
+    from .browser import link
+    cfg = Config.load()
+    if a.remove:
+        link.remove(cfg.home)
+        print("The files are gone. If Chrome still lists Aura at chrome://extensions, take it out there.")
+        return 0
+    if not (cfg.home / "config.toml").exists():
+        print("Connect a model first: aura setup")
+        return 1
+    at = link.install(cfg.home)
+    set_top(cfg.home, "own_chrome", True)
+    link.show(at)
+    print(f"""Two steps in your Chrome, once:
+1. Open chrome://extensions and switch on Developer mode, top right. It has to stay on.
+2. Drag this folder onto that page: {at}
+
+Aura then works in a group of tabs called Aura, and in no other tab. Drag a tab into the group to give it to Aura, and out again to take it back.
+Aura's button, under the puzzle piece in Chrome, does the same.""")
+    return 0
+
+
 def cmd_export(a: argparse.Namespace) -> int:
     from .export import Export
     aura = _aura()
@@ -981,6 +1003,8 @@ def main(argv: list[str] | None = None) -> int:
     c = add("install", cmd_install, "Give Aura an icon: in your Applications folder on a Mac, in the Start menu on Windows.")
     c.add_argument("--open", action="store_true", help="and start it")
     c.add_argument("--remove", action="store_true", help="take the icon away again")
+    c = add("chrome", cmd_chrome, "Give Aura a tab group of its own in your Chrome, through a small extension that you add once.")
+    c.add_argument("--remove", action="store_true", help="take the extension's files away again")
     c = add("resume", cmd_resume, "Pick up a run that stopped, or add to one that finished.")
     c.add_argument("run", nargs="?")
     c.add_argument("say", nargs="*")
