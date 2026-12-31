@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from .planner import plan, step_in
 from .context import DOWN_TO, STILL_TOO_MUCH, Room, persons_words, put_away
-from .gate import Denied, Gate
+from .gate import Denied, Gate, Theirs
 from .learn.lessons import Knowledge
 from .models import Call, Image, Model, ModelError, Reply, Result, Turn, Usage, rough_tokens, thinking
 from .measure import facts
@@ -650,6 +650,8 @@ class Run:
             else:
                 text += str(out)
             ok = True
+        except Theirs as e:
+            row["denied"] = text = str(e)
         except Denied as e:
             row["denied"] = str(e)
             text = f"The person did not approve this: {e}. Don't try to get the same result another way."

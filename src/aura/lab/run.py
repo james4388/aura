@@ -73,7 +73,7 @@ class LabPerson:
 
     def __init__(self, allow: frozenset[str]) -> None:
         self.stopped: list[str] = []
-        self.allow = allow | {"command", "network", "page_code", "blind_click", "local_site"}
+        self.allow = allow | {"command", "network", "page_code", "code_acts", "blind_click", "local_site"}
 
     def approve(self, a: Approval) -> Decision:
         ok = set(a.risks) <= self.allow

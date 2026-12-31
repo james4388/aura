@@ -8,7 +8,7 @@ import pytest
 from helpers import FakeModel, call
 
 from aura.config import PRESETS, Config, save_key, write_config
-from aura.gate import button_risks, command_risks, key_risks
+from aura.gate import Decision, Gate, Theirs, button_risks, code_risks, command_risks, key_risks, signs
 from aura.sandbox import Sandbox
 
 BUTTONS = [
@@ -25,7 +25,54 @@ def test_buttons(name, around, kw, want):
     assert button_risks(name, around, **kw) == want
 
 
+LAST = {"page": "Travel desk. New expense report: Review. Step 4 of 4"}
+MIDDLE = {"page": "Travel desk. New expense report: Expenses. Step 2 of 4"}
+HAND_INS = [
+    ("Submit", "", {}, {"hand_in"}), ("Submit", "Reimbursable amount 120.00", {}, {"hand_in"}), ("Save and submit", "", {}, {"hand_in"}), ("Submit", "", {"role": "link"}, {"hand_in"}), ("Submit", "", {"role": "text"}, {"hand_in"}),
+    ("Hand in", "", {}, {"hand_in"}), ("Turn in", "", {}, {"hand_in"}), ("Apply now", "", {}, {"hand_in"}), ("Request time off", "", {}, {"hand_in"}), ("Approve", "", {}, {"hand_in"}), ("File my return", "", {}, {"hand_in"}),
+    ("Nộp đơn", "", {}, {"hand_in"}), ("提出", "", {}, {"hand_in"}), ("Einreichen", "", {}, {"hand_in"}),
+    *((w, "", LAST, {"hand_in"}) for w in ("Finish", "Confirm", "File", "Complete", "Done")), ("Confirm", "Your report will be routed for approval.", {}, {"hand_in"}),
+    ("OK", "Are you sure you want to submit this report?", {"modal": True}, {"hand_in"}), ("Yes", "Ready to submit?", {"modal": True}, {"hand_in"}),
+    # on the way there nothing asks
+    *((w, "", at, set()) for w in ("Next", "Save", "Back", "Continue", "Save for later", "Add another line", "Duplicate", "Preview") for at in (MIDDLE, LAST)), *((w, "", MIDDLE, set()) for w in ("Finish", "Confirm", "Done", "Apply")),
+    ("Apply", "Filters", {}, set()), ("Finish", "Completing the setup wizard", {}, set()), ("File", "", {"role": "menu_item"}, set()), ("File", "Step 3 of 3", {"role": "menu_item"}, set()), ("OK", "Saved.", {"modal": True}, set()),
+    ("Submit a request", "", {"role": "link"}, set()), ("How to submit your tax return in time", "", {"role": "link"}, set()), ("Submitted reports", "", {}, set()), ("Submit", "", {"role": "combobox"}, set()),
+    # these are the person's own
+    ("I certify that these expenses are correct", "", {"role": "checkbox"}, {"statement"}), ("I certify", "", {}, {"statement"}), ("Sign", "", {}, {"statement"}), ("Sign and send", "", {}, {"statement"}), ("Submit", "By submitting, I certify that this is true.", {}, {"statement"}),
+    ("Certify", "", {}, {"statement"}), ("Sign in", "", {}, {"sign_in"}), ("Sign out", "", {}, set()), ("I want the newsletter", "", {"role": "checkbox"}, set()),
+]
+
+
+@pytest.mark.parametrize("name, around, kw, want", HAND_INS)
+def test_handing_in_a_form_always_asks_and_a_statement_is_the_persons(name, around, kw, want):
+    assert button_risks(name, around, **kw) == want
+
+
+def test_no_yes_makes_a_statement_auras_and_none_covers_the_next_hand_in():
+    class Yes:
+        asked = 0
+
+        def approve(self, a):
+            self.asked += 1
+            assert not a.can_remember
+            return Decision(True, remember=True)
+    g = Gate(Yes(), {"hand_in": "allow", "statement": "allow", "code_acts": "allow"})
+    for _ in range(2):
+        g.check("r", "browser_click", 'Click "Submit"', {"hand_in"})
+    assert g.person.asked == 2
+    with pytest.raises(Theirs, match="hand_over"):
+        g.check("r", "browser_click", 'Click "I certify"', {"statement"})
+    assert g.person.asked == 2 and signs("Type your full name to sign") and signs("Signature") and not signs("Design") and not signs("Sign in name")
+
+
+def test_code_in_a_page_that_acts_asks_every_time():
+    assert code_risks("document.title") == code_risks("return [...document.querySelectorAll('td')].map(x => x.innerText)") == {"page_code"}
+    for c in ("document.forms[0].submit()", "f.requestSubmit()", "document.querySelector('#go').click()", "b['cl' + 'ick']()", "el['go']()", "fetch('/x', {method: 'POST'})", "location.href = '/send'", "el.dispatchEvent(new Event('x'))"):
+        assert "code_acts" in code_risks(c), c
+
+
 def test_keys():
+    assert key_risks("Enter", "Submit") == {"hand_in"} and key_risks("Enter", "Next", page="Step 2 of 4") == set() and key_risks("Enter", "", "The approver gets it after you submit") == {"hand_in"} and key_risks("Cmd+Enter", app="page") == {"send"}
     assert key_risks("Ctrl+Enter", app="Outlook") == {"send"} and key_risks("Enter", app="Slack") == {"send"} and key_risks("Enter") == set()
     assert key_risks("Enter", "Buy now") == {"money"} and key_risks("Delete", app="Finder") == {"delete"} and key_risks("Delete", app="Notepad") == set()
 

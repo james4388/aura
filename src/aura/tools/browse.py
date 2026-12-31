@@ -8,7 +8,7 @@ import time
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from ..gate import BLIND, PAGE_CODE, READ_OUTSIDE, SEND, button_risks, icon_risks, inside, key_risks
+from ..gate import BLIND, READ_OUTSIDE, SEND, STATEMENT, WORDS, button_risks, code_risks, icon_risks, inside, key_risks, signs
 from .base import Out, Tool, ToolError, b, clip, i, s
 from .files import resolve
 
@@ -80,7 +80,7 @@ def _click_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
     x = p.about(a["ref"])
     what = f'"{x["name"]}"' if x["name"] else f"a button with no name ({x['looks']})" if x["looks"] else "a button with no name"
     return f'Click {what} on {urlsplit(p.url).netloc or p.url}', button_risks(
-        x["name"], x["around"], role=x["role"], modal=x["modal"]) | icon_risks(x["looks"]), clip(x["around"], 900)
+        x["name"], x["around"], role=x["role"], modal=x["modal"], page=x["page"]) | icon_risks(x["looks"]), clip(x["around"], 900)
 
 
 def browser_type(run: "Run", ref: str, text: str, enter: bool = False, append: bool = False) -> Out:
@@ -99,7 +99,8 @@ def _type_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
     p = _page(run)
     x = p.about(a["ref"])
     where = urlsplit(p.url).netloc
-    risks = key_risks("Enter", x["submit"], x["around"], modal=x["modal"]) if a.get("enter") else set()
+    risks = key_risks("Enter", x["submit"], x["around"], modal=x["modal"], page=x["page"]) if a.get("enter") else set()
+    risks |= {STATEMENT} if signs(x["name"]) else set()
     return f'Type into "{x["name"]}" on {where}' + (f' and press Enter ("{x["submit"]}")' if risks else ""), risks, clip(a["text"], 1500)
 
 
@@ -122,7 +123,7 @@ def _fields(a: dict[str, Any]) -> list[tuple[str, str]]:
 
 def browser_fill(run: "Run", fields: list[dict[str, Any]], click: str = "") -> Out:
     p, did, targets, odd = _page(run), [], [], []
-    last = {"about": p.about(click), "target": p.js("target", click)} if click else None      # a wrong ref is noticed before anything is typed
+    last = {"about": p.about(click), "target": p.js("target", click), "risks": _click_risk(run, {"ref": click})[1]} if click else None      # a wrong ref is noticed before anything is typed
     for ref, text in _fields({"fields": fields}):
         try:
             a, target = p.about(ref), p.js("target", ref)
@@ -137,6 +138,9 @@ def browser_fill(run: "Run", fields: list[dict[str, Any]], click: str = "") -> O
     said = "; ".join(did) + "."
     if odd:
         said += f" In {', '.join(map(repr, odd))} that is not quite what you typed; the page may have changed it." + (" So nothing was clicked yet." if click else "")
+    elif last and (more := _click_risk(run, {"ref": click})[1] - last["risks"]):
+        odd = [click]
+        said += f" Nothing was clicked yet: filling this in changed what \"{p.about(click)['name']}\" does ({', '.join(WORDS[r] for r in sorted(more))}). Look, then click it on its own."
     elif last:
         p.click(click)
         said += f" Clicked {last['about']['role']} \"{last['about']['name']}\"."
@@ -146,10 +150,12 @@ def browser_fill(run: "Run", fields: list[dict[str, Any]], click: str = "") -> O
 def _fill_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
     p, fields = _page(run), _fields(a)
     what = f"Fill in {len(fields)} box{'es' if len(fields) != 1 else ''} on {urlsplit(p.url).netloc or p.url}"
-    if not a.get("click"):
-        return what, set(), ""
-    summary, risks, around = _click_risk(run, {"ref": a["click"]})
     names = [(x["name"] if (x := p.js("about", ref)) else ref, text) for ref, text in fields]
+    signing = {STATEMENT} if any(signs(n) for n, _ in names) else set()
+    if not a.get("click"):
+        return what, signing, ""
+    summary, risks, around = _click_risk(run, {"ref": a["click"]})
+    risks |= signing
     return f"{what}, then {summary[0].lower()}{summary[1:]}", risks, clip("\n".join(f"{n}: {t}" for n, t in names), 1500) + "\n" + around
 
 
@@ -162,11 +168,12 @@ def browser_press(run: "Run", keys: str) -> str:
 def _press_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
     p = _page(run)
     f = p.js("focused")
-    x = p.about(f["id"]) if f.get("id") else {"submit": "", "around": f.get("around", ""), "modal": f.get("modal", False), "name": "", "role": ""}
+    x = p.about(f["id"]) if f.get("id") else {"submit": "", "around": f.get("around", ""), "modal": f.get("modal", False), "name": "", "role": "", "page": f.get("page", "")}
     button = x["name"] if x["role"] in ("button", "link") else x["submit"]
     keys = "enter" if a["keys"].lower() == "space" and x["role"] == "button" else a["keys"]
     app = "mail" if re.search(r"mail|chat|message|slack|teams|telegram|messenger", p.url, re.I) else "page"
-    return f"Press {a['keys']} on {urlsplit(p.url).netloc}" + (f' ("{button}")' if button else ""), key_risks(keys, button, x["around"], app=app, modal=x["modal"]), ""
+    return f"Press {a['keys']} on {urlsplit(p.url).netloc}" + (f' ("{button}")' if button else ""), key_risks(keys, button, x["around"], app=app, modal=x["modal"], page=x["page"]) | (
+        button_risks(x["name"], x["around"], role=x["role"], modal=x["modal"], page=x["page"]) if a["keys"].lower() in ("space", "enter") and x["role"] in ("checkbox", "radio", "switch") else set()), clip(x["around"], 900)
 
 
 def browser_scroll(run: "Run", up: bool = False, ref: str = "", screens: int = 1) -> str:
@@ -241,7 +248,7 @@ def _mouse_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
         x = p.under(at)
         names.append(f'"{clip(x["name"], 80)}"' if x["name"] else x.get("looks") or "a spot that has no name I can read")
         near = near or clip(x["around"], 900)
-        risks |= button_risks(x["name"], x["around"], role=x["role"] or "button", modal=x["modal"]) | icon_risks(x.get("looks", "")) | (set() if x["name"] or x.get("looks") or do == "drag" else {BLIND})
+        risks |= button_risks(x["name"], x["around"], role=x["role"] or "button", modal=x["modal"], page=x.get("page", "")) | icon_risks(x.get("looks", "")) | (set() if x["name"] or x.get("looks") or do == "drag" else {BLIND})
     return (f"Drag {names[0]} to {names[1]}" if do == "drag" else f"Click {names[0]}") + f" on {host}", risks, near
 
 
@@ -329,5 +336,5 @@ TOOLS = [
     Tool("browser_dialog", "Answer a question box the page is showing.", {"accept": b("Yes or no"), "text": s("Words to type into it")}, browser_dialog, ["accept"], group="ui", risk=_dialog_risk),
     Tool("browser_script", "Run your own JavaScript in the page and get what it returns. Only when the other tools can't do it, or to pull a lot of data out at once.",
          {"code": s("An expression, or the body of an async function that uses return")}, browser_script, ["code"], group="ui",
-         risk=lambda run, a: (f"Run code in {urlsplit(_page(run).url).netloc}", {PAGE_CODE}, a["code"])),
+         risk=lambda run, a: (f"Run code in {urlsplit(_page(run).url).netloc}", code_risks(a["code"]), a["code"])),
 ]

@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from ..gate import COMMAND, DELETE, Gate, button_risks, command_risks, key_risks
+from ..gate import COMMAND, DELETE, STATEMENT, Gate, button_risks, command_risks, key_risks, signs
 from ..models import Image
 from ..tools.base import ToolError, clip
 from .model import Action, Bounds, Node, Role, WindowInfo
@@ -432,6 +432,8 @@ class Desktop:
         if enter or "\n" in text:
             for b in self.default_button(root, modal) or [""]:
                 risks |= key_risks("enter", b, near, app=w.app, modal=modal)
+        if signs(s.name):
+            risks.add(STATEMENT)
         if not append and n.value and len(n.value) > 300:
             risks.add(DELETE)                        # that would replace a whole text, not fill in a box
         return f'Type into "{s.name}" in {w.app}' + (" and press Enter" if enter else ""), risks, clip(text, 1500)
@@ -448,7 +450,7 @@ class Desktop:
             raise ToolError(str(e)) from None
         k = "+".join([*mods, key])
         risks: set[str] = set()
-        if key in ("enter", "space") and f is not None and f.role in (Role.BUTTON, Role.CHECKBOX, Role.LINK, Role.MENU_ITEM):
+        if key in ("enter", "space") and f is not None and f.role in (Role.BUTTON, Role.CHECKBOX, Role.RADIO, Role.LINK, Role.MENU_ITEM):
             risks |= button_risks(f.name, near, role=f.role.value, app=w.app, modal=modal)
         for b in self.default_button(root, modal) or [""]:
             risks |= key_risks(k, b, near, app=w.app, modal=modal)

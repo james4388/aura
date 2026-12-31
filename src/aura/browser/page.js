@@ -182,10 +182,16 @@
   const offset = (el) => { let x = 0, y = 0, w = el.ownerDocument.defaultView; while (w && w !== window && w.frameElement) { const r = w.frameElement.getBoundingClientRect(); x += r.left + w.frameElement.clientLeft; y += r.top + w.frameElement.clientTop; w = w.parent; } return [x, y]; };
   const deepHit = (doc, x, y) => { let e = doc.elementFromPoint(x, y); while (e && e.shadowRoot) { const n = e.shadowRoot.elementFromPoint(x, y); if (!n || n === e) break; e = n; } return e; };
   const contains = (a, b) => { for (let n = b; n; n = n.parentNode || n.host) if (n === a) return true; return false; };
+  // what the page says it is: its title, its headings, and which step this is
+  const heads = () => {
+    const seen = [...document.querySelectorAll('h1,h2,h3,[role=heading],[aria-current]:not([aria-current=false]),.x5n,.breadcrumb')].filter(visible).slice(0, 12).map((e) => clip(e.innerText, 80));
+    const step = ((document.body || {}).innerText || '').match(/\bstep \d+ (of|\/) \d+\b/i);
+    return [document.title, ...seen, step ? step[0] : ''].filter(Boolean).join('. ');
+  };
   const around = (el) => {
     const box = el && (el.closest('dialog,[role=dialog],[role=alertdialog],form,section,article') || el.closest('table,ul,main')) || document.body;
     const d = openDialog(), modal = !!(d && el && contains(d, el));
-    return { around: clip((modal ? d : box).innerText, 2500), modal };
+    return { around: clip((modal ? d : box).innerText, 2500), modal, page: heads() };
   };
 
   globalThis.__aura = {

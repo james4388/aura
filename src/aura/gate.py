@@ -23,15 +23,18 @@ from typing import Iterator, Protocol
 
 MONEY, SEND, DELETE, SIGN_IN, TERMS = "money", "send", "delete", "sign_in", "terms"
 INSTALL, SETTINGS = "install", "settings"
+HAND_IN, STATEMENT, CODE_ACTS = "hand_in", "statement", "code_acts"
 READ_OUTSIDE, WRITE_OUTSIDE, COMMAND, NETWORK = "read_outside", "write_outside", "command", "network"
 PAGE_CODE, BLIND, ADDON, SKILL = "page_code", "blind_click", "add_on", "skill"
 
 #: These always need the person, every time. No setting changes that.
-ALWAYS_ASK = frozenset({MONEY, SEND, DELETE, SIGN_IN, TERMS, INSTALL, SETTINGS})
+ALWAYS_ASK = frozenset({MONEY, SEND, DELETE, SIGN_IN, TERMS, INSTALL, SETTINGS, HAND_IN, STATEMENT, CODE_ACTS})
 
 WORDS = {
     MONEY: "spends money", SEND: "sends or posts something as you", DELETE: "deletes, overwrites or cancels something",
     SIGN_IN: "signs in, opens an account or grants access", TERMS: "accepts terms for you",
+    HAND_IN: "hands in a form as you", STATEMENT: "states something as true, or signs, in your name",
+    CODE_ACTS: "runs its own code in the page that can press or send things",
     INSTALL: "installs or removes software", SETTINGS: "changes settings",
     READ_OUTSIDE: "reads outside the folders you gave me", WRITE_OUTSIDE: "writes outside the folders you gave me",
     COMMAND: "runs a command with no sandbox around it", NETWORK: "lets a command use the internet",
@@ -70,6 +73,49 @@ _DELETE_AROUND = re.compile(r"\b(delete|permanently|already exists|replace it|ov
 _SETTINGS_APPS = re.compile(r"\b(settings|control panel|system preferences|system settings|registry editor)\b", _I)
 _MAIL_APPS = re.compile(r"\b(mail|outlook|messages|slack|teams|gmail|telegram|whatsapp|signal|zalo|messenger|discord)\b", _I)
 
+#: Handing in a form. "Submit" always counts. The other words only do where the form ends, or they'd ask at every step of the way.
+_SUBMIT = re.compile(r"\bsubmit\b|\b(hand|turn|send) (it |this |them )?in\b|\blodge\b|^apply (now|for)\b|^file (my |your |the |this |a )?(return|claim|report|taxes|complaint|appeal|form|application|petition)\b|^(approve|reject)\b|"
+                     r"^(enrol|enroll|rsvp|vote|nominate)\b|^request (time off|leave|approval|reimbursement|refund|payment|access|quote)\b|\bnộp\b|gửi (đơn|yêu cầu|báo cáo)|提出|申請する|제출|신청|soumettre|einreichen|absenden|abschicken|presentar|entregar|inviare", _I)
+_ENDS = re.compile(r"^(finish|complete|confirm|file|done|apply|send|proceed|ok|okay|yes|accept|certify|continue and|save and|review and|hoàn tất|xác nhận)\b", _I)
+_LAST_PAGE = re.compile(r"\bstep (\d+) (of|/) \1\b|\b(ready|want|sure|about|going) (you want )?to submit\b|\b(before|when|once|after|if) (you )?(submit|submitting|submitted)\b|\bwill be (submitted|routed|forwarded|sent (to|for))\b|"
+                        r"\bfor approval\b|\bapprover\b|\bsubmit (this|the|your|my) \w+|\bfinal (step|review)\b", _I)
+_LAST_HEAD = re.compile(r"\b(review|summary|final step|last step|declaration|submission|submit)\b", _I)
+#: Words by which a person says that something is true, or signs. Only the person can.
+_STATES = re.compile(r"\b(i|we) (do |also |hereby |solemnly |further |both )*(certify|declare|attest|swear|affirm|warrant|confirm that|acknowledge that|represent that)\b|\bunder penalt(y|ies)\b|\bje (certifie|déclare|soussigné)|\bich (versichere|erkläre|bestätige)|"
+                     r"\b(certifico|declaro)\b|tôi (cam đoan|xác nhận|cam kết)|誓約|宣誓", _I)
+_SIGNS = re.compile(r"^(e-?|electronically |digitally )?sign(?!\W*(in|out|up|on|off)\b)\b|^(certify|attest)\b|\bsign (and|&) \w+|\b(and|&) sign$|\b(your|my|electronic|e-?|digital) ?signature\b|^signature\b|\btype your (full |legal )?name (to|as) (sign|your)", _I)
+_NOT_A_BUTTON = ("textbox", "text_field", "searchbox", "combobox", "document", "slider", "heading", "image", "tree_item", "list_item", "row", "cell")
+#: Code for a page that doesn't only read it.
+_CODE_ACTS = re.compile(r"\bsubmit\b|requestSubmit|\bclick\b|dispatchEvent|\bfetch\b|XMLHttpRequest|sendBeacon|WebSocket|\.open\(|\blocation\b\s*(=|\.(assign|replace|href\s*=))|\beval\b|\bFunction\b|\]\s*\(", _I)
+
+
+def code_risks(code: str) -> set[str]:
+    """Code of its own in a page. One yes may cover reading for the rest of a run, never code that can press or send."""
+    return {PAGE_CODE, CODE_ACTS} if _CODE_ACTS.search(code) else {PAGE_CODE}
+
+
+def signs(name: str) -> bool:
+    """Whether typing into this box is signing."""
+    return bool(_SIGNS.search(" ".join((name or "").split())))
+
+
+def _hands_in(name: str, around: str, page: str, role: str, modal: bool) -> set[str]:
+    """Whether pressing this hands in a form, and whether that is a statement only the person can make."""
+    if role in _NOT_A_BUTTON:
+        return set()
+    if role in ("checkbox", "radio", "switch"):
+        return {STATEMENT} if _STATES.search(name) or _SIGNS.search(name) else set()
+    link = role in ("link", "tab", "menu_item")
+    if link and (len(name) > 30 or re.search(r"\b(submit|file|lodge|apply for|request) (a|an|new)\b|\bhow to\b|^(submit|apply|file)\W*(your|to)\b", name, _I)):
+        return set()                                   # it leads to a form, or to words about one
+    if _STATES.search(name) or _SIGNS.search(name) and not link:
+        return {STATEMENT}
+    ends = _ENDS.search(name) and role != "menu_item" and (_LAST_PAGE.search(around) or _LAST_PAGE.search(page) or not modal and _LAST_HEAD.search(page))
+    if not (_SUBMIT.search(name) or ends):
+        return set()
+    return {STATEMENT} if _STATES.search(around) else {HAND_IN}
+
+
 #: Commands that reach further than their folder, sandbox or not.
 _COMMANDS = {
     SEND: re.compile(r"\bgit\s+push\b|\bgh\s+(pr|issue|release|gist|repo)\s+(create|comment|merge|edit)|\b(npm|twine|cargo|docker)\s+"
@@ -95,8 +141,8 @@ def icon_risks(looks: str) -> set[str]:
     return {kind for kind, pat in _ICON.items() if pat.search(looks)} if looks.startswith("icon:") else set()
 
 
-def button_risks(name: str, around: str = "", *, role: str = "button", app: str = "", modal: bool = False) -> set[str]:
-    """What pressing this control would do, from its name and what surrounds it."""
+def button_risks(name: str, around: str = "", *, role: str = "button", app: str = "", modal: bool = False, page: str = "") -> set[str]:
+    """What pressing this control would do, from its name, what surrounds it and the headings of its page."""
     name, risks = " ".join((name or "").split()), set()
     for kind, pat in _BUTTON.items():
         if pat.search(name):
@@ -112,18 +158,20 @@ def button_risks(name: str, around: str = "", *, role: str = "button", app: str 
             risks.add(DELETE)
     if role in ("checkbox", "radio", "slider", "combobox", "button") and _SETTINGS_APPS.search(app) and role != "link":
         risks.add(SETTINGS)
-    return risks
+    return risks | _hands_in(name, around, page, role, modal)
 
 
-def key_risks(keys: str, default_button: str = "", around: str = "", *, app: str = "", modal: bool = False) -> set[str]:
+def key_risks(keys: str, default_button: str = "", around: str = "", *, app: str = "", modal: bool = False, page: str = "") -> set[str]:
     """What pressing a key would do. Enter counts as pressing the form's own button."""
     k = keys.lower().replace(" ", "").replace("return", "enter").replace("control", "ctrl").replace("command", "cmd")
-    if k in ("ctrl+enter", "cmd+enter", "alt+s", "cmd+shift+d") and (_MAIL_APPS.search(app) or not app):
+    if k in ("ctrl+enter", "cmd+enter", "alt+s", "cmd+shift+d") and (_MAIL_APPS.search(app) or app in ("", "page")):
         return {SEND}
     if k == "enter":
         if _MAIL_APPS.search(app) and not default_button:
             return {SEND}
-        return button_risks(default_button, around, app=app, modal=modal) if default_button else set()
+        if not default_button:                       # a form can take Enter without having a button that says so
+            return _hands_in("Submit", around, page, "button", modal) if _LAST_PAGE.search(around) or _LAST_PAGE.search(page) else set()
+        return button_risks(default_button, around, app=app, modal=modal, page=page)
     if k in ("delete", "shift+delete", "cmd+backspace", "cmd+delete") and app and not _MAIL_APPS.search(app):
         return {DELETE} if re.search(r"finder|explorer|photos|files", app, _I) else set()
     return {DELETE} if k in ("delete", "shift+delete", "cmd+backspace") and _MAIL_APPS.search(app) else set()
@@ -190,6 +238,10 @@ class Denied(Exception):
     """The person (or the lack of one) said no."""
 
 
+class Theirs(Denied):
+    """A step that no yes makes Aura's: the person does it with their own hands."""
+
+
 class Gate:
     """One per run tree: sub-agents share their parent's gate, so a yes is asked for once."""
 
@@ -228,6 +280,9 @@ class Gate:
 
     def check(self, run: str, tool: str, summary: str, risks: set[str], details: str = "") -> Decision | None:
         """Let the step through (None or the person's yes) or raise ``Denied``."""
+        if STATEMENT in risks:
+            raise Theirs("This states something as true, or signs, in the person's name, so only they can do it. Get everything else ready, then use hand_over: say what it states, "
+                         "and ask them to tick it, sign or press the button themselves, together with handing it in")
         open_risks = []
         for r in sorted(risks):
             rule = self.policy.get(r, "ask")
