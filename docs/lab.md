@@ -46,7 +46,7 @@ When a failure is Aura's fault, the fix is a guess as well, however sensible it 
 
 With `look-around`, Aura tells the model what else is in its folder, and to find out what a mark, unit or label means instead of guessing. The second look also sees which files were never opened. With `stale-refs`, a control that is no longer on the page gets an answer that says what it was, where it is now, or what can be used instead, where it used to say only that it was gone.
 
-With `follow-leads`, Aura tells the model to open what a page or file points to when that has newer facts, a correction, rules or help, before it answers or tries again. Three models had read "changes since then are on the News page" and answered with last year's number.
+With `follow-leads`, Aura tells the model to open what a page or file points to when that has newer facts, a correction, rules or help, before it answers or tries again. Two models had read "changes since then are on the News page" and still answered with last year's number.
 
 Three more are about models that think before they answer, which local ones do a lot: in one long test with a 31B model, about nine tenths of what it wrote was thinking that nobody sees, and that took most of the time.
 
