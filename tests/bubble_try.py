@@ -297,6 +297,9 @@ def full_window(hands, aura):
     aura.click(*at)
     time.sleep(0.8)
     check("Aura's own click goes through the full window", stage.value("tab", True) == "job", stage.value("tab", True))
+    stage.open_full()                                # Aura's click brought the program below to the front, as any click does
+    time.sleep(1)
+    at = full_spot(hands, "[data-do=settings]")
     hands.click(*at)
     try:
         until(lambda: stage.value("tab", True) == "settings", 4)

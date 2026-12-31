@@ -192,7 +192,7 @@ function act(d,b){const j=job(),c=cardOf(j);
  else if(d=='give')post('control',{run:b.dataset.id});
  else if(d=='see'){fresh=false;cur=b.dataset.id;draw()}
  else if(d=='new'){fresh=true;wrong='';open=true;draw();$('say1').value='';focus()}
- else if(d=='full')shell({do:'full'});else if(d=='quit')shell({do:'quit'});
+ else if(d=='full'){shell({do:'full'});act('shut')}else if(d=='quit')shell({do:'quit'});
  else if(d=='right'){post('verdict',{run:j.id,ok:true});open=false;setTyping(false);say('Good. I’ll remember what worked');setTimeout(()=>{gone.add(j.id);draw()},2500)}
  else if(d=='wrong'){wrong=j.id;open=true;draw();focus()}}
 stage.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(b){tip.style.opacity=0;act(b.dataset.do,b)}});
