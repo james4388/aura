@@ -365,7 +365,7 @@ def test_helpers_are_tried_by_the_clock(make):
     class Slow(StandIn):
         def complete(self, *a):
             if "You are a helper" not in a[0] or self._helps:
-                time.sleep(0.05)
+                time.sleep(0.15)                 # well above what a busy computer adds by itself
             return super().complete(*a)
     lab = Lab(make(), lambda j, s, k: Slow(f"{j.name}/{s}", slip=0, luck=0), model_name="stand-in", standin=True, limit=0, workers=1)
     status, why, t = lab.test("change:helpers", max_pairs=12, seed=1)
