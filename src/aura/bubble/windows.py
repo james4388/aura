@@ -93,7 +93,7 @@ class WindowsStage(Stage):
         self.u.SetWindowDisplayAffinity(self.hwnd, _NOT_IN_PICTURES if on else 0)
 
     def _ticks(self) -> None:
-        while not self.closed.wait(1 / 30):
+        while not self.closed.wait(1 / 60):
             try:
                 self.tick()
             except Exception:  # noqa: BLE001 - the window is closing, or its page isn't there yet

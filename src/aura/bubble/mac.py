@@ -107,6 +107,9 @@ class MacStage(Stage):
         AppKit.NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(self.bridge, "moved:", AppKit.NSApplicationDidChangeScreenParametersNotification, None)
         t = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(1 / 30, self.bridge, "tick:", None, True)
         NSRunLoop.mainRunLoop().addTimer_forMode_(t, NSRunLoopCommonModes)
+        # a fast hand presses sooner than the next tick, so every move of the mouse counts too
+        see = AppKit.NSEventMaskMouseMoved | AppKit.NSEventMaskLeftMouseDragged
+        self._moves = AppKit.NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(see, lambda e: self.tick())
         self._hot = _hot_key(lambda: self.tell("toggle"))
         self.web.loadRequest_(NSURLRequest.requestWithURL_(NSURL.URLWithString_(self.url)))
         self.panel.orderFrontRegardless()

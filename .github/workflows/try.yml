@@ -62,7 +62,7 @@ jobs:
         run: |
           mkdir -p "$HOME/.aura"
           printf '[roles]\nmain = "local"\n[models.local]\nkind = "chat"\nbase_url = "http://127.0.0.1:9/v1"\nmodel = "none"\n' > "$HOME/.aura/config.toml"
-          bash scripts/aura-mac.sh > said.txt 2>&1 & echo $! > pid
+          perl -e '$SIG{INT}="DEFAULT"; exec @ARGV' bash scripts/aura-mac.sh > said.txt 2>&1 &
           sleep 30; cat said.txt; pgrep -f "aura bubble"
           screencapture -x started.png; sips -Z 1000 -s format jpeg started.png --out started.jpg >/dev/null
           echo "PICTURE started $(base64 -i started.jpg | tr -d '\n')"

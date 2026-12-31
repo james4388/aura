@@ -100,7 +100,7 @@ function mode(){const j=job();if(lost)return 'bad';if(!j||gone.has(j.id))return 
 const cut=(s,n)=>s.length>n?s.slice(0,n-1).trimEnd()+'…':s;
 const first=s=>cut(plain(s).split('\n').find(x=>x.trim())?.split(/(?<=[.!?])\s/)[0]||'',120);
 const plain=s=>String(s).replace(/\*\*(.+?)\*\*/g,'$1').replace(/^#+\s*/gm,'').replace(/`([^`\n]+)`/g,'$1').replace(/^\s*[*-]\s+/gm,'• ');
-function words(){const j=job(),m=mode();if(lost)return 'Aura has closed. Start it again';if(flash)return flash;if(m=='idle')return '';if(m=='ask')return cardOf(j).summary;
+function words(){const j=job(),m=mode();if(lost)return 'Aura has closed. Start it again';if(flash)return flash;if(m=='idle')return '';if(m=='ask'){const s=cardOf(j).summary;return s.length>56?s.replace(/(?:[A-Za-z]:)?[\/\\][^\s"]*[\/\\]/g,'…/'):s}
  if(m=='held')return j.live?'Paused. The mouse is yours':'Stopped. Say what to change, or go on';
  if(m=='done')return first(j.answer)||'Done';if(m=='bad')return first(j.answer)||'I couldn’t finish this';
  const doing=j.tasks.find(t=>t.status=='doing'&&!t.helper),want=j.waits?'Waiting for the mouse. Another job has it':m=='think'&&!j.line?(doing?'Thinking: '+doing.title:'Thinking about how to do this'):m=='think'&&Date.now()-lineAt>2600?(doing?'Thinking: '+doing.title:'Thinking about the next step'):j.line||'Working';
@@ -128,7 +128,7 @@ function draw(){pick();
  const j=job(),m=mode(),line=words(),right=pos.x>innerWidth/2,cap=$('cap'),card=$('card'),show=line&&!open;
  cap.className=(right?'r':'l')+(show?'':' hide');
  if($('line').textContent!==line&&line){$('line').textContent=line;$('line').title='';$('line').classList.remove('swap');void $('line').offsetWidth;$('line').classList.add('swap')}
- const c=m=='ask'&&cardOf(j),short=c&&c.type=='approve'&&!c.details&&c.summary.length<58;
+ const c=m=='ask'&&cardOf(j),short=c&&c.type=='approve'&&!c.details&&c.summary.length<=56;
  const acts=m=='ask'?(short?`<button class="mini yes" data-do="yes">Yes</button><button class="mini" data-do="no">No</button>`:`<button class="mini yes" data-do="open">${c.type=='ask'?'Answer':'Look'}</button>`):m=='done'&&!j.outcome&&!flash?ib('thumbs-up','It’s right','right')+ib('thumbs-down','Not right','wrong'):m=='bad'&&!lost?ib('maximize-2','See why','open'):m=='held'?ib('play','Carry on','on','go'):j?.live&&!gone.has(j.id)?ib('square','Stop','stop','red'):'';
  if($('acts').dataset.k!==acts){$('acts').innerHTML=acts;$('acts').dataset.k=acts}
  const k=JSON.stringify([m,j,D.cards,open,fresh,wrong,lost,line,jobs().map(x=>[x.id,x.live,x.mouse,x.goal])]);
@@ -239,7 +239,7 @@ pos=home();draw();requestAnimationFrame(ball);
 addEventListener('resize',()=>{pos={x:sideX(),y:inY(pos.y)};draw()});
 setInterval(()=>{if(job()?.live&&!gone.has(cur))draw();shapes()},700);
 (async()=>{let at='';for(;;){try{const d=await api('bubble?at='+at);const was=D;D=d;at=d.mark;lost=false;
-  for(const c of d.cards)if(!was.cards.some(x=>x.id==c.id)&&(c.details||c.type=='ask'||c.summary.length>=58)&&!open){open=true;fresh=false}      // too much for one line: the card opens by itself
+  for(const c of d.cards)if(!was.cards.some(x=>x.id==c.id)&&(c.details||c.type=='ask'||c.summary.length>56)&&!open){open=true;fresh=false}      // too much for one line: the card opens by itself
   draw()}catch(e){lost=true;draw();await new Promise(r=>setTimeout(r,1500))}}})();
 shell({do:'ready'});
 }

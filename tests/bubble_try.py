@@ -189,6 +189,7 @@ def person(app, hands):
     time.sleep(0.8)
     check("Aura can't press its own yes", bool(app.window.cards))
     if not stage.value("!!document.querySelector('[data-do=yes]')?.offsetWidth") or not state()["open"]:
+        time.sleep(0.4)
         hands.click(*spot("#grab"))                  # the card stepped aside for Aura's press: the person opens it again
         until(lambda: state()["open"], 5)
         time.sleep(0.5)
