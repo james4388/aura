@@ -18,7 +18,7 @@ def do(tool, **args):
     n[0] += 1; t = time.monotonic(); out = r._one(Call(f"c{n[0]}", tool, args)); took = time.monotonic() - t
     if not out.ok: print("FAILED", tool, out.text[:600])
     return out.text, took
-def ref(t, words): return re.search(r"\[(d\d+)\][^\n]*" + re.escape(words), t)[1]
+def ref(t, words): return re.search(r"\[(d\d+)\] (?:text_field|combobox|button)[^\n]*" + re.escape(words), t)[1]
 print(do("browser_open", url="http://claims.test")[0][:60])
 p = a.browser.pages[r.id][-1]
 p.cmd("Runtime.evaluate", {"expression": f"for(let i=1;i<{LINES};i++)add()"}); time.sleep(1.5)

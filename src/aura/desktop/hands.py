@@ -249,6 +249,8 @@ class Desktop:
                 shown = shown and n.role is Role.IMAGE and bool(n.name)
             if n.role in (Role.MENU_ITEM, *_STRUCTURE) and not n.name and not (n.role in (Role.CELL, Role.ROW) and name):
                 shown = False
+            if shown and n.role is Role.CELL and any(x.role in (*_BOXES, Role.CHECKBOX, Role.BUTTON, Role.LINK) and " ".join(x.name.split()) == name for x in n.walk() if x is not n):
+                shown = False                        # a cell called after the one box in it: the box is what can be worked
             if shown:
                 lines.extend("  " * depth + x for x in self._line(w, n, name).split("\n"))
                 depth += 1
