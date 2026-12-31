@@ -20,7 +20,7 @@ import httpx2
 from . import keys
 from .config import Config, add_model, build_model, set_main, write_config
 from .models import ModelError, ToolSpec, Turn, local
-from .models.openai import near
+from .models.openai import near, nothing
 
 TYPES: dict[str, dict[str, Any]] = {
     "ollama": {"title": "Ollama", "kind": "chat", "url": "http://127.0.0.1:11434", "key": "optional"},
@@ -71,7 +71,7 @@ def _get(url: str, headers: dict[str, str], where: str) -> Any:
     try:
         r = httpx2.get(url, headers=headers, timeout=httpx2.Timeout(20, connect=8), **own)
     except httpx2.ConnectError as e:
-        raise ModelError(f"nothing answers at {where}. Is it switched on, and is the address right?", "network") from e
+        raise ModelError(nothing(where, e, "Is it switched on, and is the address right?"), "network") from e
     except httpx2.TransportError as e:
         raise ModelError(f"{where} didn't answer in time", "network") from e
     if r.status_code in (401, 403) or r.status_code == 400 and "key" in r.text.lower():

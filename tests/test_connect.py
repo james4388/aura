@@ -182,3 +182,12 @@ def test_windows_keeps_keys_in_its_credential_manager(tmp_path):
         assert keys.save(var, KEY + "x", tmp_path) and keys.find(var, tmp_path) == KEY + "x"
     finally:
         assert keys.forget(var, tmp_path) and keys.find(var, tmp_path) == ""
+
+
+def test_a_mac_that_keeps_aura_off_the_network_is_named(monkeypatch):
+    from aura.models import openai
+    monkeypatch.setattr(openai.sys, "platform", "darwin")
+    no_way = OSError("[Errno 65] No route to host")
+    assert "Local Network" in openai.nothing("http://10.0.0.5:11434", no_way, "Is it on?")
+    assert openai.nothing("http://10.0.0.5:11434", OSError("Connection refused"), "Is it on?").endswith("Is it on?")
+    assert "Local Network" not in openai.nothing("http://127.0.0.1:11434", no_way, "Is it on?")

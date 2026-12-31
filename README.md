@@ -52,6 +52,8 @@ aura find WORDS   # an earlier job, or a document it opened
 aura lessons   # what it learned  aura tasks     # the task list
 ```
 
+If your model runs on another computer in your home, macOS asks once whether Aura may find devices on your local network. Say yes, or it can't reach the model.
+
 On a Mac there is also a script that needs nothing set up first: `bash scripts/aura-mac.sh "your job"`.
 
 ### The bubble

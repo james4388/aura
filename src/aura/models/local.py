@@ -8,6 +8,7 @@ from typing import Any
 import httpx2
 
 from .base import ModelError
+from .openai import nothing
 
 NEEDS = 32_000      # tokens of context Aura wants at the least
 
@@ -33,7 +34,7 @@ def look(url: str, token: str = "", timeout: float = 15.0) -> dict[str, Any]:
                     raise ModelError(f"{root} wants a token", "auth")
                 return r.json() if r.status_code == 200 else None
             except httpx2.ConnectError as e:
-                raise ModelError(f"nothing answers at {root}. Is the model server running there, and open to your network?", "network") from e
+                raise ModelError(nothing(root, e, "Is the model server running there, and open to your network?"), "network") from e
             except (httpx2.TransportError, ValueError) as e:
                 if isinstance(e, httpx2.TransportError) and path == "/api/tags":
                     raise ModelError(f"{root} didn't answer in time ({type(e).__name__})", "network") from e

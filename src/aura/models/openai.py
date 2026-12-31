@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import socket
+import sys
 import threading
 import time
 import uuid
@@ -31,6 +32,14 @@ def near(url: str) -> str:
         return "this computer"
     private = r"(10|127|192\.168|169\.254|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.[\d.]+$|f[cd][0-9a-f]{2}:|fe80:"
     return "own network" if host and ("." not in host and ":" not in host or host.endswith((".local", ".lan", ".home", ".internal")) or re.match(private, host)) else ""
+
+
+def nothing(url: str, e: Exception, more: str) -> str:
+    """Why nothing answers there. macOS keeps an app off the home network until the person allows it, and then says only that there is no way to the other computer."""
+    if sys.platform == "darwin" and near(url) == "own network" and "no route to host" in str(e).lower():
+        return (f"nothing answers at {url}. If that computer is on, macOS may be keeping Aura off your network: in System Settings, Privacy & Security, Local Network, "
+                "turn on Aura, or Terminal when you start it from there")
+    return f"nothing answers at {url}. {more}"
 
 
 def _still_there() -> list[tuple[int, int, int]]:
@@ -65,7 +74,7 @@ class _Http:
                 wait = min(patience or self.timeout, self.timeout) if not silent else self.timeout
                 r = self.client.post(self.base + path, json=body, timeout=httpx2.Timeout(wait, connect=10.0))
             except httpx2.ConnectError as e:
-                raise ModelError(f"nothing answers at {self.base}. Is the model server running?", "network") from e
+                raise ModelError(nothing(self.base, e, "Is the model server running?"), "network") from e
             except httpx2.ReadTimeout as e:
                 silent += 1
                 if silent > 1:
