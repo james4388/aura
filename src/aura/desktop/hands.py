@@ -660,8 +660,9 @@ class Desktop:
                         raise ToolError("the person stopped the run")
                     n = self._still(root, ref, s)    # what was typed before this can have changed the form
                     self._can_type(ref, n, s)
+                    picked = ""
                     if self._choice(n):
-                        self._choose(run, w, n, s, text)
+                        picked = self._choose(run, w, n, s, text)
                         read = self.settle(w, 2)     # one choice can change the rest of the form
                         root = read[1][-1][1] if read else self._controls(w.window_id)
                     else:
@@ -672,7 +673,7 @@ class Desktop:
                 now = root.find(s.node)
                 reads = now.value if now is not None else None
                 did.append(f'"{s.name}" now reads "{clip(reads, 300)}"' if reads is not None else f'typed into "{s.name}", which doesn\'t say what it reads')
-                if not alike(reads or "", text):
+                if not alike(reads or "", text) and not (picked and reads is None):
                     odd.append(s.name)
             said = "; ".join(did) + "."
             if odd:
@@ -715,23 +716,53 @@ class Desktop:
 
     def _choose(self, run: "Run", w: WindowInfo, n: Node, s: Seen, text: str) -> str:
         """A drop-down takes a choice, not text. Never select all here: that would take the whole page behind it."""
-        same = lambda v: v is not None and _same(v.strip().casefold(), text.strip().casefold())            # noqa: E731
+        same = lambda v: v is not None and _same(" ".join(v.split()).casefold(), " ".join(text.split()).casefold())            # noqa: E731
         if same(n.value):
             return f'"{s.name}" already reads "{clip(n.value or "", 300)}".'
+        if not text.strip():
+            raise ToolError(f'"{s.name}" is a drop-down: say which choice, in its own words')
         try:
             if not w.popup:
                 self.sys.focus(w.window_id)
             self.sys.perform(w.window_id, n.node_id, Action.FOCUS)
         except (RuntimeError, OSError, KeyError):
             pass
-        if self._elsewhere(w, s) or not text.strip():
-            raise ToolError(f'"{s.name}" is a drop-down, not a box to type in. Click it with desktop_click and then click the choice you want')
-        self.sys.type(text)                          # the letters go to the choice that starts with them
-        time.sleep(0.25)
-        now = self.sys.tree(w.window_id).find(s.node)
-        if now is not None and now.value is not None and not same(now.value):
-            raise ToolError(f'"{s.name}" is a drop-down and reads "{clip(now.value, 100)}" now, not "{clip(text, 100)}". Click it with desktop_click and then click the choice you want')
-        return f'"{s.name}" now reads "{clip(now.value, 300)}".' if now is not None and now.value is not None else f'Typed into the drop-down "{s.name}". Look whether it took the choice.'
+        if not self._elsewhere(w, s):
+            self.sys.type(text)                      # the letters go to the choice that starts with them
+            time.sleep(0.25)
+            now = self.sys.tree(w.window_id).find(s.node)
+            if now is not None and same(now.value):
+                return f'"{s.name}" now reads "{clip(now.value or "", 300)}".'
+            if now is not None and now.value is None and n.value is None:
+                return f'Typed into the drop-down "{s.name}". Look whether it took the choice.'
+        return self._pick(run, w, s, text, same)
+
+    def _pick(self, run: "Run", w: WindowInfo, s: Seen, text: str, same: Any) -> str:
+        """Open the list and take the choice by its words, as a person does."""
+        root = self._controls(w.window_id)
+        n, before = root.find(s.node), {x.node_id for x in root.walk()}
+        if n is None or n.role is not s.role:
+            raise ToolError(f'"{s.name}" isn\'t there any more. Look again with desktop_look')
+        if n.state.expanded is not True:
+            self._click(run, w, n, s)
+        read = self.settle(w, 2)
+        items = []
+        for x, tree in read[1] if read else []:
+            box = tree.find(s.node) if x.window_id == w.window_id else None
+            inside = {k.node_id for k in box.walk()} if box else set()
+            items += [(x, k) for k in tree.walk() if k.role in (Role.LIST_ITEM, Role.MENU_ITEM, Role.RADIO) and k.name and k.state.enabled and (x.popup or k.node_id in inside or k.node_id not in before)]
+        hit = next(((x, k) for x, k in items if same(k.name)), None)
+        if hit is None:
+            self.sys.press([], "escape")
+            has = ", ".join(dict.fromkeys(f'"{clip(k.name, 40)}"' for _, k in items[:15]))
+            raise ToolError(f'"{s.name}" is a drop-down' + (f' that reads "{clip(n.value, 100)}" now' if n.value else "") + f' and has no choice called "{clip(text, 100)}"' + (f". It has: {has}" if has else " that I can read. Click it with desktop_click and then click the choice you want"))
+        x, k = hit
+        self._click(run, x, k, Seen(x.window_id, k.node_id, k.role, k.name))
+        self.settle(w, 2)
+        now = self._controls(w.window_id).find(s.node)
+        if now is not None and now.value is not None and not same(now.value) and not same(now.name):
+            raise ToolError(f'"{s.name}" is a drop-down and reads "{clip(now.value, 100)}" now. Click it with desktop_click and then click the choice you want')
+        return f'Chose "{k.name}" in "{s.name}".'
 
     def press(self, run: "Run", keys: str) -> str:
         with self._lock:

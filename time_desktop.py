@@ -11,7 +11,7 @@ from helpers import FakeModel, FakePerson
 way, n = sys.argv[1], [0]
 s = Sites({"saved": [], "sent": []}); LINES = 10
 top = Path(tempfile.mkdtemp())
-args = s.chrome_args + ([] if sys.platform == "darwin" else ["--force-renderer-accessibility"])
+args = [*s.chrome_args, "--force-renderer-accessibility"]
 a = Aura(Config(home=top / "h", workspace=top / "w", browser={"allow_local": True, "args": args}, check=False, learn=False), models={"main": FakeModel()}, person=FakePerson())
 r = a.new_run("x"); d = a.desktop
 def do(tool, **args):
