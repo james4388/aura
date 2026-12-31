@@ -2,6 +2,7 @@
 
 import json
 import re
+import sys
 import zipfile
 
 from helpers import call
@@ -23,7 +24,7 @@ def _private(a, tmp_path):
         [call("add_tasks", titles=["Pay Marigold 417.26", "Write to quill@brambleton.example"])],
         call("read_file", path="Quillfeather/zanzibar-8231.txt"), call("write_file", path="Quillfeather/note.txt", text="Marigold lives in Wexcombe"),
         call("run_python", code="import json, subprocess\nraise ValueError('Tangerine 8231 for Marigold')"),
-        call("run_command", command="sips --out Marigold.png; ls /Quillfeather/zanzibar"),
+        call("run_command", command=("Get-Item Marigold.png" if sys.platform == "win32" else "sips --out Marigold.png") + "; ls /Quillfeather/zanzibar"),      # GitHub's Windows looks for two minutes for a command it doesn't know
         [call("start_agents", jobs=[{"name": "Marigold-receipts", "task": "Find Tangerine"}])], call("wait_agents", names=[]),
         call("made_up_tool", Quillfeather="zanzibar"), "Paid Marigold 417.26."]
 
