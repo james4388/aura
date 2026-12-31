@@ -193,3 +193,16 @@ def test_a_part_of_the_name_will_do_and_the_report_says_what_runs_it(server, tmp
 
 def test_a_run_without_a_model_can_still_be_made(make):
     assert "think-less" in make(models={"main": None}).new_run("check").without
+
+
+def test_a_bigger_model_on_the_same_server_is_tried_as_the_planner(server, tmp_path):
+    env = {**os.environ, "AURA_HOME": str(tmp_path / "h"), "PYTHONUNBUFFERED": "1"}
+    env.pop("AURA_MODEL", None)
+    (tmp_path / "h").mkdir()
+    (tmp_path / "h" / "config.toml").write_text("[browser]\nenabled = false\n")
+    server.models = ["g:26b", "g:31b"]
+    cmd = [sys.executable, "-m", "aura", "lab", "bench", "26b", "--at", server.url, "--repeats", "0", "--prove", "deep-plan", "--planner", "31b", "--yes", "--report", str(tmp_path / "r.json")]
+    p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=200)
+    assert p.returncode == 0 and "as the planner" in p.stdout and "roster" in p.stdout, p.stdout + p.stderr
+    p = subprocess.run([*cmd[:-6], "--planner", "26b", "--yes"], env=env, capture_output=True, text=True, timeout=100)
+    assert "has to be another model" in p.stdout + p.stderr

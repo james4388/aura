@@ -16,10 +16,11 @@ from .learn.scripts import Scripts
 from .control import Control
 from .loop import MAX_DEPTH, MAX_HELPERS, Outcome, Run
 from .models import Model, ModelError
+from .recall import Recall
 from .sandbox import Sandbox
 from .skills import Skills
 from .store import Store, task_lines
-from .tools import files, plain, shell, steps
+from .tools import before, files, plain, shell, steps
 from .tools.base import Tool, clip
 
 
@@ -37,6 +38,7 @@ class Aura:
         self.skills = Skills([self.cfg.home / "skills", self.cfg.workspace / "skills", *self.cfg.skill_folders])
         self.lessons = Lessons(self.store, self.cfg.unproven)
         self.scripts = Scripts(self.store)
+        self.recall = Recall(self.store, self.cfg.remember)
         self.control = Control(self.cfg.home)
         self.helper_slots = threading.Semaphore(MAX_HELPERS)
         self.runs: dict[str, Run] = {}
@@ -121,6 +123,8 @@ class Aura:
         tools += self.addons()
         if run.depth == 0:
             tools.append(self.scripts.tool())
+        if self.cfg.remember and "look-back" not in run.without:
+            tools += before.TOOLS
         if "write-steps" not in run.without:
             tools += steps.TOOLS
         return {t.name: t for t in tools}
@@ -196,6 +200,10 @@ class Aura:
             return None
 
     def after_run(self, run: Run) -> None:
+        try:
+            self.recall.job(run, run.trace.rows())
+        except Exception as e:  # noqa: BLE001 - nor may keeping it for later
+            run.trace.add("error", error=f"{type(e).__name__}: {e}", what="remembering")
         if not self.cfg.learn or run.knowledge.mode != "live":
             return
         try:

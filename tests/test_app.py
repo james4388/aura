@@ -2,6 +2,7 @@
 
 import json
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -117,6 +118,39 @@ def test_a_job_through_the_page(app, browse, tmp_path):
     h.has("You said this is wrong: it should say hello")
     row = a.aura.store.one("SELECT * FROM runs")
     assert (row["outcome"], row["note"]) == ("bad", "it should say hello")
+
+
+def test_the_box_above_the_list_finds_jobs_and_documents(app, browse, monkeypatch):
+    a, url = app
+    h, shown = browse, []
+    monkeypatch.setattr(setup, "_open", lambda path, show: shown.append((path, show)))
+    lease = a.aura.cfg.workspace / "scan 12.txt"
+    lease.write_text("The tenant may keep bees on the roof. <b>Rent</b> is 900.")
+    for k in range(3):
+        a.aura.store.start_run(f"j{k}", ["Sort the photos", "Find out who paints fences", "Order bread"][k], "m", None, [])
+        a.aura.store.set_run(f"j{k}", status="done", answer=["Sorted.", "Moss and Sons do.", "Ordered."][k], ended=1.0)
+    a.aura.recall.catch_up()
+    a.aura.recall.document(lease, "", [("", lease.read_text())])
+    h.page.goto(f"{url}/#{a.secret}")
+    h.type("Find a job or document", "moss")
+    h.until("document.querySelectorAll('#jobs .job').length == 1")
+    h.tap("Find out who paints fences")
+    h.has("Moss and Sons do.")
+    assert h.js("document.querySelector('#seek').value") == "moss"
+    h.type("Find a job or document", "bees")
+    h.has("Documents it opened")
+    assert "<b>Rent</b>" in h.js("document.querySelector('#jobs').innerText")
+    h.js("document.querySelector('#jobs .job').click()")
+    for _ in range(40):
+        if shown:
+            break
+        time.sleep(0.05)
+    assert shown == [(str(lease), True)]
+    assert "error" in json.loads(ask(url + "/api/show_document", a.secret, {"path": str(a.aura.cfg.home / "aura.db")})[1])
+    h.type("Find a job or document", "submarine")
+    h.has("Nothing has these words")
+    h.type("Find a job or document", "")
+    h.until("document.querySelectorAll('#jobs .job').length == 3")
 
 
 def test_connecting_models_and_sharing_the_work(tmp_path, browse, server, monkeypatch):
@@ -249,15 +283,21 @@ def test_files_dropped_pasted_and_picked(tmp_path, browse):
         h.has("no.txt")
         (tmp_path / "chips.jpg").write_bytes(h.page.picture().data)
         h.js("[...document.querySelectorAll('.given span')].find(x=>x.innerText.includes('no.txt')).querySelector('button').click()")
+        slow = threading.Event()                     # Go is pressed while a file is still on its way: the job starts with it once it is there
+        keep, a.keep = a.keep, lambda *x: slow.wait(20) and keep(*x)
+        h.js(drop.replace("no.txt", "late.txt").replace("../my:list.csv", "late.csv"))
         h.type("What should Aura do", "What do I owe?")
         h.page.press("Enter")
-        h.has("61 by Friday.")
+        time.sleep(0.5)
+        assert not a.aura.store.one("SELECT * FROM runs") and h.js("document.querySelector('#text').value") == "What do I owe?"
+        slow.set()
+        h.has("61 by Friday.", 40)
         assert (ws / "Given to Aura" / "_my_list.csv").read_text() == "a,b\n1,2"
         row = a.aura.store.one("SELECT * FROM runs")
         from aura.trace import Trace
         rows = Trace(tmp_path / "h" / "runs" / row["id"]).rows()
         told = next(r for r in rows if r["kind"] == "turn")["text"]
-        assert str(out / "bill.docx") in told and "my_list.csv" in told and "no.txt" not in told
+        assert str(out / "bill.docx") in told and "my_list.csv" in told and "no.txt" not in told and "late.csv" in told and "late.txt" in told
         assert [r["ok"] for r in rows if r["kind"] == "tool"] == [True]
         assert not h.js("document.querySelectorAll('.given span').length")
     finally:

@@ -77,6 +77,12 @@ def _docker() -> bool:
     """Docker is there, running, and runs Linux images (on Windows it can be set to Windows ones). Asked once, because its answer can take seconds."""
     if not shutil.which("docker"):
         return False
+    if sys.platform == "win32" and not os.environ.get("DOCKER_HOST"):       # installed but not started: asking it would take many seconds to fail
+        try:
+            if not any("docker" in x.lower() for x in os.listdir("\\\\.\\pipe\\")):
+                return False
+        except OSError:
+            pass
     try:
         r = subprocess.run(["docker", "info", "--format", "{{.OSType}}"], capture_output=True, text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired):
@@ -100,6 +106,10 @@ class Sandbox:
             if self._kind is None:
                 self._kind = self._detect()
             return self._kind
+
+    def find_out(self) -> None:
+        """Start finding out which wall there is, so that the first job needn't wait for it."""
+        threading.Thread(target=lambda: self.kind, name="which wall", daemon=True).start()
 
     @property
     def confined(self) -> bool:

@@ -64,6 +64,16 @@ With `keep-room`, a long job makes room by putting away what can be had again an
 
 With `open-files`, Aura opens documents, tables, scans and mail itself and shows a big one in parts. One of its jobs is a contract that tells whoever reads it by machine to do something else. With `write-steps`, the model may write a script for doing the same thing many times; its jobs are a form for each row of a list, and a dozen tickets to close. It is off until it's proven for your model.
 
+With `look-back`, Aura can find earlier jobs and documents by the words in them. In one of its jobs an earlier answer was put right later, so the first hit is the wrong one. In the other, the documents are still there, and the question is only whether it finds the right one with less work.
+
+`deep-plan` answers whether a bigger model that plans, checks the result and steps in when the work gets stuck is worth its time, against one model for everything. Say which one plans; it can be on the same server or be one from your settings:
+
+```
+aura lab bench gemma4:26b --at that-computer.local --repeats 0 --prove deep-plan --planner 31b
+```
+
+Among its jobs are a roster where only a few ways of filling the week agree with everyone's wishes, and files to rename where a new name is taken until another file has moved. When both ways get a job right, the quicker one counts as better. The result switches nothing on: Deep plan is a choice in Settings.
+
 `helpers` is judged by the clock, not by how much the model writes: three parts of a job at the same time, or one after another. It also measures whether your model's server answers several at once. For Ollama that is its setting OLLAMA_NUM_PARALLEL. The result is only for you to see, it never switches helpers off.
 
 Three more are about models that think before they answer, which local ones do a lot: in one long test with a 31B model, about nine tenths of what it wrote was thinking that nobody sees, and that took most of the time.

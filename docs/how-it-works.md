@@ -32,6 +32,14 @@ How much the model gets goes by what it can hold (`tools/document.py`): about a 
 
 What was opened stays in memory while Aura runs, so looking again costs no time. A file dropped on the bubble may be read where it is, without a question. A page in a browser can't tell where a file is, so there a copy goes into "Given to Aura" in Aura's folder.
 
+## Finding things from before
+
+When a job ends, Aura keeps what was asked, what you said and what came of it. When it opens a document, it keeps the text: each page or section by itself, scans too once their words have been read. All of it goes into a word index in Aura's own database on your computer (`recall.py`, SQLite's FTS5). The model looks in it with `look_back`, you with the box above the list of jobs or with `aura find`.
+
+It finds words, not meanings: a word also finds longer ones that start with it, and letters with marks are found without them. What holds more of the words comes first. The model can try other words when nothing turns up. A search by meaning would need one more model at work all the time, so it only comes if the lab shows that words miss things.
+
+What it finds is marked as information from outside, and the model is told that a document may have changed since. Keys and passwords that Aura recognizes are taken out first. When you throw a document away, its text goes from the index at the next search that would have shown it. `aura find --forget` takes out one job, one document, or everything; `remember = false` switches it off. The record of each job stays in `~/.aura/runs` either way.
+
 ## Reading a page
 
 The model gets a page as text, with a ref for each control (`browser/page.js`). Many controls have no name: a button is only an icon, a `+` is only a piece of text to anyone who doesn't know the page's code, a chart is made of shapes. So Aura asks Chrome what the page listens to for clicks, and says what a nameless control looks like: `button "" {icon: trash}`, `button "" {blue box}`. The gate goes by that too: a bin without a name still asks before it deletes.

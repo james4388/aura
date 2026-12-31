@@ -26,6 +26,7 @@ from ..models import Model
 from ..models.meter import Meter, Metered
 from ..prompts import BY_TIME, THINKING
 from ..models.narrow import Narrow
+from ..tools import document
 from .blame import admits, blame, shown
 from .jobs import SPLITS, Job, Task, World, apart, built_in
 from .stats import DROP, Tally, interval
@@ -123,13 +124,14 @@ class Lab:
     """Runs jobs for one model and keeps the results. ``standin`` marks results that no real model produced."""
 
     def __init__(self, aura: "Aura", make_model: Callable[[Job, int, Knowledge], Model] | None = None, *, model_name: str = "", standin: bool = False,
-                 jobs: list[Job] | None = None, limit: float = 5.0, workers: int = 1, say: Callable[[str], None] = lambda s: None) -> None:
+                 jobs: list[Job] | None = None, limit: float = 5.0, workers: int = 1, say: Callable[[str], None] = lambda s: None, planner: Model | None = None) -> None:
         self.aura, self.cfg, self.store = aura, aura.cfg, aura.store
         self.meter = Meter(limit)
         make = make_model or (lambda job, seed, k: aura.model("main"))
         self.make_model = lambda job, seed, k: Metered(make(job, seed, k), self.meter)
         self.model_name = model_name or aura.model("main").name
         self.standin, self.limit, self.workers, self.say = standin, limit, workers, say
+        self.planner = planner             # the bigger model, for trying what planning does
         if jobs is None:
             from .mine import my_jobs
             jobs = [*built_in(), *my_jobs(self.cfg.home / "jobs")]
@@ -265,10 +267,20 @@ class Lab:
             person = LabPerson(task.allow)
             model = ToolsOnly(job.steps, str(folder.resolve())) if tools_only else self.make_model(job, seed, know)
             mini = Aura(cfg, person, models={"main": Narrow(model, job.room) if job.room and not tools_only else model,
+                                              **(dict.fromkeys(("planner", "checker"), Metered(self.planner, self.meter)) if self.planner and "deep-plan" in on else {}),
                                               **({"learner": Metered(self.aura.model("learner"), self.meter)} if learn else {})},
                         desktop=self.aura.desktop if job.kind == "desktop" else None)
             mini.control = self.aura.control       # one mouse, whoever asks
             self._lend(mini)
+            for n, (days, asked, came) in enumerate(task.past):
+                mini.store.start_run(f"earlier-{n}", asked, "", None, [])
+                mini.store.set_run(f"earlier-{n}", status="done", answer=came, started=time.time() - 86_400 * days, ended=time.time() - 86_400 * days)
+            if task.past or task.read:
+                mini.recall.catch_up()
+                reader = mini.new_run("reading")
+                for p in task.read:
+                    document.keep(reader, p)
+                mini.runs.clear()
             looks: list[dict[str, Any]] = []
             look = mini.check
 
@@ -386,6 +398,8 @@ class Lab:
                 if not (getattr(self.aura.model("main"), "about", None) or {}).get("thinks"):
                     return [], "it is about a model's thinking, and this one has none that can be set from here"
                 return [j for j in self.jobs if j.split == "trial" and j.kind != "desktop" and not j.mine], ""
+            if name == "deep-plan" and self.planner is None:
+                return [], "say which model should plan, with --planner"
             jobs = [j for j in apart().get(name, []) if self._can(j)]
             return jobs, "" if jobs else f"there is no change named {name}, or none of its practice jobs can be done here"
         born = ""
@@ -564,7 +578,7 @@ class Lab:
 
     def settle(self, item: str, status: str, why: str, t: Tally) -> None:
         kind, name = item.split(":", 1)
-        data = {"wins": t.wins, "losses": t.losses, "both": t.both, "neither": t.neither, "cheaper": t.cheaper, "dearer": t.dearer, "evidence": round(t.good, 1), "standin": self.standin}
+        data = {"wins": t.wins, "losses": t.losses, "both": t.both, "neither": t.neither, "cheaper": t.cheaper, "dearer": t.dearer, "evidence": round(t.good, 1), "standin": self.standin, **({"planner": self.planner.name} if self.planner and name == "deep-plan" else {})}
         self.store.run("INSERT OR REPLACE INTO verdicts(kind,item,model,status,why,data,at) VALUES(?,?,?,?,?,?,?)", (kind, name, self.model_name, status, why, json.dumps(data), time.time()))
 
     # -- learning from practice, and the final score -------------------------------------------------------

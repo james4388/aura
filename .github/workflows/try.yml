@@ -73,7 +73,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(startsWith(github.ref_name, 'try/windows') && '["windows-latest"]' || startsWith(github.ref_name, 'try/mac') && '["macos-latest"]' || '["windows-latest", "macos-latest"]') }}
-        part: ["tests/test_lab.py", "tests --ignore=tests/test_lab.py"]
+        part: ["tests/test_lab.py", "tests/test_bench.py", "tests --ignore=tests/test_lab.py --ignore=tests/test_bench.py"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18
     steps:
@@ -86,7 +86,7 @@ jobs:
         run: uv run --frozen aura lab tools --set trial --repeats 5
         env: { AURA_HOME: "aura-lab-home" }
       - name: Real windows
-        if: ${{ !cancelled() && matrix.part != 'tests/test_lab.py' }}
+        if: ${{ !cancelled() && startsWith(matrix.part, 'tests --ignore') }}
         # no faulthandler: it prints every error that Windows' own reading code raises and handles inside
         run: uv run --frozen pytest -q -p no:faulthandler --tb=short tests/test_desktop_real.py tests/test_setup_models.py
         env: { AURA_TRY_DESKTOP: "1", AURA_TRY_APPS: "1" }

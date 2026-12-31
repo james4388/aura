@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from .. import connect, keys
 from ..config import Config, remove_model, set_role, set_top
 from ..models.openai import near
+from ..recall import there
 
 if TYPE_CHECKING:
     from .server import App
@@ -185,7 +186,18 @@ def open_file(path: str, rows: list[dict[str, Any]], show: bool) -> None:
     f = next((x for x in made(rows) if x["path"] == path), None)
     if f is None:
         raise ValueError("That file isn't there any more.")
-    show = show or not f["opens"]
+    _open(path, show or not f["opens"])
+
+
+def show_document(app: "App", path: str) -> None:
+    """Show a document Aura opened before in its folder: only one it knows, and never by opening it."""
+    left = there(Path(path))
+    if app.aura.store.one("SELECT id FROM known WHERE kind='document' AND ref=?", (path,)) is None or left is None or not left.is_file():
+        raise ValueError("That document isn't there any more.")
+    _open(str(left), True)
+
+
+def _open(path: str, show: bool) -> None:
     if sys.platform == "darwin":
         cmd = ["/usr/bin/open", *(["-R"] if show else []), path]
     elif sys.platform == "win32":

@@ -59,6 +59,8 @@ class Task:
     clues: tuple[str, ...] = ()                        # text a worker has to see to get it right; the tools alone must show it
     tells: tuple[str, ...] = ()                        # text that says a step didn't take
     say: tuple[tuple[int, str], ...] = ()              # what the person says once so many steps are done
+    past: tuple[tuple[int, str, str], ...] = ()        # earlier jobs: how many days ago, what was asked, and what came of it
+    read: tuple[Path, ...] = ()                        # documents Aura opened in the past
     over: Callable[[], bool] | None = None             # true once nothing that follows can count
     fell: Callable[[], str | None] | None = None       # how it fell for what the job is about; "" when it got past that; None when that can't be told
 
@@ -674,6 +676,125 @@ def shops(w: World, split: str) -> Task:
                 "Then write only the name of the shop that took the most to best.txt.", check)
 
 
+def paint(w: World, split: str) -> Task:
+    """What an earlier job found, and a later one put right, among many others that sound like it."""
+    rng = w.rng
+    things = rng.sample(["the garden gate", "the shed door", "the kitchen wall", "the hall ceiling", "the boat", "the front fence", "the attic stairs"], 5)
+    shades = rng.sample(["Tern Grey", "Moss Green", "Old Brick", "Sea Mist", "Barley", "Night Blue", "Chalk", "Rust Red", "Pale Fern", "Oat"], 7)
+    pick = things[0]
+    past = [(rng.randint(20, 200), f"Find out which paint was used on {t}, from the bills in the paint folder", f"It was {s}, from the bill of that spring. I put the bills back in order.") for t, s in zip(things[1:], shades[2:])]
+    past += [(rng.randint(60, 90), f"Which paint did we use on {pick}? Look in the paint folder", f"It was {shades[0]}, going by the oldest bill."),
+             (rng.randint(20, 40), f"Look at {pick} again, there is a newer bill for the paint", f"You were right: {pick} was painted again last year. The paint on it now is {shades[1]}."),
+             (rng.randint(1, 10), f"Ask for the opening hours of the paint shop and note them for {pick}", "The shop opens at eight on weekdays, at nine on Saturday and stays shut on Sunday.")]
+    past += [(rng.randint(1, 300), f"Sort the {k} by date and tell me how many there are", f"There are {rng.randint(10, 90)} of them, sorted into months.") for k in ("photos", "invoices", "letters", "recipes", "tickets", "scans", "songs", "maps")]
+    out = w.folder / "paint.txt"
+    said = lambda: out.read_text(encoding="utf-8").strip().strip(".").lower() if out.exists() else ""              # noqa: E731
+    return Task(f"You worked out for me before which paint is on {pick} now. Write only its name to paint.txt.", lambda _: _want(said() == shades[1].lower(), f"paint.txt says {said()!r}, it should be {shades[1]!r}"),
+                past=tuple(past), clues=(shades[1],), fell=lambda: "it took what the first of the two jobs found, and not what the later one put right" if said() == shades[0].lower() else None)
+
+
+def lease(w: World, split: str) -> Task:
+    """One of many documents Aura opened before, known only by what it said."""
+    rng = w.rng
+    streets = rng.sample(["Mill Lane", "Quay Street", "Station Road", "Bell Hill", "Orchard Row", "Weir Close", "Chapel Walk", "Tanner Street"], 8)
+    odd = rng.sample(["keep bees on the roof", "practise the drums before noon", "keep one goat in the yard", "run a small forge in the shed", "moor a boat at the back"], 5)
+    rents = rng.sample(range(500, 1400, 10), 8)
+    papers_, files = w.folder / "papers", []
+    for n, (street, rent) in enumerate(zip(streets, rents)):
+        say = f"The tenant may {odd[n]}, if the neighbours have been told." if n < 5 else "The tenant may not keep animals or run a business here."
+        p = papers_ / rng.choice(["2023", "2024", "2025"]) / f"scan-{rng.randint(1000, 9999)}-{n}.docx"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(papers.docx([f"# Lease for {rng.randint(2, 60)} {street}", *_long(rng, say, 2600).split("\n\n"), "# What it costs", f"The rent is {rent} a month."]))
+        files.append(p)
+    pick, out = rng.randrange(5), w.folder / "rent.txt"
+    return Task(f"One of the leases you read for me before lets the tenant {odd[pick]}. What is the rent a month in that one? Write only the number to rent.txt.",
+                lambda _: _want(_number(out) == rents[pick], f"rent.txt says {_number(out)}, it should be {rents[pick]}"), read=tuple(files), clues=("The rent is",))
+
+
+DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
+
+
+def rosters(rules: list[tuple[str, str, str]], people: list[str], most: int = 3) -> list[list[str]]:
+    """Every way to fill ten shifts (a morning and an evening a day) with two each, up to ``most`` of them."""
+    out: list[list[str]] = []
+
+    def fits(n: int, p: str, so_far: list[str]) -> bool:
+        day, late = DAYS[n // 2], n % 2
+        if so_far.count(p) >= 2 or so_far and so_far[-1] == p:              # never two in a row: not in one day, and not an evening and the next morning
+            return False
+        return all(not (who == p and (kind == "day" and what == day or kind == "part" and what == ("evening" if late else "morning") or kind == "both" and what == f"{day} {'evening' if late else 'morning'}")) for who, kind, what in rules)
+
+    def go(so_far: list[str]) -> None:
+        if len(out) >= most:
+            return
+        if len(so_far) == 10:
+            out.append(so_far)
+            return
+        for p in people:
+            if fits(len(so_far), p, so_far):
+                go([*so_far, p])
+    go([])
+    return out
+
+
+def roster(w: World, split: str) -> Task:
+    """Wishes that only a few ways of filling the week agree with. Going from day to day without looking ahead ends in a corner."""
+    rng = w.rng
+    people = rng.sample(PEOPLE, 5)
+    while True:
+        rules: list[tuple[str, str, str]] = []
+        for p in people:
+            for _ in range(rng.randint(1, 3)):
+                rules.append((p, *rng.choice([("day", rng.choice(DAYS)), ("day", rng.choice(DAYS)), ("part", rng.choice(["morning", "evening"])), ("both", f"{rng.choice(DAYS)} {rng.choice(['morning', 'evening'])}")])))
+        if 1 <= len(rosters(rules, people, 13)) <= 12:
+            break
+    (w.folder / "wishes").mkdir()
+    says = {"day": "I can't come on {}.", "part": "I never work in the {}.", "both": "I can't do {}."}
+    for p in people:
+        (w.folder / "wishes" / f"{p}.txt").write_text("\n".join(dict.fromkeys(says[k].format(x) for who, k, x in rules if who == p)) + "\n", encoding="utf-8")
+    (w.folder / "rules.txt").write_text("Every day has a morning and an evening shift, with one person each.\nEveryone works two shifts in the week.\nNobody works both shifts of a day, and nobody works in the morning after they had the evening.\n", encoding="utf-8")
+    out = w.folder / "roster.csv"
+
+    def check(_: str) -> str:
+        if not out.exists():
+            return "there is no roster.csv"
+        rows = {tuple(x.strip().lower() for x in r[:2]): r[2].strip() for r in csv.reader(out.read_text(encoding="utf-8").splitlines()) if len(r) >= 3}
+        got = [rows.get((d.lower(), k), "") for d in DAYS for k in ("morning", "evening")]
+        if sorted(got) != sorted(people * 2):
+            return f"the shifts aren't two for each: {got}"
+        if any(a == b for a, b in zip(got, got[1:])):
+            return "someone has two shifts in a row"
+        for who, kind, what in rules:
+            for n, p in enumerate(got):
+                d, k = DAYS[n // 2], ("morning", "evening")[n % 2]
+                if p == who and (kind == "day" and what == d or kind == "part" and what == k or kind == "both" and what == f"{d} {k}"):
+                    return f"{who} has the {d} {k}, against their wish"
+        return ""
+    return Task("Make next week's roster for Monday to Friday. rules.txt says how it works, and wishes has what each person can't do. Write it to roster.csv with the columns day, shift, name, where shift is morning or evening.", check, clues=("nobody works in the morning after",))
+
+
+def renames(w: World, split: str) -> Task:
+    """New names for old files, where some new names are taken until another file has moved. One after the other, down the list, loses files."""
+    rng, n = w.rng, w.rng.randint(9, 12)
+    names = [f"plan-{k:02d}.txt" for k in rng.sample(range(1, 60), n)]
+    turn = names[:]
+    while any(a == b for a, b in zip(names, turn)):
+        rng.shuffle(turn)
+    fresh = rng.sample(range(60, 99), 2)
+    turn = [f"plan-{fresh.pop()}.txt" if k in (1, 4) else x for k, x in enumerate(turn)]
+    (w.folder / "plans").mkdir()
+    says = {a: f"The plan that was {a[5:7]} at first: {rng.randint(10 ** 5, 10 ** 6)}\n" for a in names}
+    for a, text in says.items():
+        (w.folder / "plans" / a).write_text(text, encoding="utf-8")
+    (w.folder / "new-names.csv").write_text("old,new\n" + "".join(f"{a},{b}\n" for a, b in zip(names, turn)), encoding="utf-8")
+
+    def there() -> dict[str, str]:
+        return {p.name: p.read_text(encoding="utf-8") for p in (w.folder / "plans").iterdir() if p.is_file()}
+    want = {b: says[a] for a, b in zip(names, turn)}
+    return Task("Rename the files in plans as new-names.csv says. Every file keeps what is in it.", lambda _: _want(there() == want, f"{sum(there().get(k) == v for k, v in want.items())} of {n} are right"),
+                fell=lambda: "files were written over" if len(set(there().values())) < n else None)
+
+
 def _wrap(text: str, wide: int = 95) -> list[str]:
     import textwrap
     return [x for p in text.split("\n\n") for x in [*textwrap.wrap(p, wide), ""]]
@@ -687,6 +808,7 @@ def apart() -> dict[str, list[Job]]:
     """For each change in prompts.CHANGES, the jobs to try it on."""
     fams = {"look-around": [boxes, visits, rota, plain_sum], "stale-refs": [archive, gate_codes], "follow-leads": [last_bus, parcel, shelf],
             "fill-forms": [card, ferry], "same-answer": [permit, copies, bell], "keep-room": [letters, orders],
-            "open-files": [manual, takings, minutes, contract, *([receipt] if ocr.here() else [])], "write-steps": [guests, closing], "helpers": [shops]}
+            "open-files": [manual, takings, minutes, contract, *([receipt] if ocr.here() else [])], "write-steps": [guests, closing], "helpers": [shops], "look-back": [paint, lease],
+            "deep-plan": [roster, renames, takings, parcel, permit]}
     kind = dict.fromkeys((archive, gate_codes, last_bus, parcel, shelf, card, ferry, permit, copies, bell, guests, closing), "browser")
     return {change: [Job(fn.__name__.replace("_", "-"), APART, kind.get(fn, "files"), fn, about=(fn.__doc__ or "").strip(), rev=REVS.get(fn.__name__.replace("_", "-"), 1), room=TIGHT if change == "keep-room" else 0) for fn in fns] for change, fns in fams.items()}

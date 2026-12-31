@@ -7,6 +7,7 @@ workspace = "~/Aura"            # the folder it may work in freely
 folders = ["~/Documents/work"]  # other folders it may read and change
 check = true                    # a second look at finished work, with fresh eyes
 learn = true                    # turn mistakes into lessons
+remember = true                 # find earlier jobs and opened documents again by their words
 unproven_lessons = true         # show lessons the lab hasn't tested yet, marked as such
 skill_folders = ["~/.claude/skills"]
 on = []                         # ways of working that aren't proven yet, like "think-less", to use all the same

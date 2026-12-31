@@ -35,6 +35,7 @@ def _size(n: int) -> str:
 
 def read(run: "Run", path: str, p: Path, rest: str, part: str, start: int, lines: int) -> Out | str:
     d = get(run, p, rest)
+    _keep(run, p, rest, d)
     if d["kind"] == "table":
         return _table(run, path, p, rest, d, part, start, lines)
     if d["kind"] in ("zip", "tar"):
@@ -61,6 +62,20 @@ def read(run: "Run", path: str, p: Path, rest: str, part: str, start: int, lines
             note += f"\n[{_named(d, scans)} {'is a picture' if len(scans) == 1 else 'are pictures'}: read_file with part shows {'it' if len(scans) == 1 else 'them'}.]"
         return run.outside(path, _cut(whole, start, room, "read_file(") + (("\n\n" + _files(path, d, "attached")) if d.get("files") else "")) + note
     return run.outside(path, _overview(path, d, room)) + note + _how(path, d)
+
+
+def keep(run: "Run", p: Path) -> None:
+    _keep(run, p, "", get(run, p, ""))
+
+
+def _keep(run: "Run", p: Path, rest: str, d: dict[str, Any]) -> None:
+    """Its words go into Aura's own index, so it can be found again. Of a large table that is what stands at its top and its end."""
+    if d["kind"] == "table":
+        parts = [(f"sheet {t['name']}", "\n".join([*t["above"], ", ".join(str(was or c) for c, _, was in t["columns"]), *(x for _, x in [*t["first"], *t["last"]])])) for t in d["tables"]]
+    else:
+        parts = [(x["name"], "\n".join(y for y in (x.get("text", ""), x.get("seen", "")) if y)) for x in d.get("parts", [])]
+    if any(t.strip() for _, t in parts):
+        run.aura.recall.document(p, rest, parts, str(sum("seen" in x for x in d.get("parts", []))))
 
 
 def _whole(d: dict[str, Any]) -> str:
@@ -141,6 +156,7 @@ def _words(run: "Run", d: dict[str, Any], p: Path, rest: str, pages: list[int], 
             return None
         for n, w in zip(need, got):
             d["parts"][n]["seen"] = w
+        _keep(run, p, rest, d)
     return [d["parts"][n].get("seen", "") for n in pages]
 
 

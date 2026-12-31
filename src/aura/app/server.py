@@ -125,6 +125,7 @@ class App:
         self.now = Now()
         self.session: list[str] = []                 # the jobs started or picked up since Aura was opened, oldest first
         self.aura = Aura(cfg, self.window, self._listen, **kw)
+        self.aura.sandbox.find_out()
         self.secret = secrets.token_urlsafe(24)
         self.live: dict[str, Any] = {}
         self.pick_folder: Callable[[], str] | None = None      # asks the person for a folder; the program's own window can, a page in a browser can't
@@ -338,6 +339,11 @@ class App:
             return {}
         if what in ("open", "show"):
             setup.open_file(str(d["path"]), Trace(self.aura.cfg.home / "runs" / self.aura.store.get_run(str(d["run"]))["id"]).rows(), what == "show")      # type: ignore[index]
+            return {}
+        if what == "find":
+            return {"found": [{k: h[k] for k in ("kind", "ref", "title", "part", "at")} | {"bit": " ".join(h["bit"].split())[:240]} for h in self.aura.recall.find(str(d["words"])[:200], most=12)]}
+        if what == "show_document":
+            setup.show_document(self, str(d["path"]))
             return {}
         if what == "task":
             self.aura.store.set_task(int(d["id"]), str(d["status"]))

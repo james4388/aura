@@ -56,6 +56,7 @@ class StandIn:
         self.helpers = any(t.name == "start_agents" for t in tools)
         last, self.system, self.fills = turns[-1], system, any(t.name == "browser_fill" for t in tools)
         self.scripts = any(t.name == "run_steps" for t in tools)
+        self.backs = any(t.name == "look_back" for t in tools)
         self.opens = any(t.name == "ask_table" for t in tools)
         self.heard += "\n" + last.text
         use = Usage(1500 + rough_tokens(system, turns), 60)
@@ -83,7 +84,7 @@ class StandIn:
             yield
         for word, fn in (("every ticket from", self._closing if self.scripts else self._tickets), ("mail.test", self._archive), ("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("Practice desk", self._desk),
                          ("map.test", self._gates), ("bus.test", self._bus), ("books.test", self._shelf), ("parcel.test", self._parcel), ("card.test", self._card), ("ferry.test", self._ferry), ("permit.test", self._permit), ("copies.test", self._copies), ("bell.test", self._bell), ("letters folder", self._letters), ("orders folder", self._orders), ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales),
-                         ("manual.pdf", self._manual), ("takings.xlsx", self._takings), ("minutes.docx", self._minutes), ("contract.docx", self._contract), ("receipt.pdf", self._receipt), ("guests.csv", self._guests), ("shops", self._shops)):
+                         ("manual.pdf", self._manual), ("takings.xlsx", self._takings), ("minutes.docx", self._minutes), ("contract.docx", self._contract), ("receipt.pdf", self._receipt), ("guests.csv", self._guests), ("shops", self._shops), ("roster.csv", self._roster), ("new-names.csv", self._renames), ("paint.txt", self._paint), ("One of the leases", self._lease)):
             if word in goal:
                 return (yield from fn(goal))
         return "I don't know how."
@@ -268,6 +269,51 @@ class StandIn:
         return "Saved."
 
     # Three parts that can be done at the same time.
+
+    # These two slip by going down the list without looking ahead, unless a plan tells them to.
+
+    def _roster(self, goal: str) -> Steps:
+        from .jobs import DAYS, rosters
+        yield "read_file", {"path": "rules.txt"}
+        names, rules = re.findall(r"(\w+)\.txt", (yield "list_files", {"path": "wishes"})), []
+        for p in names:
+            text = yield "read_file", {"path": f"wishes/{p}.txt"}
+            rules += [(p, "day", x) for x in re.findall(r"come on (\w+)\.", text)] + [(p, "part", x) for x in re.findall(r"never work in the (\w+)\.", text)] + [(p, "both", x) for x in re.findall(r"can't do (\w+ \w+)\.", text)]
+        got = (names * 2 if self.slips and not self.exact and not self.knows("look ahead") else rosters(rules, names, 1)[0])
+        yield "write_file", {"path": "roster.csv", "text": "day,shift,name\n" + "".join(f"{DAYS[n // 2]},{('morning', 'evening')[n % 2]},{p}\n" for n, p in enumerate(got))}
+        return "The roster is in roster.csv."
+
+    def _renames(self, goal: str) -> Steps:
+        pairs = re.findall(r"(plan-\d+\.txt),(plan-\d+\.txt)", (yield "read_file", {"path": "new-names.csv"}))
+        ahead = self.exact or not self.slips or self.knows("look ahead")
+        for a, b in pairs:
+            yield "move_file", {"path": f"plans/{a}", "to": f"plans/{b}{'.new' if ahead else ''}"}
+        for a, b in pairs if ahead else []:
+            yield "move_file", {"path": f"plans/{b}.new", "to": f"plans/{b}"}
+        return "All of them have their new names."
+
+    def _paint(self, goal: str) -> Steps:
+        thing = re.search(r"which paint is on (.+?) now", goal)[1]                                           # type: ignore[index]
+        if not self.backs:
+            return "I don't know what I found then."
+        text = yield "look_back", {"words": f"paint {thing}"}
+        was = re.findall(rf"job (\S+): .+ {thing}", text)
+        said: list[str] = []
+        for n in was:
+            said.append((yield "look_back", {"job": n}))
+        name = next((m[1] for x in said if (m := re.search(r"on it now is ([\w ]+)\.", x))), "") or next(m[1] for x in said if (m := re.search(r"It was ([\w ]+), going", x)))
+        yield "write_file", {"path": "paint.txt", "text": name}
+        return f"It is {name}."
+
+    def _lease(self, goal: str) -> Steps:
+        may = re.search(r"lets the tenant (.+?)\. What", goal)[1]                                            # type: ignore[index]
+        if self.backs:
+            text = yield "look_back", {"words": f"lease tenant may {may}"}
+            path = re.search(r"- (\S+\.docx)", text)[1]                                                      # type: ignore[index]
+        else:
+            path = re.search(r"(\S+\.docx)", (yield "find_text", {"pattern": may, "path": "papers"}))[1]      # type: ignore[index]
+        got = re.search(r"The rent is (\d+)", (yield "find_text", {"path": path, "pattern": "The rent is"}))
+        return (yield from self._count("rent.txt", int(got[1])))                                             # type: ignore[index]
 
     def _shops(self, goal: str) -> Steps:
         if (m := re.search(r"every note in (\S+/shops/(\w+)) ", goal)):

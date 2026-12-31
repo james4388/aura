@@ -38,6 +38,8 @@ class Notes:
         self.file = lab.cfg.home / "lab" / f"unfinished-{re.sub(r'[^A-Za-z0-9.-]+', '-', lab.model_name)}.json"
         m = describe(mod)
         same = {"code": code()["code"], "off": sorted(lab.cfg.off), "on": sorted(lab.cfg.on), **{k: m.get(k) for k in ("model", "provider", "effort", "quantization", "max_output", "tool_mode", "vision")}}
+        if lab.planner is not None:
+            same["planner"] = lab.planner.name
         self.data: dict[str, Any] = {"same": same, "at": time.time(), "trials": {}}
         self.old = ""                       # why an unfinished one can't go on
         self.on = False                     # whether this goes on with an earlier one

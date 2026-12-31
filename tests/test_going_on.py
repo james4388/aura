@@ -237,7 +237,7 @@ def test_one_ctrl_c_ends_it_with_a_report_and_the_same_command_goes_on(server, t
     (tmp_path / "h").mkdir()
     (tmp_path / "h" / "config.toml").write_text("[browser]\nenabled = false\n")
     rep = tmp_path / "r.json"
-    cmd = [sys.executable, "-m", "aura", "lab", "bench", "--at", server.url, "--family", "settings", "--family", "ledger", "--repeats", "3", "--prove", "--yes", "--report", str(rep)]
+    cmd = [sys.executable, "-m", "aura", "lab", "bench", "--at", server.url, "--family", "settings", "--family", "ledger", "--repeats", "3", "--prove", "look-around", "keep-room", "--yes", "--report", str(rep)]
     server.silent_from = 4
     p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
     end = time.monotonic() + 90

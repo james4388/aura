@@ -110,9 +110,10 @@ function words(){const j=job(),m=mode();if(lost)return 'Aura has closed. Start i
 // ---- files handed over: picked, dropped or pasted. Where the window knows a file's place, only that is passed on; otherwise a copy goes to Aura
 let given=[];const chips=()=>given.length?`<div class="given">${given.map((f,n)=>`<span title="${esc(f.path)}">${ic(f.busy?'clock':'file-text')}<b>${esc(f.name)}</b>${ib('x','Leave this file out','ungive','',`data-n="${n}"`)}</span>`).join('')}</div>`:'';
 function hand(fs){for(const f of fs||[])if(!given.some(x=>x.path===f.path))given.push(f);if(given.length)handed()}
+let pressed=false;                                // Go was pressed while a file was still on its way: it goes once the file is there
 async function send1(f){const me={name:f.name||'picture.png',path:'…'+Math.random(),busy:true};given.push(me);handed();
  try{const r=await fetch('/api/give',{method:'POST',headers:{'X-Aura':key,'X-Name':encodeURIComponent(me.name)},body:f}),d=await r.json();if(d.error)throw Error(d.error);Object.assign(me,d,{busy:false})}
- catch(e){given=given.filter(x=>x!==me);oops(e.message.includes('fetch')?'That file couldn’t be read. A folder can’t be dropped here.':e.message)}handed()}
+ catch(e){pressed=false;given=given.filter(x=>x!==me);oops(e.message.includes('fetch')?'That file couldn’t be read. A folder can’t be dropped here.':e.message)}handed();if(pressed&&!given.some(f=>f.busy)){pressed=false;$('say1')?.form.requestSubmit()}}
 const attach=()=>PICKS()?api('pick_files',{}).then(d=>hand(d.files),e=>oops(e.message)):(()=>{const i=document.createElement('input');i.type='file';i.multiple=true;i.onchange=()=>[...i.files].forEach(send1);i.click()})();
 const carries=e=>[...e.dataTransfer?.types||[]].includes('Files');
 addEventListener('dragover',e=>{if(carries(e)){e.preventDefault();e.dataTransfer.dropEffect='copy';document.body.classList.add('drop')}});
@@ -217,7 +218,7 @@ stage.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(b){t
 $('line').onclick=()=>act('open');
 stage.addEventListener('pointerdown',e=>{if(e.target.closest('#card'))setTyping(true)});
 stage.addEventListener('input',()=>shell({do:'typed'}));
-stage.addEventListener('submit',e=>{e.preventDefault();const i=$('say1'),v=i.value.trim(),j=job(),c=cardOf(j),m=mode(),files=given.map(f=>f.path),asked=m=='ask'||j&&wrong==j.id;if(!v&&(asked||!files.length)||given.some(f=>f.busy))return;i.value='';if(!asked)given=[];
+stage.addEventListener('submit',e=>{e.preventDefault();const i=$('say1'),v=i.value.trim(),j=job(),c=cardOf(j),m=mode(),files=given.map(f=>f.path),asked=m=='ask'||j&&wrong==j.id;if(!v&&(asked||!files.length))return;if(!asked&&given.some(f=>f.busy)){pressed=true;return}i.value='';if(!asked)given=[];
  if(m=='ask'){post('answer',c.type=='ask'?{id:c.id,ok:true,text:v}:{id:c.id,ok:false,note:v})}
  else if(j&&wrong==j.id){post('verdict',{run:j.id,ok:false,note:v});wrong='';open=false;setTyping(false);say('Thanks. I’ll learn from that');setTimeout(()=>{gone.add(j.id);draw()},2500)}
  else if(j&&!gone.has(j.id))post('say',{run:j.id,text:v,files});

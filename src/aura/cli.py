@@ -316,6 +316,24 @@ def _find_local(at: str, part: str, yes: bool) -> tuple[str, dict[str, Any]]:
     return name, d
 
 
+def _planner(aura: Any, a: argparse.Namespace) -> Any:
+    """The bigger model for --planner: one from the settings by its name, or one on the server at --at by a part of its name."""
+    if a.planner in aura.cfg.models:
+        m = build_model(a.planner, aura.cfg.models[a.planner])
+    elif a.at:
+        m = build_model(*_find_local(a.at, a.planner, a.yes))
+    else:
+        raise ModelError(f"there is no model named {a.planner!r} in your settings", "not_found")
+    if m.name == aura.model("main").name:
+        raise ValueError("The planner has to be another model than the one that does the work.")
+    if describe(m)["provider"] not in ("this computer", "own network"):
+        if not any(m.price):
+            raise ValueError(f"There is no price for {m.name} in the settings (price_in, price_out), so a spending limit couldn't hold.")
+        print(f"{m.name} is paid by use. It plans, looks at each result and helps when the work gets stuck: about ${(15_000 * m.price[0] + 2000 * m.price[1]) / 1e6:.2f} to ${(80_000 * m.price[0] + 12_000 * m.price[1]) / 1e6:.2f} a job, up to {PLANNED} jobs."
+              + f" It stops by itself before ${a.limit or 3:.2f}.")
+    return m
+
+
 def _pick_paid(name: str) -> str:
     """A model that costs money: make sure it is in the settings, has a key, and answers to it. Nothing here is charged for."""
     cfg = Config.load()
@@ -363,6 +381,7 @@ def _pick_paid(name: str) -> str:
 
 
 PROOF_PAIRS = 12
+PLANNED = 24                     # the most jobs a planner is tried on
 
 
 def _outside(a: argparse.Namespace, lab: Any, main: Any, watch: Any) -> int:
@@ -421,12 +440,15 @@ def cmd_bench(a: argparse.Namespace) -> int:
             aura._models = {"main": StandIn(0)}
         lab = Lab(aura, limit=a.limit or 0, workers=a.workers, say=watch.say, **({"make_model": lambda j, s, k: StandIn(f"{j.name}/{s}"), "model_name": "stand-in", "standin": True} if a.what == "tools" or a.standin else {}))
         lab.explain = True
+        if a.planner:
+            lab.planner = _planner(aura, a)
         if a.outside:
             return _outside(a, lab, aura.model("main"), watch)
         jobs = [j for j in lab.jobs if (not a.family or j.family in a.family) and (j.split == a.set or j.mine)]
         main = aura.model("main")
         notes = bench.Notes(lab, main, a.fresh) if a.what == "bench" else None
-        known = {r["item"]: r["status"] for r in lab.store.all("SELECT item, status FROM verdicts WHERE kind='change' AND model=?", (lab.model_name,))}
+        known = {r["item"]: r["status"] for r in lab.store.all("SELECT item, status, data FROM verdicts WHERE kind='change' AND model=?", (lab.model_name,))
+                 if r["item"] != "deep-plan" or lab.planner and json.loads(r["data"]).get("planner") == lab.planner.name}
         had = notes.data["trials"] if notes else {}
         repeats = a.repeats if a.repeats is not None else 3 if a.what == "tools" else 1
         wanted = [c for c in CHANGES if c not in UNPROVEN] if a.prove == [] else a.prove or []
@@ -527,7 +549,9 @@ def cmd_bench(a: argparse.Namespace) -> int:
                               + (", so helpers can save time." if x["times_as_fast"] >= 1.3 else ". It answers one after another, so helpers save no time with it."))
                     except ModelError as e:
                         print(f"  How the server does with several at once couldn't be measured: {e}")
-                if status == "kept" and c in UNPROVEN and not a.standin:
+                if c == "deep-plan" and lab.planner:
+                    print(f"  That was with {lab.planner.name} as the planner. " + ("To work that way: Settings, Deep plan." if status == "kept" else "One model for all stays the better choice." if status == "dropped" else "It is off unless you pick it: Settings, Deep plan."))
+                elif status == "kept" and c in UNPROVEN and not a.standin:
                     print(f"  From now on Aura works this way with {lab.model_name}.")
                 write(rep)
             rep["cost"] = round(lab.spent, 4)
@@ -642,6 +666,21 @@ def cmd_runs(a: argparse.Namespace) -> int:
     for r in aura.store.all("SELECT * FROM runs WHERE parent IS NULL ORDER BY started DESC LIMIT ?", (a.n,)):
         ok = {"ok": f"{GREEN}right{OFF}", "bad": f"{RED}wrong{OFF}"}.get(r["outcome"], "")
         print(f"{r['id']}  {r['status']:<8} {ok:<5} {r['steps'] or 0:>3} steps  {_short({'g': r['goal']})}")
+    return 0
+
+
+def cmd_find(a: argparse.Namespace) -> int:
+    aura, words = _aura(), " ".join(a.words)
+    if a.forget:
+        n = aura.recall.forget("" if words == "everything" else words) if words else 0
+        print("Forgotten. The files themselves and the list of jobs are as they were." if n else "There is nothing by that name. Give a job's number or a document's whole path, as aura find shows them, or: everything")
+        return 0 if n else 1
+    if not aura.cfg.remember:
+        print("Remembering is switched off in the settings (remember = false).")
+        return 1
+    for h in aura.recall.find(words, most=a.n):
+        day = time.strftime("%Y-%m-%d", time.localtime(h["at"]))
+        print(f"{day}  {BOLD}{h['ref']}{OFF}  {_short({'g': h['title']}) if h['kind'] == 'job' else h['part']}\n            {' '.join(h['bit'].split())}")
     return 0
 
 
@@ -886,6 +925,10 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("say", nargs="*")
     c = add("runs", cmd_runs, "List earlier runs.")
     c.add_argument("-n", type=int, default=20)
+    c = add("find", cmd_find, "Find earlier jobs, and documents Aura opened, by words.")
+    c.add_argument("words", nargs="+", help="with --forget: a job's number, a document's whole path, or: everything")
+    c.add_argument("-n", type=int, default=8)
+    c.add_argument("--forget", action="store_true", help="take it out of what Aura can find")
     c = add("show", cmd_show, "Show what a run did.")
     c.add_argument("run", nargs="?")
     c.add_argument("--full", action="store_true")
@@ -917,6 +960,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--report", help="tools, bench: where to write the whole report")
     c.add_argument("--fresh", action="store_true", help="bench: start over, where it would go on with one that was stopped")
     c.add_argument("--prove", nargs="*", metavar="CHANGE", help="bench: then also do jobs with and without a change to Aura, to see if it helps. With no name: those that aren't settled")
+    c.add_argument("--planner", metavar="MODEL", help="bench --prove deep-plan: the bigger model that plans, by its name in your settings or on the server at --at")
     c.add_argument("--outside", choices=["miniwob"], help="bench: a public benchmark instead of Aura's own jobs, fetched from its makers the first time")
     c.add_argument("--minutes", type=int, default=0, help="bench: start nothing new once so many minutes have passed. The same command goes on from there")
     c.add_argument("--csv", help="compare: write every run to this file")

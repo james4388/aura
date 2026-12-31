@@ -23,6 +23,7 @@ PICTURES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".
 
 
 #: How a file starts that has two bytes for each letter, as some Windows programs write them.
+NOTES = {".txt", ".md", ".rst", ".org", ""}         # text that people write; code and data are not worth finding again by their words
 WIDE = (b"\xff\xfe", b"\xfe\xff")
 #: A web page is text to a job that writes one, so it is shown as it is written; its parts are there when asked for.
 HTML = {".html", ".htm", ".xhtml"}
@@ -71,6 +72,8 @@ def read_file(run: "Run", path: str, start: int = 1, lines: int = 400, part: str
     if b"\0" in raw[:4000] and raw[:2] not in WIDE:
         return f"{path} is not text ({len(raw):,} bytes). Use a command or a script to open it."
     all_lines = _text(raw).splitlines()
+    if p.suffix.lower() in NOTES and len(raw) < 2_000_000:
+        run.aura.recall.document(p, "", [("", "\n".join(all_lines))])
     got = all_lines[max(0, start - 1): max(0, start - 1) + lines]
     if whole:                                        # as much as this model has room for, in whole lines
         size, most = 0, min(40_000, document.budget(run))
