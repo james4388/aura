@@ -40,7 +40,8 @@ On a Mac, turn on Terminal (or the app you start Aura from) under System Setting
 ## Use
 
 ```bash
-aura bubble                               # a small bubble at the edge of your screen (Mac and Windows)
+aura install --open                       # an Aura icon in Applications or the Start menu, and start it
+aura bubble                               # the same from Terminal: a small bubble at the edge of your screen (Mac and Windows)
 aura app                                  # the full window, in your browser
 aura run "Put the totals of sales.csv in summary.txt"
 aura good                                 # it did what you asked
@@ -56,6 +57,15 @@ On a Mac there is also a script that needs nothing set up first: `bash scripts/a
 `aura bubble` puts Aura at the edge of your screen. Click it, or press Option+Space (Ctrl+Alt+Space on Windows), and say what to do. While it works, one line says what it is about to do, the ring is its checklist, and the window it works in has an outline with a Stop button. Its own pointer shows where it is going to press. It asks you yes or no right there. Escape twice stops it.
 
 The bubble isn't in the pictures Aura takes, Aura's own clicks go through it, and what Aura types never lands in it, so it can't answer its own questions. Only one job at a time has the mouse, the keyboard and your apps. Helpers read web pages, work with files and run commands in the background.
+
+### The full window
+
+The arrows on the bubble's card open it. It has the jobs of today and before, each with its checklist, every step, the files it made and what it cost. There you also:
+
+- **Connect a model:** one form for Ollama, anything OpenAI compatible, OpenAI, Anthropic and Gemini. Pick the type, give the address or the key, and it lists the models. A key goes into your Mac's Keychain or Windows' Credential Manager, and never out unlocked to an address outside your home without your word. Your own models are tried first; a paid one isn't, because every answer costs money.
+- **Say who does what:** one model for everything, a bigger one that plans, checks and steps in when the work gets stuck, or a model for each part.
+- **See what it learned:** every lesson with its proof, to test, change or forget.
+- **Pick the folders** it may work in.
 
 ### In Terminal
 

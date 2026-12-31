@@ -1,6 +1,6 @@
 # Settings
 
-`aura setup` writes `~/.aura/config.toml`. Keys never go in it: on a Mac they are kept in the Keychain, elsewhere in `~/.aura/.env`, which only you can read. `aura key claude` gives a model its key, at a prompt that shows nothing; `aura key claude --forget` takes it away. For Claude, a Console sign-in made with `ant auth login` works too, with no key. (`~` is your home folder; on Windows, `C:\Users\you`.)
+`aura setup` writes `~/.aura/config.toml`. Keys never go in it: on a Mac they are kept in the Keychain, on Windows in the Credential Manager, elsewhere in `~/.aura/.env`, which only you can read. The full window changes most of this for you. `aura key claude` gives a model its key, at a prompt that shows nothing; `aura key claude --forget` takes it away. For Claude, a Console sign-in made with `ant auth login` works too, with no key. (`~` is your home folder; on Windows, `C:\Users\you`.)
 
 ```toml
 workspace = "~/Aura"            # the folder it may work in freely
@@ -18,6 +18,7 @@ dollars = 5.0                   # for one job; it asks before going over
 
 [roles]                         # which model does what; the rest use main
 main = "claude"
+# planner = "claude"            # plans each job first and steps in when the work gets stuck; no planner when left out
 helper = "local"                # sub-agents
 checker = "claude"              # the second look
 learner = "claude"              # turns a job into lessons

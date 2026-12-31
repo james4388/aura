@@ -12,6 +12,7 @@ from aura.bubble.shell import Only
 
 def test_the_mac_program_starts_this_aura(tmp_path, monkeypatch):
     monkeypatch.setattr(install.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(install, "_python", lambda to: bool(to.write_text("x")))
     app = install.mac(tmp_path)
     info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
     run = app / "Contents" / "MacOS" / info["CFBundleExecutable"]
@@ -23,6 +24,7 @@ def test_the_mac_program_starts_this_aura(tmp_path, monkeypatch):
 
 def test_someone_elses_aura_is_left_alone(tmp_path, monkeypatch):
     monkeypatch.setattr(install.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(install, "_python", lambda to: False)
     (tmp_path / "Aura.app" / "Contents").mkdir(parents=True)
     (tmp_path / "Aura.app" / "Contents" / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.other.aura"}))
     with pytest.raises(ValueError, match="another program"):

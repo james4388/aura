@@ -42,9 +42,13 @@ def mac(where: Path | None = None) -> Path:
         new = Path(t) / f"{NAME}.app"
         (new / "Contents" / "MacOS").mkdir(parents=True)
         (new / "Contents" / "Resources").mkdir()
-        run = new / "Contents" / "MacOS" / NAME
-        run.write_text(f"#!/bin/bash\n# Starts the Aura in {Path(sys.prefix).parent.name}. Made by: aura install\nexport LANG=en_US.UTF-8\nmkdir -p \"$HOME/.aura\"\n"
-                       f"exec {shlex.quote(sys.executable)} -m aura bubble >> \"$HOME/.aura/aura.log\" 2>&1\n", encoding="utf-8")
+        run, own, py = new / "Contents" / "MacOS" / NAME, new / "Contents" / "MacOS" / f"{NAME} program", shlex.quote(sys.executable)
+        # A copy of Python inside the program, told to be the one of this folder: then macOS calls it Aura, in the menu bar and where it asks you to allow something.
+        copied = _python(own)
+        run.write_text("#!/bin/bash\n# Made by: aura install\nexport LANG=en_US.UTF-8\nmkdir -p \"$HOME/.aura\"\nexec >> \"$HOME/.aura/aura.log\" 2>&1\n"
+                       + (f"own=\"$(cd \"$(dirname \"$0\")\" && pwd)/{NAME} program\"\nif __PYVENV_LAUNCHER__={py} \"$own\" -c 'import aura'; then\n"
+                          f"  __PYVENV_LAUNCHER__={py} exec \"$own\" -m aura bubble\nfi\n" if copied else "")
+                       + f"exec {py} -m aura bubble\n", encoding="utf-8")
         run.chmod(0o755)
         _icon(new / "Contents" / "Resources" / "aura.icns", "ICNS")
         (new / "Contents" / "Info.plist").write_bytes(plistlib.dumps({
@@ -52,13 +56,38 @@ def mac(where: Path | None = None) -> Path:
             "CFBundleShortVersionString": __version__, "CFBundleVersion": __version__, "LSMinimumSystemVersion": "12.0", "LSUIElement": True, "NSHighResolutionCapable": True,
             "NSLocalNetworkUsageDescription": "Aura talks to the model server you connected, when that is another computer in your home.",
             "NSAppleEventsUsageDescription": "Aura works in your apps when you give it a job there."}))
-        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(new)], capture_output=True, timeout=60, check=False)      # signed as itself, so macOS remembers what you allowed it
+        for what in ([own] if copied else []) + [new]:
+            subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(what)], capture_output=True, timeout=60, check=False)  # signed as itself, so macOS remembers what you allowed it
         old = Path(t) / "old.app"
         if app.exists():
             app.rename(old)
         new.rename(app)
     subprocess.run(["/usr/bin/touch", str(app)], timeout=10, check=False)
     return app
+
+
+def _python(to: Path) -> bool:
+    """Copy the Python that runs this to ``to``. True if the copy works; without one, the program starts the other way."""
+    base = Path(sys.base_prefix)
+    inner = base / "Resources" / "Python.app" / "Contents" / "MacOS" / "Python"      # python.org's and Homebrew's; uv's is a plain file
+    real = inner if inner.exists() else Path(os.path.realpath(getattr(sys, "_base_executable", sys.executable)))
+    lib = real.parent.parent / "lib" / f"libpython{sys.version_info[0]}.{sys.version_info[1]}.dylib"
+    try:
+        shutil.copyfile(real, to)
+        to.chmod(0o755)
+        needs = subprocess.run(["/usr/bin/otool", "-L", str(to)], capture_output=True, text=True, timeout=30).stdout
+        for line in needs.splitlines()[1:]:
+            name = line.split(" (")[0].strip()
+            if name.startswith(("@executable_path", "@rpath", "@loader_path")) and lib.exists():
+                subprocess.run(["/usr/bin/install_name_tool", "-change", name, str(lib), str(to)], capture_output=True, timeout=30, check=False)
+        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(to)], capture_output=True, timeout=60, check=False)
+        r = subprocess.run([str(to), "-c", "import aura, sys; print(sys.prefix)"], env={**os.environ, "__PYVENV_LAUNCHER__": sys.executable}, capture_output=True, text=True, timeout=60)
+        if r.returncode == 0 and r.stdout.strip() == sys.prefix:
+            return True
+    except (OSError, subprocess.SubprocessError):
+        pass
+    to.unlink(missing_ok=True)
+    return False
 
 
 def _ours(app: Path) -> bool:

@@ -61,8 +61,10 @@ def test_aura_starts_by_its_icon():
         text = log.read_text(encoding="utf-8")
         assert "right edge of your screen" in text and "Traceback" not in text, text[-3000:]
         if sys.platform == "darwin":                 # which program macOS thinks is asking, when Aura asks for something
-            r = subprocess.run("log show --last 1m --predicate 'subsystem == \"com.apple.TCC\"' --style compact 2>/dev/null | grep -i 'aura\\|AttributionChain' | tail -12", shell=True, capture_output=True, text=True, timeout=100)
-            print("TCC", r.stdout[-5000:])
+            seen = subprocess.run(["lsappinfo", "list"], capture_output=True, text=True, timeout=30).stdout
+            assert '"Aura"' in seen and install.ID in seen, seen[-3000:]
+            r = subprocess.run("log show --last 1m --info --debug --predicate 'process == \"tccd\"' --style compact 2>/dev/null | grep -iE 'attribution|identifier=' | grep -i aura | tail -8", shell=True, capture_output=True, text=True, timeout=100)
+            print("TCC", r.stdout[-6000:])
     finally:
         if sys.platform == "darwin":
             subprocess.run(["pkill", "-f", "m aura bubble"], check=False)

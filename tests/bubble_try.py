@@ -228,7 +228,11 @@ def person(app, hands):
     if stage.value("!!document.querySelector('[data-do=new]')"):
         hands.click(*spot('[data-do=new]'))
     time.sleep(0.6)
+    keys = stage.has_keys()
     hands.type("Look around")
+    time.sleep(0.3)
+    wrote = stage.value("(document.getElementById('say1')||{}).value||''")
+    check("typing goes to the bubble again after the full window closed", wrote == "Look around", (keys, stage.has_keys(), wrote, state()))
     hands.press([], "enter")
     until(lambda: app.live, 10, "no second job")
     time.sleep(2)
