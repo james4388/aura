@@ -20,6 +20,7 @@ from .models import ChatModel, ClaudeModel, Model, ModelError, ResponsesModel
 #: Jobs a model can be picked for. Anything not set falls back to "main".
 ROLES = {
     "main": "does the work",
+    "planner": "plans a job before it starts, and steps in when the work gets stuck",
     "helper": "sub-agents",
     "checker": "looks at finished work with fresh eyes",
     "learner": "turns a run into lessons",
@@ -202,10 +203,17 @@ def find_model(models: dict[str, Any], given: str) -> str:
 
 def set_main(home_dir: Path, name: str) -> Path:
     """Make a model the one that does the work from now on. The rest of the file stays as it is."""
+    return set_role(home_dir, "main", name)
+
+
+def set_role(home_dir: Path, role: str, name: str) -> Path:
+    """Give a role a model, or with no name let it go by main again."""
     path = home_dir / "config.toml"
     text = path.read_text(encoding="utf-8")
     head = re.search(r"^\[roles\].*$", text, re.M)
-    line = f"main = {_toml(name)}"
+    line = f"{role} = {_toml(name)}"
+    if head is None and not name:
+        return path
     if head is None:
         first = re.search(r"^\[", text, re.M)
         at = first.start() if first else len(text)
@@ -214,10 +222,46 @@ def set_main(home_dir: Path, name: str) -> Path:
         end = re.search(r"^\[", text[head.end():], re.M)
         stop = head.end() + end.start() if end else len(text)
         part = text[head.end():stop]
-        new = re.sub(r"^main\s*=.*$", lambda _: line, part, count=1, flags=re.M)
-        text = text[:head.end()] + (new if re.search(r"^main\s*=", part, re.M) else f"\n{line}" + part) + text[stop:]
+        old = re.search(rf"^{role}\s*=.*\n?", part, re.M)
+        if old:
+            part = part[:old.start()] + (line + "\n" if name else "") + part[old.end():]
+        elif name:
+            part = f"\n{line}" + part
+        text = text[:head.end()] + part + text[stop:]
     tomllib.loads(text)                              # never leave a file that can't be read
     path.write_text(text, encoding="utf-8")
+    return path
+
+
+def set_top(home_dir: Path, key: str, value: Any) -> Path:
+    """Change one of the settings that stand above the first heading."""
+    path = home_dir / "config.toml"
+    text = path.read_text(encoding="utf-8")
+    first = re.search(r"^\[", text, re.M)
+    at = first.start() if first else len(text)
+    head, rest = text[:at], text[at:]
+    line = f"{key} = {_toml(value)}"
+    new = re.sub(rf"^{key}\s*=.*$", lambda _: line, head, count=1, flags=re.M)
+    text = (new if re.search(rf"^{key}\s*=", head, re.M) else head.rstrip("\n") + f"\n{line}\n\n") + rest
+    if (d := tomllib.loads(text)).get(key) != value:      # a list over several lines, for example
+        raise ValueError(f"I couldn't change {key} in {path}: please change it there by hand (it is now {d.get(key)!r})")
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def remove_model(home_dir: Path, name: str) -> Path:
+    """Take a model out of the settings, and out of every role it had."""
+    path = home_dir / "config.toml"
+    for role, n in tomllib.loads(path.read_text(encoding="utf-8")).get("roles", {}).items():
+        if n == name:
+            set_role(home_dir, role, "")
+    text = path.read_text(encoding="utf-8")
+    head = re.search(rf"^\[models\.(?:{re.escape(_toml(name))}|{re.escape(name)})\]\s*$", text, re.M)
+    if head:
+        end = re.search(r"^\[", text[head.end():], re.M)
+        text = text[:head.start()] + (text[head.end() + end.start():] if end else "")
+        tomllib.loads(text)
+        path.write_text(text, encoding="utf-8")
     return path
 
 

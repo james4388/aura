@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import queue
+import subprocess
 import sys
 import threading
 import time
@@ -20,7 +21,7 @@ from .gate import Approval, Decision
 from .measure import describe
 from .models import ModelError
 
-BOLD, DIM, RED, GREEN, OFF = ("\033[1m", "\033[2m", "\033[31m", "\033[32m", "\033[0m") if sys.stdout.isatty() and os.environ.get("NO_COLOR") is None else ("",) * 5
+BOLD, DIM, RED, GREEN, OFF = ("\033[1m", "\033[2m", "\033[31m", "\033[32m", "\033[0m") if sys.stdout is not None and sys.stdout.isatty() and os.environ.get("NO_COLOR") is None else ("",) * 5
 
 
 class Terminal:
@@ -261,6 +262,7 @@ def _pick_local(a: argparse.Namespace) -> str:
 
 def _find_local(at: str, part: str, yes: bool) -> tuple[str, dict[str, Any]]:
     """The model on that server with this in its name, or the one the person picks, tried and ready for the settings."""
+    from .connect import warm
     from .models import local
     var, token = "AURA_LOCAL_TOKEN", ""
     try:
@@ -296,10 +298,10 @@ def _find_local(at: str, part: str, yes: bool) -> tuple[str, dict[str, Any]]:
     if token:
         d["key_env"] = var
     trial = build_model("local", d)
-    took = _warm(trial)
+    took = warm(trial)
     if took is None and d["tools"] == "native":
         d["tools"] = "text"
-        took = _warm(build_model("local", d))
+        took = warm(build_model("local", d))
     if took is None:
         raise ModelError(f"{m['name']} answered but didn't use a tool when asked to, so it can't do Aura's jobs", "bad_request")
     now = next((x for x in local.look(at, token)["models"] if x["name"] == m["name"]), m)
@@ -312,15 +314,6 @@ def _find_local(at: str, part: str, yes: bool) -> tuple[str, dict[str, Any]]:
     name = "local-" + m["name"].replace("/", "-")
     print(f"{m['name']} is ready: it used a tool when asked to, in {took:.0f} s." + (f" Context: {have:,} tokens." if have else ""))
     return name, d
-
-
-def _warm(model: Any) -> float | None:
-    """Ask for one tool call. None when the model doesn't make it."""
-    from .models import ToolSpec, Turn
-    t0 = time.monotonic()
-    tool = ToolSpec("report_color", "Report a color.", {"type": "object", "properties": {"color": {"type": "string"}}, "required": ["color"], "additionalProperties": False})
-    r = model.complete("You work only through your tools.", [Turn("user", "Call report_color with the color green.")], [tool])
-    return time.monotonic() - t0 if any(c.name == "report_color" and "green" in str(c.args).lower() for c in r.calls) else None
 
 
 def _pick_paid(name: str) -> str:
@@ -790,8 +783,23 @@ def cmd_app(a: argparse.Namespace) -> int:
 
 def cmd_bubble(a: argparse.Namespace) -> int:
     from .bubble.shell import open_bubble
+    if sys.stdout is None or sys.stderr is None:      # started from its icon on Windows: there is no console to write to
+        log = (home() / "aura.log").open("a", encoding="utf-8", buffering=1)
+        sys.stdout, sys.stderr = sys.stdout or log, sys.stderr or log
     print("Aura is at the right edge of your screen. Click it, or press Option+Space (on Windows: Ctrl+Alt+Space). Ctrl+C here closes it.", flush=True)
     return open_bubble(Config.load())
+
+
+def cmd_install(a: argparse.Namespace) -> int:
+    from .install import install, remove
+    if a.remove:
+        print("Taken away. Aura's settings and records stay." if remove() else "There was none.")
+        return 0
+    f = install()
+    print(f"Aura is in {'your Applications folder' if sys.platform == 'darwin' else 'the Start menu'} now: {f}")
+    if a.open:
+        subprocess.run(["/usr/bin/open", str(f)], check=False) if sys.platform == "darwin" else os.startfile(f)      # type: ignore[attr-defined]
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -824,6 +832,9 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--port", type=int, default=0)
     c.add_argument("--no-open", action="store_true")
     add("bubble", cmd_bubble, "Show Aura as a small bubble at the edge of the screen.")
+    c = add("install", cmd_install, "Give Aura an icon: in your Applications folder on a Mac, in the Start menu on Windows.")
+    c.add_argument("--open", action="store_true", help="and start it")
+    c.add_argument("--remove", action="store_true", help="take the icon away again")
     c = add("resume", cmd_resume, "Pick up a run that stopped, or add to one that finished.")
     c.add_argument("run", nargs="?")
     c.add_argument("say", nargs="*")

@@ -89,10 +89,10 @@ addEventListener('pywebviewready',()=>{for(const m of(window.heard||[]).splice(0
 // ---- what is true now
 let D={jobs:[],cards:[]},cur='',gone=new Set(),open=false,fresh=false,flash='',lost=false,wrong='',pos,edge={top:28,right:0,bottom:0,left:0},ptr=null,work=null,hot='',tipText='',lastLine='',lineAt=0,typing=false;
 const jobs=()=>D.jobs,job=()=>fresh?null:jobs().find(j=>j.id===cur)||null;
-const cardOf=j=>j&&D.cards.find(c=>c.run===j.id||c.run?.startsWith?.(j.id))||(j&&D.cards[0])||null;
+const cardOf=j=>j&&D.cards.find(c=>c.root===j.id)||(j&&D.cards[0])||null;
 function pick(){                                  // which job the bubble is about: the one that needs you, then the one with the mouse, then the newest
  const live=jobs().filter(j=>j.live),c=D.cards[0];if(fresh&&!c)return;
- const want=c&&(jobs().find(j=>j.id===c.run)||live[0])||(cur&&live.find(j=>j.id===cur))||live.find(j=>j.mouse)||live.at(-1);
+ const want=c&&(jobs().find(j=>j.id===c.root)||live[0])||(cur&&live.find(j=>j.id===cur))||live.find(j=>j.mouse)||live.at(-1);
  if(want){if(c)fresh=false;cur=want.id;gone.delete(cur)}
  else if(cur&&gone.has(cur))cur=''}
 function mode(){const j=job();if(lost)return 'bad';if(!j||gone.has(j.id))return 'idle';if(j.live){if(cardOf(j))return 'ask';if(j.paused)return 'held';if(j.busy)return j.kind=='helpers'||j.helpers?'help':'work';return j.helpers?'help':'think'}
@@ -192,7 +192,7 @@ function act(d,b){const j=job(),c=cardOf(j);
  else if(d=='give')post('control',{run:b.dataset.id});
  else if(d=='see'){fresh=false;cur=b.dataset.id;draw()}
  else if(d=='new'){fresh=true;wrong='';open=true;draw();$('say1').value='';focus()}
- else if(d=='full')shell({do:'full'});else if(d=='quit')shell({do:'quit'});
+ else if(d=='full'){shell({do:'full'});act('shut')}else if(d=='quit')shell({do:'quit'});
  else if(d=='right'){post('verdict',{run:j.id,ok:true});open=false;setTyping(false);say('Good. I’ll remember what worked');setTimeout(()=>{gone.add(j.id);draw()},2500)}
  else if(d=='wrong'){wrong=j.id;open=true;draw();focus()}}
 stage.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(b){tip.style.opacity=0;act(b.dataset.do,b)}});

@@ -100,11 +100,19 @@ def facts(run: "Run") -> dict[str, Any]:
     use = lambda k: sum((c.get("usage") or {}).get(k) or 0 for c in calls)                                    # noqa: E731
     faults = [r.get("fault") for r in tools]
     served = sorted({c["served"] for c in good if c.get("served")})
+    roles: dict[str, dict[str, Any]] = {}            # who did how much of it, when several models share a job
+    for c in good:
+        r = roles.setdefault(c.get("role") or "work", {"calls": 0, "input": 0, "output": 0, "seconds": 0.0, "cost": 0.0})
+        u = c.get("usage") or {}
+        r["calls"] += 1
+        for k in ("input", "output", "cost"):
+            r[k] = round(r[k] + (u.get(k) or 0), 6)
+        r["seconds"] = round(r["seconds"] + (c.get("seconds") or 0), 2)
     known = [c.get("retries") for c in good if c.get("retries") is not None]
     again = sum(1 for a, b in zip(tools, tools[1:]) if not a["ok"] and b["tool"] == a["tool"])
     return {
         **code(), "prompt": prompt_version(run), **machine(), **describe(run.model), "served": ", ".join(served),
-        "input": use("input"), "output": use("output"), "cached": use("cached"), "written": use("written"), "cost": round(use("cost"), 6),
+        "input": use("input"), "output": use("output"), "cached": use("cached"), "written": use("written"), "cost": round(use("cost"), 6), "roles": roles,
         "steps": sum(x.steps for x in family(run)), "model_calls": len(good), "model_errors": len(calls) - len(good), "model_retries": sum(known) if known else None,
         "model_seconds": round(sum(c.get("seconds") or 0 for c in calls), 2), "tool_seconds": round(max(0.0, sum(r.get("seconds") or 0 for r in tools) - run.gate.waited), 2),
         "waited_seconds": round(run.gate.waited, 2),

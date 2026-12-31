@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from typing import Any, Callable
 
@@ -56,6 +57,27 @@ class Aura:
             if key not in self._models_cache:
                 self._models_cache[key] = self.cfg.model(role)
             return self._models_cache[key]
+
+    def planner(self) -> Model | None:
+        """The model picked to plan jobs and to step in, or None when none is, or it is the one that does the work anyway."""
+        if self._models:
+            return self._models.get("planner")
+        if os.environ.get("AURA_MODEL") or self.cfg.roles.get("planner") in (None, "", self.cfg.model_name("main")):
+            return None
+        return self.model("planner")
+
+    def reload(self) -> None:
+        """Take in settings that changed while Aura is open. Jobs at work keep the model they started with."""
+        new = Config.load(self.cfg.home)
+        with self._lock:
+            for k in ("models", "roles", "folders", "check", "learn", "max_cost", "max_steps"):
+                setattr(self.cfg, k, getattr(new, k))
+            self._models_cache.clear()
+            if new.workspace != self.cfg.workspace:
+                self.cfg.workspace = new.workspace
+                self.cfg.ensure()
+                self.sandbox = Sandbox(new.workspace, self.cfg.sandbox, self.cfg.docker_image)
+                self.skills = Skills([self.cfg.home / "skills", new.workspace / "skills", *self.cfg.skill_folders])
 
     # -- hands ---------------------------------------------------------------------------
 

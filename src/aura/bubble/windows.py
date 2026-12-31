@@ -6,8 +6,9 @@ import ctypes
 import os
 import threading
 import time
+from contextlib import contextmanager
 from ctypes import wintypes
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from ..desktop.model import Bounds
 from .shell import Stage
@@ -32,6 +33,17 @@ class _Heard:
         self._stage.heard(m)
 
 
+class _Full:
+    """What the full window's page may tell: only that the person is writing in it."""
+
+    def __init__(self, stage: "WindowsStage") -> None:
+        self._stage = stage
+
+    def heard(self, m: dict[str, Any]) -> None:
+        if m.get("do") == "typed":
+            self._stage.typed = time.monotonic()
+
+
 class WindowsStage(Stage):
     keys = "Ctrl Alt Space"
 
@@ -54,10 +66,14 @@ class WindowsStage(Stage):
             u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
         except AttributeError:
             u.SetProcessDPIAware()
+        ctypes.WinDLL("shell32").SetCurrentProcessExplicitAppUserModelID("Aura")      # an own place in the taskbar, not Python's
         self.webview = webview
         self.hwnd, self.before = 0, 0
         self._through: bool | None = None
         self._order = -1
+        self.full: Any = None                        # the full window, while it is open
+        self.full_hwnd, self._full_through = 0, False
+        app.pick_folder = self.pick_folder
         self.box = self._screen(self.u.MonitorFromPoint(wintypes.POINT(0, 0), 1))
         self.win = webview.create_window("Aura · bubble", url, js_api=_Heard(self), frameless=True, transparent=True, on_top=True, focus=False, easy_drag=False,
                                          resizable=True, shadow=False, x=0, y=0, width=800, height=600, background_color="#000000")
@@ -101,7 +117,62 @@ class WindowsStage(Stage):
 
     def close(self) -> None:
         self.closed.set()
+        if self.full is not None:
+            self.full.destroy()
         self.win.destroy()
+
+    # -- the full window ---------------------------------------------------------------------------------
+
+    def open_full(self) -> None:
+        if self.full is not None and self.full_hwnd:
+            self.u.ShowWindow(self.full_hwnd, 9)
+            self.u.SetForegroundWindow(self.full_hwnd)
+            return
+        if self.full is not None:
+            return                                   # it is on its way
+        w, k = self.box.work, self.scale()
+        width, height = (min(want, int((b - a) / k) - 24) for want, a, b in ((1120, w.left, w.right), (780, w.top, w.bottom)))
+        self.full = self.webview.create_window("Aura · window", self.full_url, js_api=_Full(self), width=width, height=height, x=int((w.left + (w.right - w.left - width * k) / 2) / k), y=int((w.top + (w.bottom - w.top - height * k) / 2) / k), min_size=(560, 420), background_color="#f6f8f7", text_select=True)
+        self.full.events.shown += self._full_shown
+        self.full.events.closed += self._full_closed
+
+    def _full_shown(self) -> None:
+        self.full_hwnd = int(self.full.native.Handle.ToInt64())
+        self._icon(self.full.native)
+        self.u.SetForegroundWindow(self.full_hwnd)
+
+    def _icon(self, form: Any) -> None:
+        from System import Action
+        from System.Drawing import Icon
+
+        from ..install import _icon
+        f = self.app.aura.cfg.home / "aura.ico"
+        try:
+            if not f.exists():
+                _icon(f, "ICO")
+            form.BeginInvoke(Action(lambda: setattr(form, "Icon", Icon(str(f)))))
+        except Exception:  # noqa: BLE001 - only a picture hangs on it
+            pass
+
+    def _full_closed(self) -> None:
+        self.full, self.full_hwnd = None, 0
+
+    @contextmanager
+    def unseen(self) -> Iterator[None]:
+        h = self.full_hwnd
+        if not h or self.u.IsIconic(h):
+            yield
+            return
+        self.u.SetWindowDisplayAffinity(h, _NOT_IN_PICTURES)      # only while Aura looks: the person's own pictures may show it
+        time.sleep(0.06)
+        try:
+            yield
+        finally:
+            self.u.SetWindowDisplayAffinity(h, 0)
+
+    def pick_folder(self) -> str:
+        got = (self.full or self.win).create_file_dialog(self.webview.FileDialog.FOLDER)
+        return str(got[0]) if got else ""
 
     def on_main(self, fn: Callable[[], Any], wait: bool = True) -> None:
         fn()                                         # Windows takes these from any thread
@@ -110,8 +181,8 @@ class WindowsStage(Stage):
         if not self.closed.is_set():
             self.win.run_js(code)
 
-    def value(self, code: str) -> Any:
-        return self.win.evaluate_js(code)
+    def value(self, code: str, full: bool = False) -> Any:
+        return (self.full if full else self.win).evaluate_js(code)
 
     def heard(self, m: dict[str, Any]) -> None:
         if m.get("do") == "shapes":                  # each message comes on a thread of its own, so an older one can come later
@@ -160,6 +231,14 @@ class WindowsStage(Stage):
             self._through = on
             now = self.u.GetWindowLongPtrW(self.hwnd, _EX)
             self.u.SetWindowLongPtrW(self.hwnd, _EX, now | _THROUGH if on else now & ~_THROUGH)
+        if (h := self.full_hwnd) and bool(self._clear) != self._full_through:
+            self._full_through = bool(self._clear)       # Aura's own clicks go through this window too
+            now = self.u.GetWindowLongPtrW(h, _EX)
+            if self._full_through:
+                self.u.SetWindowLongPtrW(h, _EX, now | _THROUGH | _LAYERED)
+                self.u.SetLayeredWindowAttributes(h, 0, 255, 2)
+            else:
+                self.u.SetWindowLongPtrW(h, _EX, now & ~_THROUGH & ~_LAYERED)
 
     def mouse(self) -> tuple[float, float, bool]:
         p = wintypes.POINT()
@@ -170,10 +249,10 @@ class WindowsStage(Stage):
         return bool(self.u.GetAsyncKeyState(0x1B) & 0x8000)
 
     def has_keys(self) -> bool:
-        return bool(self.u.GetForegroundWindow() == self.hwnd)
+        return bool(self.u.GetForegroundWindow() in (self.hwnd, self.full_hwnd or self.hwnd))
 
     def take_keys(self) -> None:
-        if not self.has_keys():
+        if self.u.GetForegroundWindow() != self.hwnd:
             self.before = self.u.GetForegroundWindow()
             self.u.SetWindowLongPtrW(self.hwnd, _EX, self.u.GetWindowLongPtrW(self.hwnd, _EX) & ~_QUIET)
             self.u.SetForegroundWindow(self.hwnd)

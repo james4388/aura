@@ -37,6 +37,14 @@ Between Aura and its hands sits a thin layer (`Watched` in `bubble/shell.py`):
 
 None of this runs in the lab or in `aura run`.
 
+The full window is a page too (`app/index.html`), shown by the bubble in a window of the program's own. Aura's hands treat it like the bubble: not in its pictures, not in its list of windows, and its clicks go through. Without a bubble, `aura app` shows the same page in your browser.
+
+`aura install` makes the icon (`install.py`). It only starts the Aura in its folder, so an update needs no new one.
+
+## A bigger model that plans
+
+With a planner picked in the settings, that model writes a short plan before the first step, and looks at the last steps when the same thing fails four times, comes back three times, or a job goes on for 40 steps (`planner.py`). It never acts, it steps in at most three times in a job, and the model that works may leave its plan where the plan doesn't fit. If it can't be reached, the job goes on without it. Each part's calls, tokens and time are kept apart in the record.
+
 ## One job has the mouse
 
 Only the main job in front can use the mouse, the keyboard and your apps, and two of them take turns (`control.py`). A lock file keeps this true between two Auras on one computer. Helpers and background jobs don't have those tools at all, and on a Mac the wall around commands keeps scripts away from them too.

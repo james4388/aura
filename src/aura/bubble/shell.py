@@ -14,8 +14,10 @@ import threading
 import time
 import webbrowser
 from contextlib import contextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
+from ..app import setup
 from ..desktop.model import Action, Bounds, WindowInfo
 
 if TYPE_CHECKING:
@@ -45,6 +47,7 @@ class Stage:
         self._work: Callable[[], Bounds | None] | None = None
         self._shown: Area | None = None
         self._down, self._hover = False, False
+        self.called: Callable[[], bool] = lambda: False      # whether Aura was started again meanwhile
 
     # -- each system's own part ------------------------------------------------------------
 
@@ -52,8 +55,8 @@ class Stage:
         """Run a line in the page, from any thread."""
         raise NotImplementedError
 
-    def value(self, code: str) -> Any:
-        """What a line in the page comes to. Not for the main thread."""
+    def value(self, code: str, full: bool = False) -> Any:
+        """What a line in the page, or in the full window's, comes to. Not for the main thread."""
         raise NotImplementedError
 
     def on_main(self, fn: Callable[[], Any], wait: bool = True) -> None:
@@ -115,13 +118,28 @@ class Stage:
         elif what == "ready":
             self.place(first=True)
             self.ready.set()
+            if not setup.view(self.app)["ready"]:    # nothing can work yet: the full window connects a model
+                self.open_full()
         elif what == "full":
-            webbrowser.open(self.url.replace("/bubble#", "/#"))
+            self.open_full()
         elif what == "quit":
             self.close()
 
     def take_keys(self) -> None:
         pass
+
+    def open_full(self) -> None:
+        """The full window: the program's own one where the system has it."""
+        webbrowser.open(self.full_url)
+
+    @property
+    def full_url(self) -> str:
+        return self.url.replace("/bubble#", "/#")
+
+    @contextmanager
+    def unseen(self) -> Iterator[None]:
+        """Aura takes a picture of the screen: its own windows stay out of it."""
+        yield
 
     def place(self, first: bool = False) -> None:
         """Tell the page how much of the screen's edge is taken."""
@@ -147,6 +165,8 @@ class Stage:
         """Keep the outline on the window Aura works in, while that window is in sight."""
         while not self.closed.wait(0.2):
             self.outline()
+            if self.called():
+                self.open_full()
 
     def outline(self) -> None:
         try:
@@ -198,7 +218,7 @@ class Stage:
         """Aura's own keys never land in the bubble. A person who is writing there is let finish."""
         with self._lock:
             end = time.monotonic() + 60
-            while self.typing and time.monotonic() - self.typed < 4 and time.monotonic() < end and not stop():
+            while (self.typing or self.has_keys()) and time.monotonic() - self.typed < 4 and time.monotonic() < end and not stop():
                 time.sleep(0.1)
             if self.has_keys():
                 self.on_main(self.give_keys_back)
@@ -256,6 +276,10 @@ class Watched:
         with self._stage.aside():
             self._sys.drag(x, y, to_x, to_y)
 
+    def grab(self, area: Any) -> Any:
+        with self._stage.unseen():
+            return self._sys.grab(area)
+
     def scroll(self, x: float, y: float, notches: int) -> None:
         with self._stage.aside():
             self._sys.scroll(x, y, notches)
@@ -302,6 +326,38 @@ def watch(app: "App", stage: Stage) -> None:
     app.idle = lambda: stage.work(None)
 
 
+class Only:
+    """One bubble for one person. A second start only asks the first one to come forward."""
+
+    def __init__(self, home: Path) -> None:
+        home.mkdir(parents=True, exist_ok=True)
+        self.lock, self.call = home / "bubble.lock", home / "bubble.show"
+        self._f: Any = None
+
+    def first(self) -> bool:
+        self._f = self.lock.open("a+b")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self._f.seek(0)
+                msvcrt.locking(self._f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self._f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self._f.close()
+            self.call.touch()
+            return False
+        self.call.unlink(missing_ok=True)
+        return True
+
+    def called(self) -> bool:
+        if not self.call.exists():
+            return False
+        self.call.unlink(missing_ok=True)
+        return True
+
+
 def open_bubble(cfg: Any, app: "App | None" = None) -> int:
     """Show the bubble until it is closed. Needs the main thread."""
     import sys
@@ -313,16 +369,20 @@ def open_bubble(cfg: Any, app: "App | None" = None) -> int:
         from .windows import WindowsStage as Kind        # type: ignore[assignment]
     else:
         raise ValueError("the bubble is for Mac and Windows. Here, use: aura app")
+    only = Only(cfg.home)
+    if not only.first():
+        print("Aura is already open: it comes forward now.")
+        return 0
     app = app or App(cfg)
     srv = start(app)
     stage = Kind(app, f"http://127.0.0.1:{srv.server_port}/bubble#{app.secret}")
+    stage.called = only.called
     watch(app, stage)
     try:
         stage.run()
     finally:
         stage.closed.set()
-        app.window.drop_all()
-        app.aura.close()
+        app.close()
         srv.shutdown()
     print("The bubble is closed.")
     return 0

@@ -143,6 +143,18 @@ class Lessons:
             if len(last) == BAD_IN_A_ROW and not any(last):
                 self.drop(r["lesson"], f"the last {BAD_IN_A_ROW} jobs that used it went wrong")
 
+    def change(self, lesson_id: int, situation: str, advice: str) -> int | None:
+        """The person's own wording of a lesson, in place of the old one. What it says is new, so nothing is proven about it yet."""
+        old = self.get(lesson_id)
+        situation, advice = " ".join(situation.split())[:240], " ".join(advice.split())[:320]
+        if old is None or not situation or not advice or not allowed(situation + " " + advice):
+            return None
+        if (situation, advice) == (old["situation"], old["advice"]):
+            return lesson_id
+        new = self.store.run("INSERT INTO lessons(situation,advice,tags,run,evidence,goal,parents,created) VALUES(?,?,?,?,?,?,?,?)", (situation, advice, old["tags"], old["run"], old["evidence"], old["goal"], old["parents"], time.time()))
+        self.drop(lesson_id, "you wrote it anew")
+        return new
+
     def drop(self, lesson_id: int, why: str = "you removed it") -> None:
         """Drop a lesson for every model, with the unproven ones it led to. Proven ones built on it have to be tested again."""
         self.store.run("UPDATE lessons SET dropped=? WHERE id=? AND dropped=''", (why, lesson_id))
