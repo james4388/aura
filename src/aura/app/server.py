@@ -17,14 +17,16 @@ import time
 import uuid
 import webbrowser
 from importlib import resources
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
 from ..agent import Aura
 from ..config import Config
 from ..gate import Approval, Decision
+from ..local_server import LocalServer
 from ..models import ModelError
 from ..trace import Trace
+from .now import Now, view
 
 
 class Window:
@@ -35,6 +37,7 @@ class Window:
         self.cards: dict[str, dict[str, Any]] = {}
         self._answers: dict[str, "queue.Queue[dict[str, Any]]"] = {}
         self._new = threading.Condition()
+        self._nudges = 0
 
     def push(self, kind: str, **data: Any) -> None:
         with self._new:
@@ -42,7 +45,7 @@ class Window:
             self._new.notify_all()
 
     def listen(self, run: str, row: dict[str, Any]) -> None:
-        if row["kind"] not in ("turn", "doing"):
+        if row["kind"] not in ("turn", "doing", "now", "paused"):
             self.push("row", run=run, row=slim(row))
 
     def since(self, n: int, wait: float) -> list[dict[str, Any]]:
@@ -50,6 +53,20 @@ class Window:
             if len(self.events) <= n:
                 self._new.wait(wait)
             return self.events[n: n + 500]
+
+    def nudge(self) -> None:
+        """Something small changed that has no row of its own."""
+        with self._new:
+            self._nudges += 1
+            self._new.notify_all()
+
+    def wait(self, at: str, wait: float) -> str:
+        """Until anything is new, then a mark for where things stand."""
+        with self._new:
+            if (now := f"{len(self.events)}.{self._nudges}") == at:
+                self._new.wait(wait)
+                now = f"{len(self.events)}.{self._nudges}"
+            return now
 
     def _card(self, card: dict[str, Any]) -> dict[str, Any]:
         box: "queue.Queue[dict[str, Any]]" = queue.Queue()
@@ -73,7 +90,7 @@ class Window:
             self.answer(c, {"ok": False, "note": "the window was closed", "text": ""})
 
     def approve(self, a: Approval) -> Decision:
-        got = self._card({"id": a.id, "type": "approve", "run": a.run, "summary": a.summary, "why": a.why(), "details": a.details, "remember": a.can_remember})
+        got = self._card({"id": a.id, "type": "approve", "run": a.run, "summary": a.summary, "tool": a.tool, "why": a.why(), "details": a.details, "remember": a.can_remember})
         return Decision(bool(got.get("ok")), str(got.get("note", ""))[:2000], bool(got.get("remember")) and a.can_remember)
 
     def ask(self, run: str, question: str, options: list[str]) -> str:
@@ -94,16 +111,36 @@ def slim(row: dict[str, Any]) -> dict[str, Any]:
 class App:
     def __init__(self, cfg: Config, **kw: Any) -> None:
         self.window = Window()
-        self.aura = Aura(cfg, self.window, self.window.listen, **kw)
+        self.now = Now()
+        self.session: list[str] = []                 # the jobs started or picked up since Aura was opened, oldest first
+        self.aura = Aura(cfg, self.window, self._listen, **kw)
         self.secret = secrets.token_urlsafe(24)
         self.live: dict[str, Any] = {}
+        self.idle: Callable[[], None] = lambda: None     # what to do once no job is at work: the bubble takes its outline away
+
+    def _listen(self, run_id: str, row: dict[str, Any]) -> None:
+        if self.now.see(self._run(run_id), run_id, row):
+            self.window.nudge()
+        self.window.listen(run_id, row)
+
+    def _run(self, run_id: str) -> Any:
+        for r in list(self.live.values()):
+            if r.id == run_id:
+                return r
+            for c, _, _ in list(r.children.values()):
+                if c.id == run_id:
+                    return c
+        return None
 
     def start(self, run: Any) -> str:
         self.live[run.id] = run
+        self.session = [*(x for x in self.session if x != run.id), run.id]
 
         def go() -> None:
             run.execute()
             self.live.pop(run.id, None)
+            if not self.live:
+                self.idle()
             self.window.push("changed")
         threading.Thread(target=go, name=f"aura-run-{run.id}", daemon=True).start()
         return run.id
@@ -138,6 +175,10 @@ class App:
                 for c in list(self.window.cards.values()):
                     self.window.answer(c["id"], {"ok": False, "note": "the person stopped the job", "text": ""})
             return {}
+        if what in ("pause", "go_on"):
+            if run:
+                run.pause(what == "pause")
+            return {}
         if what == "control":                        # the person gives the mouse to this job
             if not run:
                 return {"error": "That job isn't working now."}
@@ -159,7 +200,7 @@ class App:
 
 
 def handler(app: App) -> type[http.server.BaseHTTPRequestHandler]:
-    page = resources.files("aura.app").joinpath("index.html").read_text(encoding="utf-8")
+    pages = {at: resources.files("aura").joinpath(f).read_text(encoding="utf-8") for at, f in (("/", "app/index.html"), ("/bubble", "bubble/page.html"))}
 
     class H(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -191,12 +232,15 @@ def handler(app: App) -> type[http.server.BaseHTTPRequestHandler]:
         def do_GET(self) -> None:
             u = urlsplit(self.path)
             q = parse_qs(u.query)
-            if u.path == "/" and self._here():       # an empty page: the secret is after the #, which browsers don't send
-                return self._send(200, page.encode(), "text/html; charset=utf-8")
+            if u.path in pages and self._here():       # an empty page: the secret is after the #, which browsers don't send
+                return self._send(200, pages[u.path].encode(), "text/html; charset=utf-8")
             if not self._ok():
                 return self._json({"error": "no"}, 403)
             if u.path == "/api/state":
                 return self._json(app.state())
+            if u.path == "/api/bubble":
+                mark = app.window.wait(q.get("at", [""])[0], 20)
+                return self._json({**view(app), "mark": mark})
             if u.path == "/api/events":
                 return self._json(app.window.since(int(q.get("since", ["0"])[0]), 20))
             if u.path == "/api/run":
@@ -223,7 +267,7 @@ def handler(app: App) -> type[http.server.BaseHTTPRequestHandler]:
 
 
 def start(app: App, port: int = 0) -> http.server.ThreadingHTTPServer:
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler(app))
+    srv = LocalServer(("127.0.0.1", port), handler(app))
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, name="aura-window", daemon=True).start()
     return srv

@@ -40,7 +40,8 @@ On a Mac, turn on Terminal (or the app you start Aura from) under System Setting
 ## Use
 
 ```bash
-aura app                                  # a window in your browser
+aura bubble                               # a small bubble at the edge of your screen (Mac and Windows)
+aura app                                  # the full window, in your browser
 aura run "Put the totals of sales.csv in summary.txt"
 aura good                                 # it did what you asked
 aura bad "you counted the void rows"      # it didn't, and this is why
@@ -49,6 +50,14 @@ aura lessons   # what it learned  aura tasks     # the task list
 ```
 
 On a Mac there is also a script that needs nothing set up first: `bash scripts/aura-mac.sh "your job"`.
+
+### The bubble
+
+`aura bubble` puts Aura at the edge of your screen. Click it, or press Option+Space (Ctrl+Alt+Space on Windows), and say what to do. While it works, one line says what it is about to do, the ring is its checklist, and the window it works in has an outline with a Stop button. Its own pointer shows where it is going to press. It asks you yes or no right there. Escape twice stops it.
+
+The bubble isn't in the pictures Aura takes, Aura's own clicks go through it, and what Aura types never lands in it, so it can't answer its own questions. Only one job at a time has the mouse, the keyboard and your apps. Helpers read web pages, work with files and run commands in the background.
+
+### In Terminal
 
 Press Ctrl+C while it works to tell it something or stop it. When it works on your desktop, pushing the mouse into the top left corner stops it, and it waits whenever you use the mouse yourself.
 
@@ -81,11 +90,11 @@ With a paid model it first says what it may cost, waits for your yes, and stops 
 | | |
 |---|---|
 | On Linux, for real | The browser part on Chromium, the desktop part on a small GTK app, the sandbox, the window, the lab |
-| On Windows, for real | A clean Windows Server 2025 PC that GitHub lends out: all the tests, reading, clicking, typing and saving in the practice app, writing in Notepad, the browser jobs in Chrome, and the test script below |
-| On a Mac, for real | A clean Mac that GitHub lends out: the same, with TextEdit, and the wall around commands. On a MacBook with an M1 chip in daily use, all 14 parts of the test script below |
+| On Windows, for real | A clean Windows Server 2025 PC that GitHub lends out: all the tests, reading, clicking, typing and saving in the practice app, writing in Notepad, the browser jobs in Chrome, the bubble, and the test script below |
+| On a Mac, for real | A clean Mac that GitHub lends out: the same, with TextEdit, the bubble, and the wall around commands. On a MacBook with an M1 chip in daily use, all 14 parts of the test script below |
 | With made-up systems only | The Docker wall that Windows uses. Without Docker running, Windows has no wall, so Aura asks before each command |
 | With the tools alone, no model | All ten kinds of practice job on GitHub's Windows PC and Mac, right in 50 of 50 runs on each. On Linux, the eight kinds that don't need a desktop app |
-| With a real model | Three local models in Ollama on another computer, from a MacBook. Gemma 4 31B (4-bit) got 39 of 50 practice jobs right, and 49 of 50 once Aura said which files are in its folder and looked a second time at finished work. The first of these, tried alone on other jobs, is **proven for this model**: 19 of 23 right with it, 12 of 23 without. Gemma 4 26B (nvfp4) got 18 of 20 at about 40 seconds a job, where the 31B took 99 on the same 20 and got 19. The small Gemma 4 E4B gained almost nothing: 28 of 45, from 27. Reading what the 26B thought showed four things in Aura that slowed it down or misled it; with those fixed it got its three weakest jobs right 9 times of 9, though a room booking still took it 32 to 51 steps. A way to fill in a whole form in one step, and a hint when a form is refused the same way twice, are there for that and not tried with a real model yet |
+| With a real model | Three local models in Ollama on another computer, from a MacBook, on the practice jobs and on small jobs of daily life. Scores stay on the computer that made them: `aura lab compare` shows yours |
 | With a stand-in program only | Lessons, scores, and saying whose fault a failure was, tried with faults planted on purpose |
 
 To try it on a computer without installing anything, and get a report you can send back:

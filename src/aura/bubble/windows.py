@@ -1,0 +1,225 @@
+"""The bubble on Windows: a see-through window over the whole screen that never becomes the program in front by itself."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import threading
+import time
+from ctypes import wintypes
+from typing import Any, Callable
+
+from ..desktop.model import Bounds
+from .shell import Stage
+
+_EX, _LAYERED, _THROUGH, _QUIET, _TOOL = -20, 0x80000, 0x20, 0x08000000, 0x80
+_NOT_IN_PICTURES = 0x11
+
+
+class _Screen(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("all", wintypes.RECT), ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+
+class _Clear(ctypes.Structure):
+    _fields_ = [("flags", wintypes.DWORD), ("on", wintypes.BOOL), ("part", wintypes.HANDLE), ("maximized", wintypes.BOOL)]
+
+
+class _Heard:
+    def __init__(self, stage: "WindowsStage") -> None:
+        self._stage = stage
+
+    def heard(self, m: dict[str, Any]) -> None:
+        self._stage.heard(m)
+
+
+class WindowsStage(Stage):
+    keys = "Ctrl Alt Space"
+
+    def __init__(self, app: Any, url: str) -> None:
+        super().__init__(app, url)
+        import webview
+        self.u, self.dwm = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("dwmapi")
+        u = self.u
+        for f in (u.GetWindowLongPtrW, u.SetWindowLongPtrW, u.GetForegroundWindow, u.MonitorFromPoint, u.MonitorFromWindow, u.WindowFromPoint):
+            f.restype = ctypes.c_ssize_t
+        u.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        u.SetWindowPos.argtypes = [wintypes.HWND, ctypes.c_ssize_t, *[ctypes.c_int] * 4, ctypes.c_uint]
+        u.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        u.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        u.GetMonitorInfoW.argtypes = [ctypes.c_ssize_t, ctypes.c_void_p]
+        u.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+        u.SetForegroundWindow.argtypes = [wintypes.HWND]
+        try:
+            u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        except AttributeError:
+            u.SetProcessDPIAware()
+        self.webview = webview
+        self.hwnd, self.before = 0, 0
+        self._through: bool | None = None
+        self._order = -1
+        self.box = self._screen(self.u.MonitorFromPoint(wintypes.POINT(0, 0), 1))
+        self.win = webview.create_window("Aura · bubble", url, js_api=_Heard(self), frameless=True, transparent=True, on_top=True, focus=False, easy_drag=False,
+                                         resizable=True, shadow=False, x=0, y=0, width=800, height=600, background_color="#000000")
+
+    # -- running -----------------------------------------------------------------------------------
+
+    def run(self) -> None:
+        self.win.events.shown += self._shown_first
+        self.webview.start(gui="edgechromium", private_mode=True)
+
+    def _shown_first(self) -> None:
+        self.hwnd = int(self.win.native.Handle.ToInt64())
+        self.u.SetWindowLongPtrW(self.hwnd, _EX, self.u.GetWindowLongPtrW(self.hwnd, _EX) | _LAYERED | _TOOL | _QUIET)
+        self.u.SetLayeredWindowAttributes(self.hwnd, 0, 255, 2)
+        self._see_through()
+        self.hide_from_pictures(True)
+        self._cover()
+        threading.Thread(target=self._ticks, name="aura-bubble", daemon=True).start()
+        threading.Thread(target=self.follow, name="aura-outline", daemon=True).start()
+        threading.Thread(target=self._hot_key, name="aura-hot-key", daemon=True).start()
+
+    def _see_through(self) -> None:
+        """Windows mixes a window with what is below it once it is asked to blur nothing at all, and black counts as empty then."""
+        from System import Action
+        from System.Drawing import Color
+        form, gdi = self.win.native, ctypes.WinDLL("gdi32")
+        gdi.CreateRectRgn.restype = wintypes.HANDLE
+        form.BeginInvoke(Action(lambda: setattr(form, "BackColor", Color.Black)))
+        c = _Clear(3, True, gdi.CreateRectRgn(0, 0, -1, -1), False)
+        self.dwm.DwmEnableBlurBehindWindow(wintypes.HWND(self.hwnd), ctypes.byref(c))
+
+    def hide_from_pictures(self, on: bool) -> None:
+        self.u.SetWindowDisplayAffinity(self.hwnd, _NOT_IN_PICTURES if on else 0)
+
+    def _ticks(self) -> None:
+        while not self.closed.wait(1 / 60):
+            try:
+                self.tick()
+            except Exception:  # noqa: BLE001 - the window is closing, or its page isn't there yet
+                time.sleep(0.2)
+
+    def close(self) -> None:
+        self.closed.set()
+        self.win.destroy()
+
+    def on_main(self, fn: Callable[[], Any], wait: bool = True) -> None:
+        fn()                                         # Windows takes these from any thread
+
+    def js(self, code: str) -> None:
+        if not self.closed.is_set():
+            self.win.run_js(code)
+
+    def value(self, code: str) -> Any:
+        return self.win.evaluate_js(code)
+
+    def heard(self, m: dict[str, Any]) -> None:
+        if m.get("do") == "shapes":                  # each message comes on a thread of its own, so an older one can come later
+            if m["n"] < self._order:
+                return
+            self._order = m["n"]
+        super().heard(m)
+
+    # -- where things are --------------------------------------------------------------------------------
+
+    def _screen(self, monitor: int) -> _Screen:
+        s = _Screen(ctypes.sizeof(_Screen))
+        self.u.GetMonitorInfoW(monitor, ctypes.byref(s))
+        return s
+
+    def _cover(self) -> None:
+        a = self.box.all
+        self.u.SetWindowPos(self.hwnd, -1, a.left, a.top, a.right - a.left, a.bottom - a.top - 1, 0x0010 | 0x0040)       # one line short, or Windows thinks a game is on
+
+    def scale(self) -> float:
+        return (self.u.GetDpiForWindow(self.hwnd) or 96) / 96
+
+    def origin(self) -> tuple[float, float, float]:
+        return self.box.all.left, self.box.all.top, self.scale()
+
+    def screen_for(self, b: Bounds) -> bool:
+        m = self.u.MonitorFromPoint(wintypes.POINT(int(b.center[0]), int(b.center[1])), 0)
+        if not m:
+            return False
+        s = self._screen(m)
+        if (s.all.left, s.all.top) != (self.box.all.left, self.box.all.top):
+            self.box = s
+            self._cover()
+            time.sleep(0.15)
+            self.place()
+        return True
+
+    def place(self, first: bool = False) -> None:
+        a, w, k = self.box.all, self.box.work, self.scale()
+        self.tell("screen", first=first, keys=self.keys, left=(w.left - a.left) / k, top=(w.top - a.top) / k, right=(a.right - w.right) / k, bottom=(a.bottom - w.bottom) / k)
+
+    # -- mouse and keys --------------------------------------------------------------------------------------
+
+    def let_through(self, on: bool) -> None:
+        if on != self._through:
+            self._through = on
+            now = self.u.GetWindowLongPtrW(self.hwnd, _EX)
+            self.u.SetWindowLongPtrW(self.hwnd, _EX, now | _THROUGH if on else now & ~_THROUGH)
+
+    def mouse(self) -> tuple[float, float, bool]:
+        p = wintypes.POINT()
+        self.u.GetCursorPos(ctypes.byref(p))
+        return p.x, p.y, bool(self.u.GetAsyncKeyState(1) & 0x8000)
+
+    def key_down(self) -> bool:
+        return bool(self.u.GetAsyncKeyState(0x1B) & 0x8000)
+
+    def has_keys(self) -> bool:
+        return bool(self.u.GetForegroundWindow() == self.hwnd)
+
+    def take_keys(self) -> None:
+        if not self.has_keys():
+            self.before = self.u.GetForegroundWindow()
+            self.u.SetWindowLongPtrW(self.hwnd, _EX, self.u.GetWindowLongPtrW(self.hwnd, _EX) & ~_QUIET)
+            self.u.SetForegroundWindow(self.hwnd)
+        self.js("document.getElementById('say1')?.focus({preventScroll:true})")
+
+    def give_keys_back(self) -> None:
+        self.typing = False
+        self.u.SetWindowLongPtrW(self.hwnd, _EX, self.u.GetWindowLongPtrW(self.hwnd, _EX) | _QUIET)
+        if self.has_keys() and self.before and self.u.IsWindow(self.before):
+            self.u.SetForegroundWindow(self.before)
+
+    def _hot_key(self) -> None:
+        if not self.u.RegisterHotKey(None, 1, 0x0001 | 0x0002 | 0x4000, 0x20):
+            self.keys = ""                           # another program has it
+            self.place()
+            return
+        m = wintypes.MSG()
+        while self.u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0 and not self.closed.is_set():
+            if m.message == 0x0312:
+                self.tell("toggle")
+
+    # -- the window in use ---------------------------------------------------------------------------------------
+
+    def owner_at(self, x: float, y: float) -> int:
+        found = [0]
+
+        def look(h: int, _: int) -> bool:
+            r, pid, hidden = wintypes.RECT(), wintypes.DWORD(), wintypes.DWORD()
+            if h == self.hwnd or not self.u.IsWindowVisible(h) or self.u.IsIconic(h):
+                return True
+            self.dwm.DwmGetWindowAttribute(wintypes.HWND(h), 14, ctypes.byref(hidden), 4)
+            self.u.GetWindowRect(h, ctypes.byref(r))
+            if hidden.value or not (r.left <= x < r.right and r.top <= y < r.bottom) or self.u.GetWindowLongPtrW(h, _EX) & _THROUGH:
+                return True
+            self.u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            found[0] = pid.value
+            return False
+        self.u.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)(look), 0)
+        return found[0]
+
+    def bounds_of(self, sys_: Any, window_id: str) -> Bounds | None:
+        h, r, pid = int(window_id.removeprefix("hwnd")), wintypes.RECT(), wintypes.DWORD()
+        if not self.u.IsWindow(h) or self.u.IsIconic(h):
+            return None
+        if self.dwm.DwmGetWindowAttribute(wintypes.HWND(h), 9, ctypes.byref(r), ctypes.sizeof(r)):       # without the invisible border Windows adds
+            self.u.GetWindowRect(h, ctypes.byref(r))
+        self.u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        b = Bounds(r.left, r.top, r.right - r.left, r.bottom - r.top)
+        return b if pid.value != os.getpid() and self.owner_at(*b.center) == pid.value else None

@@ -36,6 +36,7 @@ class Mac(System):
 
     name = "macos"
     main_mod = "cmd"
+    without = 0                                      # the program to leave out of pictures: Aura's own bubble, while there is one
 
     def __init__(self, backend: Any = None) -> None:
         self.ax = backend or AXBackend()
@@ -210,6 +211,10 @@ class Mac(System):
         area = area or self.ax.screen()
         if not self.ax.can_see():
             raise RuntimeError(NO_PICTURES)
+        if self.without:
+            from ..bubble.mac import picture_without
+            if (im := picture_without(self.without, area.x, area.y, area.width, area.height)) is not None:
+                return im, area
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "s.png"
             r = subprocess.run(["screencapture", "-x", "-R", f"{int(area.x)},{int(area.y)},{int(area.width)},{int(area.height)}", str(f)], capture_output=True, text=True, timeout=20)

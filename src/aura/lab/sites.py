@@ -14,6 +14,8 @@ import threading
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
+from ..local_server import LocalServer
+
 E = html.escape
 STYLE = "<style>body{font:16px system-ui;max-width:56rem;margin:2rem auto;padding:0 1rem}table{border-collapse:collapse}td,th{padding:.3rem .8rem;border-bottom:1px solid #ddd;text-align:left}" \
         ".note{color:#777;font-size:.85em}nav a{margin-right:1rem}</style>"
@@ -61,7 +63,7 @@ class Sites:
             def log_message(self, *a: Any) -> None:
                 pass
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.server = LocalServer(("127.0.0.1", 0), H)
         self.server.daemon_threads = True
         threading.Thread(target=self.server.serve_forever, name="aura-practice-sites", daemon=True).start()
 
