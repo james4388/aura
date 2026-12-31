@@ -21,13 +21,13 @@ FULL = os.environ.get("AURA_TEST_CHROME_FULL", "")
 class Theirs:
     """Their Chrome, and what they do in it by hand."""
 
-    def __init__(self, d, home, url):
+    def __init__(self, d, home, url, *args):
         self.d, self.home = d, home
         ext = link.install(home, d)
         (d / "Default").mkdir(parents=True)
         (d / "Default" / "Preferences").write_text('{"extensions":{"ui":{"developer_mode":true}}}')      # as the person has it who added one by hand
         self.p = subprocess.Popen([FULL, "--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", f"--user-data-dir={d}", "--no-first-run", f"--load-extension={ext}",
-                                   "--disable-features=DisableLoadExtensionCommandLineSwitch", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                   "--disable-features=DisableLoadExtensionCommandLineSwitch", *args, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.until(lambda: _port_of(str(d)))
         self.c = CDP(_port_of(str(d)))
         self.until(lambda: self.worker())

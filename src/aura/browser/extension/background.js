@@ -77,7 +77,10 @@ const BROWSER = {
     }
     return {};
   },
-  'Target.getTargets': () => ({targetInfos: [...mine].map(([tab, x]) => info(tab, x))}),
+  'Target.getTargets': async () => {
+    const all = Object.fromEntries((await chrome.debugger.getTargets()).map(t => [t.id, t]));
+    return {targetInfos: [...mine].map(([tab, x]) => ({...info(tab, x), url: all[x.target]?.url || ''}))};
+  },
   'Target.createTarget': p => turn(async () => {
     const at = group === null ? null : await chrome.tabGroups.get(group).catch(() => null);
     const tab = await chrome.tabs.create({url: 'about:blank', active: !p.background, ...(at ? {windowId: at.windowId} : {})});
