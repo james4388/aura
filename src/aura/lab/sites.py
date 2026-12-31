@@ -24,12 +24,12 @@ def page(title: str, body: str, nav: str = "") -> str:
 
 
 class Sites:
-    """shop.test, tickets.test, rooms.test, wiki.test, mail.test and map.test, all on one port of this computer."""
+    """shop.test, tickets.test, rooms.test, wiki.test, mail.test, map.test, bus.test, books.test and parcel.test, all on one port of this computer."""
 
-    HOSTS = ("shop.test", "tickets.test", "rooms.test", "wiki.test", "mail.test", "map.test")
+    HOSTS = ("shop.test", "tickets.test", "rooms.test", "wiki.test", "mail.test", "map.test", "bus.test", "books.test", "parcel.test")
 
     def __init__(self, state: dict[str, Any]) -> None:
-        self.state = {"basket": {}, "orders": [], "tickets": [], "bookings": [], "sent": [], "pages": {}, "products": [], "mail": [], "map": {}, **state}
+        self.state = {"basket": {}, "orders": [], "tickets": [], "bookings": [], "sent": [], "pages": {}, "products": [], "mail": [], "map": {}, "parcels": {}, "asked": [], **state}
         sites = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -188,6 +188,27 @@ class Sites:
         if isinstance(at, str):
             return page(names[-1], f"<p>Gate code {at}</p>{up}")
         return page(names[-1] if names else "Regions", "<ul>" + "".join(f"<li><a href='/{'/'.join(map(quote, [*names, k]))}'>{E(k)}</a>" for k in at) + f"</ul>{up}")
+
+    # -- bus.test, books.test: plain pages. parcel.test: a form that doesn't say what is wrong -------------------------
+
+    def bus(self, path: str, q: dict[str, str], form: dict[str, str] | None) -> str | None:
+        name = path.strip("/") or "Home"
+        text = self.state["pages"].get(name)
+        return None if text is None else page(name.replace("-", " "), text, "<a href=/>Home</a>")
+
+    books = bus
+
+    def parcel(self, path: str, q: dict[str, str], form: dict[str, str] | None) -> str | None:
+        if path == "/numbers":
+            return page("About parcel numbers", "<p>The label shows two letters, six digits and a letter for the van, like QR 120 455 H. Type only the six digits, with no spaces.</p><p><a href=/>Back</a></p>")
+        if path != "/":
+            return None
+        said, asked = "", (form or {}).get("number", "").strip()
+        if form is not None:
+            self.state["asked"].append(asked)
+            town = self.state["parcels"].get(asked)
+            said = f"<p>This parcel is in {E(town)}.</p>" if town else "<p>No result.</p>"
+        return page("Where is my parcel?", f"<form method=post><p><label>Parcel number <input name=number value='{E(asked)}'></label> <button>Look up</button></form>{said}<p><a href=/numbers>About parcel numbers</a></p>")
 
     def dump(self) -> str:
         return json.dumps({k: v for k, v in self.state.items() if v and k not in ("pages", "products")})[:1500]

@@ -34,6 +34,12 @@ the result, nobody found out what it means, and the report doesn't say so. Name 
 """
 
 
+LEADS = """Also say it is not done when something in the record says that a newer fact, a correction or an exception is somewhere else, it could change the \
+result, and no step opened that. Name it.
+
+"""
+
+
 @dataclass
 class Verdict:
     ok: bool
@@ -88,7 +94,7 @@ def check_work(model: Model, run: "Run", answer: str) -> Verdict | None:
     ask = "\n\n".join(x for x in (
         "# The request\n" + run.goal, "# Said later by the person\n" + said if said else "", evidence(run), "# The worker's report\n" + answer) if x)
     try:
-        r = run.ask_model("second look", model if "quick-look" in run.without else thinking(model, False), PROMPT.replace("{guess}", "" if "look-around" in run.without else GUESS), [Turn("user", ask)], [])
+        r = run.ask_model("second look", model if "quick-look" in run.without else thinking(model, False), PROMPT.replace("{guess}", ("" if "look-around" in run.without else GUESS) + ("" if "follow-leads" in run.without else LEADS)), [Turn("user", ask)], [])
     except ModelError as e:
         run.trace.add("check", error=str(e))
         return None

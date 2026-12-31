@@ -231,3 +231,27 @@ def test_the_short_answer_when_that_is_switched_off(web, site):
     a.cfg.off = frozenset({"stale-refs"})
     t = go(a, call("browser_open", url=site + "/"), call("browser_open", url=site + "/two"), lambda t: call("browser_click", ref=ref(t[0].text, "Second page")))
     assert t[2].text.endswith("isn't on the page any more. Look again with browser_look")
+
+
+def test_a_page_that_is_sent_again_shows_its_message_every_time(web, site):
+    """A form that is refused twice in the same words: the second time nothing is new, and the words are still the answer."""
+    PAGES["/again"] = "<title>Form</title><form><label>Day <input name=day></label> <button>Send</button></form><p>Not accepted.</p>"
+    send = lambda t: call("browser_click", ref=ref(t[-1].text, 'button "Send"'))
+    t = go(web(), call("browser_open", url=site + "/again?day="), send, send, send)
+    PAGES.pop("/again")
+    for r in t[1:]:
+        assert "loaded anew" in r.text and "Not accepted." in r.text and 'textbox "Day"' in r.text and "-[" not in r.text, r.text
+
+
+def test_code_gives_its_value_with_or_without_return(web, site):
+    a = web()
+    p = a.browser.page(a.new_run("code"))
+    p.goto(site + "/")
+    for code, want in [("document.title", "Shop"), ("document.title;", "Shop"), ("return document.title", "Shop"), ("({a: 1})", '{"a": 1}'), ("[...document.querySelectorAll('td')].length", "4"),
+                       ("const t = document.title; return t + '!'", "Shop!"), ("Promise.resolve(7)", "7"), ("null", "null"), ("fetch('/two').then(r => r.status)", "200")]:
+        assert p.run_code(code) == want, code
+    assert "end with: return" in p.run_code("const a = 1; a + 1") and "gave nothing back.)" in p.run_code("void 0")
+    with pytest.raises(ToolError, match="nope is not defined"):
+        p.run_code("nope.x")
+    with pytest.raises(ToolError, match="Unexpected"):
+        p.run_code("return ][")

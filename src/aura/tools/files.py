@@ -55,8 +55,11 @@ def read_file(run: "Run", path: str, start: int = 1, lines: int = 400) -> Out | 
     all_lines = raw.decode("utf-8", errors="replace").splitlines()
     part = all_lines[max(0, start - 1): max(0, start - 1) + lines]
     more = len(all_lines) - (start - 1) - len(part)
-    body = "\n".join(f"{n}\t{x[:2000]}" for n, x in enumerate(part, start))
-    return clip(body, 40_000) + (f"\n[{more} more lines; read on with start={start + len(part)}]" if more > 0 else "") or "(empty file)"
+    if not part:
+        return "(empty file)" if not all_lines else f"[There is nothing from line {start} on. The file has {len(all_lines)} lines]"
+    # just what is in the file: line numbers in front were taken for part of the data
+    told = f"[Lines {start} to {start + len(part) - 1} of {len(all_lines)}" + (f"; read on with start={start + len(part)}]" if more > 0 else "]") if more > 0 or start > 1 else ""
+    return clip("\n".join(x[:2000] for x in part), 40_000) + (f"\n{told}" if told else "")
 
 
 def _alike(a: str, b_: str) -> int:

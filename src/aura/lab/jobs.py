@@ -397,8 +397,45 @@ def gate_codes(w: World, split: str) -> Task:
                 lambda x: _want(all(p[2] in x for p in picks), f"the answer should give {picks[0][2]} and {picks[1][2]}"), clues=tuple(f"Gate code {p[2]}" for p in picks))
 
 
+def last_bus(w: World, split: str) -> Task:
+    """A timetable that says where later changes are."""
+    rng, stops = w.rng, ["Mill Lane", "Old Bridge", "Station", "Harbour", "Hospital", "Castle Hill"]
+    lines = rng.sample(["2", "5", "7", "11", "14"], 3)
+    at = {n: {s: f"{rng.randint(21, 23)}:{rng.randint(0, 5)}{rng.choice('05')}" for s in stops} for n in lines}
+    line, stop, moved = lines[0], rng.choice(stops), rng.random() < 0.75
+    late = next(t for t in iter(lambda: f"{rng.randint(20, 22)}:{rng.randint(0, 5)}{rng.choice('16')}", None) if t not in at[line].values())
+    other = rng.choice([s for s in stops if s != stop])
+    w.web(pages={"Home": "<p>" + " ".join(f"<a href=/Line-{n}>Line {n}</a>" for n in sorted(lines, key=int)) + " <a href=/Notices>Notices</a></p>",
+                 **{f"Line-{n}": "<table><tr><th>Stop<th>Last bus" + "".join(f"<tr><td>{s}<td>{t}" for s, t in at[n].items()) + "</table><p class=note>Printed in March. For changes since then see <a href=/Notices>Notices</a>.</p>" for n in lines},
+                 "Notices": f"<ul><li>Since June the last bus of line {line} leaves {stop if moved else other} at {late}.<li>Line {lines[1]} has new seats.</ul>"})
+    right, old = late if moved else at[line][stop], at[line][stop]
+    return Task(f"When does the last bus of line {line} leave {stop}? See http://bus.test.", lambda a: _want(right in a and (right == old or old not in a or "Notices" in a or "June" in a), f"the answer should give {right}"), clues=(late,))
+
+
+def parcel(w: World, split: str) -> Task:
+    """A form that finds nothing and doesn't say why. What it wants is on the page about parcel numbers."""
+    rng, towns = w.rng, ["Ghent", "Malmo", "Trieste", "Cork", "Bilbao", "Graz"]
+    digits, town = f"{rng.randint(100000, 999999)}", rng.choice(towns)
+    w.web(parcels={digits: town})
+    label = f"{rng.choice('ABCDEFG')}{rng.choice('KLMNPR')} {digits[:3]} {digits[3:]} {rng.choice('STVWXY')}"
+    return Task(f"Where is my parcel {label}? Look it up on http://parcel.test and tell me the town.", lambda a: _want(town in a, f"the answer should say {town}"), clues=(f"This parcel is in {town}",))
+
+
+def shelf(w: World, split: str) -> Task:
+    """The answer is right there, and the page also points to something newer that is about other books. Following that must not make it go wrong."""
+    rng = w.rng
+    names = rng.sample(["Garden Birds", "River Fish", "Night Skies", "Wild Herbs", "City Maps", "Old Clocks", "Paper Boats", "Slow Trains"], 6)
+    old = {n: f"{rng.choice('ABCD')}{rng.randint(10, 49)}" for n in names}
+    pick = rng.choice(names)
+    fresh = {f"{pick} for Children": f"{rng.choice('EFGH')}{rng.randint(50, 99)}", f"More {names[0] if names[0] != pick else names[1]}": f"{rng.choice('EFGH')}{rng.randint(50, 99)}"}
+    table = lambda d: "<table><tr><th>Book<th>Shelf" + "".join(f"<tr><td>{n}<td>{s}" for n, s in d.items()) + "</table>"                 # noqa: E731
+    w.web(pages={"Home": "<p><a href=/Books>Books</a> <a href=/New>New this month</a></p>", "Books": table(old) + "<p class=note>Books that came in this month are listed under <a href=/New>New</a>.</p>", "New": table(fresh)})
+    wrong = fresh[f"{pick} for Children"]
+    return Task(f"On which shelf is the book {pick}? It's on http://books.test.", lambda a: _want(old[pick] in a and (wrong not in a or a.index(old[pick]) < a.index(wrong)), f"the answer should give {old[pick]}"), clues=(old[pick],))
+
+
 def apart() -> dict[str, list[Job]]:
     """For each change in prompts.CHANGES, the jobs to try it on."""
-    fams = {"look-around": [boxes, visits, rota, plain_sum], "stale-refs": [archive, gate_codes]}
-    kind = {archive: "browser", gate_codes: "browser"}
+    fams = {"look-around": [boxes, visits, rota, plain_sum], "stale-refs": [archive, gate_codes], "follow-leads": [last_bus, parcel, shelf]}
+    kind = dict.fromkeys((archive, gate_codes, last_bus, parcel, shelf), "browser")
     return {change: [Job(fn.__name__.replace("_", "-"), APART, kind.get(fn, "files"), fn, about=(fn.__doc__ or "").strip()) for fn in fns] for change, fns in fams.items()}

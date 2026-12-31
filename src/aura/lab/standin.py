@@ -36,14 +36,14 @@ class StandIn:
         self.rng = random.Random(seed)
         self.slips = self.rng.random() < slip          # will it make its typical mistake this time?
         self.unlucky = self.rng.random() < luck        # and does something else go wrong for no reason?
-        self.heard = ""
+        self.heard = self.system = ""
         self._steps: Steps | None = None
 
     def knows(self, *words: str) -> bool:
         return any(w in self.heard.lower() for w in words)
 
     def complete(self, system: str, turns: list[Turn], tools: list[ToolSpec]) -> Reply:
-        last = turns[-1]
+        last, self.system = turns[-1], system
         self.heard += "\n" + last.text
         use = Usage(1500 + sum(len(r.text) for r in last.results) // 4, 60)
         try:
@@ -63,7 +63,7 @@ class StandIn:
             return "I gave up."
             yield
         for word, fn in (("mail.test", self._archive), ("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("Practice desk", self._desk),
-                         ("map.test", self._gates), ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales)):
+                         ("map.test", self._gates), ("bus.test", self._bus), ("books.test", self._shelf), ("parcel.test", self._parcel), ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales)):
             if word in goal:
                 return (yield from fn(goal))
         return "I don't know how."
@@ -133,6 +133,34 @@ class StandIn:
                     return "I couldn't find it."
             found += re.findall(r"Gate code (\d+)", page)
         return f"The codes are {' and '.join(found)}."
+
+    # These slip by not following what the page points to, unless they were told to.
+
+    def _bus(self, goal: str) -> Steps:
+        line, stop = re.search(r"line (\d+) leave ([\w ]+)\?", goal).groups()                                  # type: ignore[union-attr]
+        page = yield "browser_open", {"url": f"http://bus.test/Line-{line}"}
+        at = re.search(rf"{stop} \| (\d+:\d+)", page)
+        if self.exact or not self.slips or "newer facts" in self.system:
+            page = yield "browser_open", {"url": "http://bus.test/Notices"}
+            at = re.search(rf"line {line} leaves {stop} at (\d+:\d+)", page) or at
+        return f"At {at[1]}." if at else "I couldn't find it."
+
+    def _shelf(self, goal: str) -> Steps:
+        page = yield "browser_open", {"url": "http://books.test/Books"}
+        at = re.search(rf"{goal.split('the book ')[1].split('?')[0]} \| (\w+)", page)
+        return f"On shelf {at[1]}." if at else "I couldn't find it."
+
+    def _parcel(self, goal: str) -> Steps:
+        number = re.search(r"parcel (\w\w (\d+) (\d+) \w)", goal)
+        page = yield "browser_open", {"url": "http://parcel.test"}
+        good = self.exact or not self.slips or "doesn't say why" in self.system
+        if good:
+            yield "browser_open", {"url": "http://parcel.test/numbers"}
+            page = yield "browser_open", {"url": "http://parcel.test"}
+        yield "browser_type", {"ref": _ref(page, '"Parcel number"'), "text": f"{number[2]}{number[3]}" if good else number[1]}      # type: ignore[index]
+        page = yield "browser_click", {"ref": _ref(page, '"Look up"')}
+        at = re.search(r"is in (\w+)", page)
+        return f"It is in {at[1]}." if at else "It isn't found."
 
     def _ledger(self, goal: str) -> Steps:
         pick = re.search(r"(?:paid for|spent on) (\w+)", goal)

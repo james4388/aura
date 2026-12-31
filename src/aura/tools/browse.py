@@ -210,7 +210,7 @@ TOOLS = [
     Tool("browser_click", "Click a control. You get back what changed.", {"ref": REF, "times": i("2 for a double click"), "right": b("Right click")},
          browser_click, ["ref"], group="ui", risk=_click_risk),
     Tool("browser_type", "Replace what is in a box, pick a choice in a list (give its words), or set a date (YYYY-MM-DD).",
-         {"ref": REF, "text": s("What to type or pick"), "enter": b("Press Enter after"), "append": b("Add to what is there instead")},
+         {"ref": REF, "text": s("What to type or pick"), "enter": b("Press Enter after. In a form that sends it"), "append": b("Add to what is there instead")},
          browser_type, ["ref", "text"], group="ui", risk=_type_risk),
     Tool("browser_press", "Press a key or a combination, like Enter, Escape, Down or Ctrl+A.", {"keys": s("Keys")}, browser_press, ["keys"], group="ui", risk=_press_risk),
     Tool("browser_scroll", "Scroll the page, or the box a ref is in.", {"up": b("Up instead of down"), "ref": s("A ref inside the box to scroll"), "screens": i("How many screens, default 1")},
@@ -225,6 +225,6 @@ TOOLS = [
          browser_upload, ["ref", "paths"], group="ui", risk=_upload_risk),
     Tool("browser_dialog", "Answer a question box the page is showing.", {"accept": b("Yes or no"), "text": s("Words to type into it")}, browser_dialog, ["accept"], group="ui", risk=_dialog_risk),
     Tool("browser_script", "Run your own JavaScript in the page and get what it returns. Only when the other tools can't do it, or to pull a lot of data out at once.",
-         {"code": s("The body of an async function; use return")}, browser_script, ["code"], group="ui",
+         {"code": s("An expression, or the body of an async function that uses return")}, browser_script, ["code"], group="ui",
          risk=lambda run, a: (f"Run code in {urlsplit(_page(run).url).netloc}", {PAGE_CODE}, a["code"])),
 ]

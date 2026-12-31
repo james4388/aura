@@ -210,6 +210,7 @@ class Page:
         self.lines: list[str] = []                   # the page as the model last saw it
         self.controls: dict[str, str] = {}           # its refs, and what each one is
         self.title = ""
+        self.born: float | None = None               # when this page was loaded: a page that is sent again has the same address and another time
         self.url = ""
         self.typed = False
         self._world = 0
@@ -362,10 +363,12 @@ class Page:
                     self.browser._follow(info)
         if self.dialog:
             return f"{did}\n{self._news()}"
-        before, old_url = self.lines, self.url
+        before, old_url, born = self.lines, self.url, self.born
         v = self._view(14_000)
         if v["url"].split("#")[0] != old_url.split("#")[0] or not before:
             return f"{did} The page changed:\n{self.look()}"
+        if v.get("born") != born:                        # the same address, sent again: a message on it can be the same as last time and still be the answer
+            return f"{did} The page was loaded anew, so what was filled in may be gone. This is all of it now:\n{self.look()}"
         self.lines, self.url = v["lines"], v["url"]
         news = self._news()
         strip = lambda x: x.replace(", focused", "").replace("(focused)", "").rstrip()               # noqa: E731
@@ -389,7 +392,7 @@ class Page:
         for line in v["lines"]:
             for m in _CONTROL.finditer(line):
                 self.controls[m[1]] = refs.seen[m[1]] = m[2]
-        self.title = v["title"] or v["url"]
+        self.title, self.born = v["title"] or v["url"], v.get("born")
         for ref in self.controls:
             refs.where[ref] = self.title
         return v
@@ -550,10 +553,14 @@ class Page:
         self.cmd("Page.handleJavaScriptDialog", {"accept": accept, **({"promptText": text} if text else {})})
 
     def run_code(self, code: str) -> str:
-        """The model's own code, in the page itself."""
-        r = self.cmd("Runtime.evaluate", {"expression": f"(async () => {{ {code}\n }})()", "awaitPromise": True, "returnByValue": True, "userGesture": True}, timeout=30)
+        """The model's own code, in the page itself. An expression gives its value, as in a browser's console; anything longer needs a return."""
+        whole = f"(async () => {{ return (\n{code.strip().rstrip(';')}\n) }})()"
+        single = "exceptionDetails" not in self.cmd("Runtime.compileScript", {"expression": whole, "sourceURL": "", "persistScript": False})
+        r = self.cmd("Runtime.evaluate", {"expression": whole if single else f"(async () => {{ {code}\n }})()", "awaitPromise": True, "returnByValue": True, "userGesture": True}, timeout=30)
         if "exceptionDetails" in r:
             e = r["exceptionDetails"]
             raise ToolError(f"the code failed: {clip((e.get('exception') or {}).get('description') or e.get('text', ''), 1000)}")
         v = r["result"].get("value")
+        if r["result"].get("type") == "undefined":
+            return "(It ran, and gave nothing back.)" if single or re.search(r"\breturn\b", code) else "(It ran, and gave nothing back. To see a value, end with: return VALUE)"
         return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)

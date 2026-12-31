@@ -39,6 +39,7 @@ and anything the person should know, such as what you could not do or check. Nev
 #: Newer ways of working that can be switched off, so the lab can run the same jobs with and without them.
 CHANGES = {"look-around": "it is told what else is in its folder, and not to guess what a mark, code or label means; the second look sees what was never opened",
            "stale-refs": "when it uses a control that isn't there any more, it is told what that was, where it is now, and what it can use instead",
+           "follow-leads": "when something it reads points to newer facts, a correction, rules or help, it opens that before it answers or tries again",
            "keep-thoughts": "while a job goes on, a model that thinks before each step gets its earlier thoughts back, so it needn't think them again",
            "think-less": "a model that thinks before each step does the work without that; the second look still thinks",
            "quick-look": "the second look at finished work is done without thinking first"}
@@ -51,6 +52,10 @@ THINKING = frozenset({"keep-thoughts", "think-less", "quick-look"})
 LOOK_AROUND = """
 - When you don't know for sure what a column, mark, unit, code or label means, don't guess: look at what is around it, such as the \
 other files in the folder, the page's help or the rest of the form. If that doesn't settle it, say in your report how you took it."""
+
+FOLLOW_LEADS = """
+- When something you read says that newer facts, a correction, an exception or the rules are somewhere else, open that and read it before you \
+rely on what you have. When a form or command refuses and doesn't say why, read its help or rules before you try again. This is for reading only."""
 
 HANDOVER = """This conversation is getting long, so you will carry on in a fresh one. Write the hand-over for yourself, without \
 calling a tool. Cover: what is done and how you know, what is left, exact names, paths, addresses and values you still need, what \
@@ -67,10 +72,8 @@ def os_name() -> str:
 
 def instructions(off: frozenset[str] = frozenset()) -> str:
     """What every run is told, without the changes that are switched off."""
-    if "look-around" in off:
-        return SYSTEM
     at = SYSTEM.index("\n- When a step fails")
-    return SYSTEM[:at] + LOOK_AROUND + SYSTEM[at:]
+    return SYSTEM[:at] + LOOK_AROUND * ("look-around" not in off) + FOLLOW_LEADS * ("follow-leads" not in off) + SYSTEM[at:]
 
 
 def system_prompt(run: "Run") -> str:

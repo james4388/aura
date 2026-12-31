@@ -232,3 +232,12 @@ def test_nothing_after_a_failed_ui_step_runs(make):
     run.execute()
     r = results(a)
     assert not done and "Skipped" in r[1].text and r[2].ok
+
+
+def test_a_file_comes_as_it_is_with_no_numbers_in_front(make):
+    a = make(call("read_file", path="d.csv"), call("read_file", path="d.csv", start=2, lines=1), call("read_file", path="d.csv", start=9), "ok")
+    (a.cfg.workspace / "d.csv").write_text("no,sum\n1,20\n2,30\n")
+    run = a.new_run("Read it")
+    run.execute()
+    got = [r["result"] for r in run.trace.rows() if r["kind"] == "tool"]
+    assert got == ["no,sum\n1,20\n2,30", "1,20\n[Lines 2 to 2 of 3; read on with start=3]", "[There is nothing from line 9 on. The file has 3 lines]"]
