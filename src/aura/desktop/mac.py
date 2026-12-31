@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 MAX_NODES = 3000
 BUSY, GONE = -25204, -25202          # what the Accessibility API says when a program doesn't answer, and when the thing asked about no longer exists
 ATTRS = ("AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXValue", "AXPosition", "AXSize", "AXEnabled", "AXFocused", "AXSelected", "AXExpanded",
-         "AXIdentifier", "AXPlaceholderValue", "AXHelp", "AXDisclosing", "AXChildren", "AXVisibleRows", "AXMenuItemMarkChar")
+         "AXIdentifier", "AXPlaceholderValue", "AXHelp", "AXDisclosing", "AXTitleUIElement", "AXChildren", "AXVisibleRows", "AXMenuItemMarkChar")
 VERBS = {Action.INVOKE: ("AXPress", "AXConfirm", "AXOpen", "AXPick"), Action.TOGGLE: ("AXPress",), Action.SCROLL_INTO_VIEW: ("AXScrollToVisible",),
          Action.EXPAND: ("AXShowMenu",)}
 NO_PICTURES = ("macOS hasn't allowed pictures of the screen yet. In System Settings, Privacy & Security, turn on Screen Recording for the app you started Aura from "
@@ -84,9 +84,8 @@ class Mac(System):
         live: dict[str, Any] = {}
         count = [0]
 
-        def read(el: Any, node_id: str, parent: Role | None, menu: bool = False) -> Node | None:
+        def read(el: Any, a: dict[str, Any], node_id: str, parent: Role | None, menu: bool = False) -> Node | None:
             count[0] += 1
-            a = self.ax.many(el, ATTRS)
             native = str(a.get("AXRole") or "")
             if not native:
                 return None
@@ -101,7 +100,7 @@ class Mac(System):
             if not name and role is Role.TEXT:
                 name, value = str(value or ""), None
             if not name:
-                t = self.ax.get(el, "AXTitleUIElement") if role in (Role.TEXT_FIELD, Role.COMBOBOX, Role.CHECKBOX, Role.SLIDER) else None
+                t = a.get("AXTitleUIElement") if role in (Role.TEXT_FIELD, Role.COMBOBOX, Role.CHECKBOX, Role.SLIDER) else None
                 name = str(self.ax.get(t, "AXValue") or "") if t is not None else ""
                 name = name or str(a.get("AXPlaceholderValue") or a.get("AXHelp") or "")
             if native == "AXButton" and sub in ("AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"):
@@ -141,16 +140,17 @@ class Mac(System):
             for k in kids or []:
                 if count[0] >= MAX_NODES:
                     break
-                kind = str(self.ax.get(k, "AXRole") or "x").removeprefix("AX")
-                ident = _SAFE.sub("_", str(self.ax.get(k, "AXIdentifier") or "")).strip("_")[:40]
+                mine = self.ax.many(k, ATTRS)        # all at once: each question to the app takes its time, and a long page has thousands
+                kind = str(mine.get("AXRole") or "x").removeprefix("AX")
+                ident = _SAFE.sub("_", str(mine.get("AXIdentifier") or "")).strip("_")[:40]
                 seg = f"{kind}.{ident}" if ident and not ident.startswith("_NS") else kind
                 seen[seg] = seen.get(seg, -1) + 1
-                child = read(k, f"{node_id}/{seg}{seen[seg] or ''}", role, menu)
+                child = read(k, mine, f"{node_id}/{seg}{seen[seg] or ''}", role, menu)
                 if child:
                     node.children.append(child)
             return node
 
-        root = read(top, "w", None)
+        root = read(top, self.ax.many(top, ATTRS), "w", None)
         if root is None:
             raise KeyError("that window is gone")
         if (d := self.ax.get(top, "AXDefaultButton")) is not None:
@@ -158,7 +158,7 @@ class Mac(System):
                 if self.ax.same(el, d) and (n := root.find(nid)):
                     n.state.default = True
         bar = self.ax.get(app, "AXMenuBar")
-        if bar is not None and (m := read(bar, "m", None, True)):
+        if bar is not None and (m := read(bar, self.ax.many(bar, ATTRS), "m", None, True)):
             m.name = "Menu bar"
             m.children = m.children[1:]              # the Apple menu is the computer's, not the app's
             root.children.append(m)

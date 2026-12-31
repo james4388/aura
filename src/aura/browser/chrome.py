@@ -569,20 +569,24 @@ class Page:
             if page is not self:
                 news = "\n".join(self.news)
                 self.news = []
+                self.run.moved = "another tab came to the front"
                 return f"{did}\n{news}\n{page.look()}"
             if wait:
                 self.settle()                        # on a busy computer, word of a new tab can take a while: ask
                 for info in self.browser.cdp.call("Target.getTargets")["targetInfos"]:
                     self.browser._follow(info)
         if self.dialog:
+            self.run.moved = "a message box opened"
             return f"{did}\n{self._news()}"
         before, old_url, loaded = self.lines, self.url, self.loaded
         v = self._view(14_000)
         if v.get("born") != loaded:
             did += self._same_answer(v)
         if v["url"].split("#")[0] != old_url.split("#")[0] or not before:
+            self.run.moved = "the page changed"
             return f"{did} The page changed:\n{self.look()}"
         if v.get("born") != loaded:                      # the same address, sent again: a message on it can be the same as last time and still be the answer
+            self.run.moved = "the page was loaded anew"
             return f"{did} The page was loaded anew, so what was filled in may be gone. This is all of it now:\n{self.look()}"
         self.lines, self.url = v["lines"], v["url"]
         news = self._news()

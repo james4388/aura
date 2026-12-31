@@ -142,6 +142,7 @@ class Run:
         self.used_script = ""          # the saved script this run replayed, if any
         self.script_note = ""          # what the replay did, for the start of the conversation
         self._new_tags: list[str] = []
+        self.moved = ""                              # what a step just changed that the next ones, sent along with it, could not know
         self._repeat: tuple[str, int] = ("", 0)
         self._fails = 0
         self.helped, self.helped_at = 0, 0     # how often the planner stepped in, and at which step it last did
@@ -633,11 +634,15 @@ class Run:
                     results[c.id] = r
         else:
             broken = ""
+            self.moved = ""
             for c in calls:
                 self._break()
                 tool = self.tools.get(c.name)
                 if broken and tool is not None and tool.group == "ui":
                     results[c.id] = Result(c.id, f"Skipped, because {broken} just before it failed. Look again first.", False)
+                    continue
+                if self.moved and tool is not None and tool.group == "ui":
+                    results[c.id] = Result(c.id, f"Not done yet, because {self.moved} by the step before. See what is there now, then decide.", False)
                     continue
                 if self.stop_event.is_set():
                     results[c.id] = Result(c.id, "Not done: the person stopped the run.", False)

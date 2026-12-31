@@ -1,0 +1,26 @@
+name: Probe
+on:
+  push:
+    branches: ["probe/temp"]
+permissions:
+  contents: read
+jobs:
+  time:
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-latest, windows-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: astral-sh/setup-uv@v6
+      - shell: bash
+        env: { PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" }
+        run: |
+          git worktree add -q ../old 459ed2a
+          uv sync --frozen -q
+          for n in 1 2; do
+            echo "== old"; PYTHONPATH=../old/src uv run --frozen python -u time_desktop.py one || true
+            for w in one line all; do echo "== new $w"; uv run --frozen python -u time_desktop.py $w || true; done
+          done

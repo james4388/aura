@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from ..gate import BLIND, READ_OUTSIDE, SEND, STATEMENT, WORDS, button_risks, code_risks, icon_risks, inside, key_risks, signs
 from ..browser.chrome import CRASHES, too_many
-from .base import Out, Tool, ToolError, b, clip, i, s
+from .base import Out, Tool, ToolError, alike, b, clip, fields_of, i, s
 from .files import resolve
 
 if TYPE_CHECKING:
@@ -114,27 +114,10 @@ def _type_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
     return f'Type into "{x["name"]}" on {where}' + (f' and press Enter ("{x["submit"]}")' if risks else ""), risks, clip(a["text"], 1500)
 
 
-def _same(now: str, text: str) -> bool:
-    """Is that what was typed? A page may write it a little differently, like 1,000 for 1000."""
-    bare = lambda x: re.sub(r"[\W_]+", "", x).casefold()                                                       # noqa: E731
-    return bare(now) == bare(text) if bare(text) else now.strip() == text.strip()
-
-
-def _fields(a: dict[str, Any]) -> list[tuple[str, str]]:
-    out = []
-    for f in a["fields"]:
-        if not isinstance(f, dict) or not isinstance(f.get("ref"), str) or isinstance(f.get("text"), (dict, list, type(None))):
-            raise ToolError('each of the fields needs a ref and a text, like {"ref": "e12", "text": "Ann"}')
-        out.append((f["ref"], str(f["text"])))
-    if not out:
-        raise ToolError("fields is empty: give a ref and a text for each box")
-    return out
-
-
 def browser_fill(run: "Run", fields: list[dict[str, Any]], click: str = "") -> Out:
     p, did, targets, odd = _page(run), [], [], []
     last = {"about": p.about(click), "target": p.js("target", click), "risks": _click_risk(run, {"ref": click})[1]} if click else None      # a wrong ref is noticed before anything is typed
-    for ref, text in _fields({"fields": fields}):
+    for ref, text in fields_of(fields):
         try:
             a, target = p.about(ref), p.js("target", ref)
             now = p.type(ref, text)
@@ -143,7 +126,7 @@ def browser_fill(run: "Run", fields: list[dict[str, Any]], click: str = "") -> O
             raise ToolError(f"{e}\n" + (f"Before that, {'; '.join(did)}. " if did else "") + ("Nothing was clicked." if click else "")) from None
         targets.append(target)
         did.append(f'"{a["name"]}" now reads "{clip(now, 300)}"')
-        if not _same(now, text):
+        if not alike(now, text):
             odd.append(a["name"])
     said = "; ".join(did) + "."
     if odd:
@@ -158,7 +141,7 @@ def browser_fill(run: "Run", fields: list[dict[str, Any]], click: str = "") -> O
 
 
 def _fill_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
-    p, fields = _page(run), _fields(a)
+    p, fields = _page(run), fields_of(a["fields"])
     what = f"Fill in {len(fields)} box{'es' if len(fields) != 1 else ''} on {urlsplit(p.url).netloc or p.url}"
     names = [(x["name"] if (x := p.js("about", ref)) else ref, text) for ref, text in fields]
     signing = {STATEMENT} if any(signs(n) for n, _ in names) else set()

@@ -120,7 +120,7 @@ class Aura:
         if self.cfg.browser.get("enabled", True):
             tools += [t for t in browse.TOOLS if t.name != "browser_fill" or "fill-forms" not in run.without]
         if not run.depth and not run.background and self.desktop is not None:       # one job drives this computer; helpers and background jobs never do
-            tools += desk.TOOLS
+            tools += [t for t in desk.TOOLS if t.name != "desktop_fill" or "together" not in run.without]
         tools += self.addons()
         if run.depth == 0:
             tools.append(self.scripts.tool())

@@ -16,9 +16,9 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from ..gate import COMMAND, DELETE, STATEMENT, Gate, button_risks, command_risks, key_risks, signs
+from ..gate import COMMAND, DELETE, STATEMENT, WORDS, Gate, button_risks, command_risks, key_risks, signs
 from ..models import Image
-from ..tools.base import ToolError, clip
+from ..tools.base import ToolError, alike, clip
 from .model import Action, Bounds, Node, Role, WindowInfo
 from .system import System, parse_keys
 
@@ -81,6 +81,7 @@ class Desktop:
         self.again = 0                               # how often a window that seemed gone was there when asked again
         self._mouse: tuple[int, int] | None = None   # where the pointer was after Aura's last step
         self._lock = threading.RLock()
+        self._just: tuple[float, WindowInfo, Node] | None = None      # the window the gate read a moment ago, for the step it let through
 
     # -- one driver at a time -----------------------------------------------------------------
 
@@ -160,10 +161,10 @@ class Desktop:
 
     # -- reading -----------------------------------------------------------------------------------
 
-    def _tree(self, w: WindowInfo) -> list[tuple[WindowInfo, Node]]:
+    def _tree(self, w: WindowInfo, wins: list[WindowInfo] | None = None) -> list[tuple[WindowInfo, Node]]:
         """The window, after any open menu or list that floats over it."""
         out = []
-        for p in self.windows():
+        for p in self.windows() if wins is None else wins:
             if p.popup and p.pid == w.pid:
                 try:
                     out.append((p, self.sys.tree(p.window_id)))
@@ -302,7 +303,7 @@ class Desktop:
             if (p := self.sys.problem()):
                 raise ToolError(p)
             self._read_ok(run)
-            only = None
+            self._just = only = None
             if part:
                 s = self._known(part)
                 w = self._find(s.window)
@@ -329,47 +330,50 @@ class Desktop:
         while Gate.open_cards and not run.stop_event.wait(0.1):
             pass
 
-    def _all(self, w: WindowInfo) -> list[str]:
+    def _all(self, w: WindowInfo, trees: list[tuple[WindowInfo, Node]] | None = None) -> list[str]:
         out: list[str] = []
-        trees = self._tree(w)
+        trees = trees or self._tree(w)
         for x, root in trees:
             if x.popup:
                 out.append("(open menu or list)")
             out += self.render(x, root, popup=len(trees) > 1)
         return out
 
-    def settle(self, w: WindowInfo, longest: float = 4.0) -> None:
-        """Wait until the window stops changing."""
-        end, last, same = time.monotonic() + longest, None, 0
+    def settle(self, w: WindowInfo, longest: float = 4.0) -> tuple[list[WindowInfo], list[tuple[WindowInfo, Node]]] | None:
+        """Wait until the window stops changing. Gives back the last read, so that it needn't be read once more."""
+        end, last = time.monotonic() + longest, None
         time.sleep(0.12)
-        while time.monotonic() < end:
+        while True:
             try:
-                now = (tuple(x.window_id for x in self.windows()), tuple((n.name, n.value, n.role, n.state.enabled) for _, r in self._tree(w) for n in r.walk()))
+                wins = self.windows()
+                trees = self._tree(w, wins)
             except ToolError:
-                return
-            same = same + 1 if now == last else 0
-            if same >= 1:
-                return
+                return None
+            now = (tuple(x.window_id for x in wins), tuple((n.name, n.value, n.role, n.state.enabled) for _, r in trees for n in r.walk()))
+            if now == last or time.monotonic() > end:
+                return wins, trees
             last = now
             time.sleep(0.12)
 
     def changed(self, run: "Run", did: str) -> str:
         """What is different after a step."""
+        self._just = None
         old = self.views.get(run.id)
         if old is None:
             return f"{did}\n{self.look(run)}"
-        self.settle(old.window)
+        read = self.settle(old.window)
         self._done()
-        wins = self.windows()
+        wins = read[0] if read else self.windows()
         here = next((w for w in wins if w.window_id == old.window.window_id), None)
         if here is None and (here := self._find(old.window.window_id)) is not None:
             wins = self.windows()
         front = next((w for w in wins if w.focused and not w.popup), None)
         fresh = [w for w in wins if w.window_id not in old.windows and not w.popup]
         if here is None or fresh and front in fresh:
+            run.moved = "a window closed" if here is None else "a new window opened"
             what = "That window closed." if here is None else f'A new window opened: "{front.title}".' if front else ""
             return f"{did} {what}\n{self.look(run, front.title if front in fresh and front else '')}"
-        lines = self._all(here)
+        lines = self._all(here, [(here if x.window_id == here.window_id else x, r) for x, r in read[1]] if read else None)
         diff = [d for d in difflib.unified_diff(old.lines, lines, lineterm="", n=0) if not d.startswith(("---", "+++", "@@"))]
         self.views[run.id] = View(here, lines, {x.window_id for x in wins}, old.picture)
         extra = f' A window called "{fresh[0].title}" opened behind.' if fresh else ""
@@ -388,11 +392,19 @@ class Desktop:
     def control(self, run: "Run", ref: str) -> tuple[WindowInfo, Node, Node, Seen]:
         """A control as it is right now: its window, itself, the whole tree. Refused when it changed."""
         s = self._known(ref)
-        w = self._find(s.window)
-        if w is None:
-            raise self._lost(s.window)
-        self._guard(w)
-        root = self._controls(w.window_id)
+        just, self._just = self._just, None
+        if just and just[1].window_id == s.window and time.monotonic() - just[0] < 0.25:
+            _, w, root = just                        # the gate read it for this very step, and nobody had to be asked
+        else:
+            found = self._find(s.window)
+            if found is None:
+                raise self._lost(s.window)
+            w = found
+            self._guard(w)
+            root = self._controls(w.window_id)
+        return w, self._still(root, ref, s), root, s
+
+    def _still(self, root: Node, ref: str, s: Seen) -> Node:
         n = root.find(s.node)
         gone = n is None or n.role is not s.role
         if not gone and n is not None and n.name and " ".join(n.name.split()) != s.name:
@@ -400,7 +412,7 @@ class Desktop:
         if gone:
             raise ToolError(f'{ref} isn\'t "{s.name}" any more: the window changed. Look again with desktop_look')
         assert n is not None
-        return w, n, root, s
+        return n
 
     def around(self, w: WindowInfo, root: Node, n: Node | None) -> tuple[str, bool]:
         """The words near a control, and whether it is in a dialog. The gate judges a step by these."""
@@ -432,25 +444,63 @@ class Desktop:
         return [x.name for x in b if x.state.default] or ([x.name for x in b] if modal else [])
 
     def click_risk(self, run: "Run", ref: str) -> tuple[str, set[str], str]:
+        self._just = None
         w, n, root, s = self.control(run, ref)
+        self._just = (time.monotonic(), w, root)
+        return self._click_risk(w, n, root, s)
+
+    def _click_risk(self, w: WindowInfo, n: Node, root: Node, s: Seen) -> tuple[str, set[str], str]:
         near, modal = self.around(w, root, n)
         name = s.name or "a control with no name"
         return f'Click "{name}" in {w.app} ("{clip(w.title, 80)}")', button_risks(s.name, near, role=n.role.value, app=w.app, modal=modal), clip(near, 900)
 
     def type_risk(self, run: "Run", ref: str, text: str, enter: bool, append: bool) -> tuple[str, set[str], str]:
+        self._just = None
         w, n, root, s = self.control(run, ref)
-        near, modal = self.around(w, root, n)
+        self._just = (time.monotonic(), w, root)
+        return f'Type into "{s.name}" in {w.app}' + (" and press Enter" if enter else ""), self._type_risk(w, n, root, s, text, enter, append), clip(text, 1500)
+
+    def _type_risk(self, w: WindowInfo, n: Node, root: Node, s: Seen, text: str, enter: bool = False, append: bool = False) -> set[str]:
         risks: set[str] = set()
         if TERMINALS.search(w.app) or w.title in ("Run", "Ausführen"):
             risks |= command_risks(text, confined=False, network=True)
         if enter or "\n" in text:
+            near, modal = self.around(w, root, n)
             for b in self.default_button(root, modal) or [""]:
                 risks |= key_risks("enter", b, near, app=w.app, modal=modal)
         if signs(s.name):
             risks.add(STATEMENT)
         if not append and n.value and len(n.value) > 300:
             risks.add(DELETE)                        # that would replace a whole text, not fill in a box
-        return f'Type into "{s.name}" in {w.app}' + (" and press Enter" if enter else ""), risks, clip(text, 1500)
+        return risks
+
+    def fill_risk(self, run: "Run", fields: list[tuple[str, str]], click: str) -> tuple[str, set[str], str]:
+        self._just = None
+        w, root, boxes, last = self._form(run, fields, click)
+        self._just = (time.monotonic(), w, root)
+        what, risks = f"Fill in {len(boxes)} box{'es' if len(boxes) != 1 else ''} in {w.app} (\"{clip(w.title, 80)}\")", set()
+        for _, n, s, text in boxes:
+            risks |= self._type_risk(w, n, root, s, text)
+        details = clip("\n".join(f"{s.name}: {text}" for _, _, s, text in boxes), 1500)
+        if last:
+            said, more, near = self._click_risk(w, last[0], root, last[1])
+            what, risks, details = f"{what}, then {said[0].lower()}{said[1:]}", risks | more, f"{details}\n{near}"
+        return what, risks, details
+
+    def _form(self, run: "Run", fields: list[tuple[str, str]], click: str) -> tuple[WindowInfo, Node, list[tuple[str, Node, Seen, str]], tuple[Node, Seen] | None]:
+        """All that a filled-in form needs, looked up in one read. What can't be typed in is refused before anything is."""
+        w, _, root, s0 = self.control(run, fields[0][0])
+        refs = [ref for ref, _ in fields] + ([click] if click else [])
+        for ref in refs:
+            if self._known(ref).window != s0.window:
+                raise ToolError(f"{ref} is in another window. Fill in one window at a time")
+        boxes = []
+        for ref, text in fields:
+            s = self._known(ref)
+            n = self._still(root, ref, s)
+            self._can_type(ref, n, s)
+            boxes.append((ref, n, s, text))
+        return w, root, boxes, (self._still(root, click, self._known(click)), self._known(click)) if click else None
 
     def press_risk(self, run: "Run", keys: str) -> tuple[str, set[str], str]:
         w = self.window(run)
@@ -523,67 +573,119 @@ class Desktop:
         with self._lock:
             self._take(run)
             w, n, root, s = self.control(run, ref)
-            if not n.state.enabled:
-                raise ToolError(f'"{s.name}" is greyed out')
             target = self.target(w, root, n, s)
-            how = None
-            if not mouse and not right and times == 1:
-                if n.state.expanded is not None and n.role in (Role.COMBOBOX, Role.TREE_ITEM) and Action.INVOKE not in n.actions:
+            self._click(run, w, n, s, times, right, mouse)
+            return self.changed(run, f'Clicked {n.role.value} "{s.name}".'), target
+
+    def _click(self, run: "Run", w: WindowInfo, n: Node, s: Seen, times: int = 1, right: bool = False, mouse: bool = False) -> None:
+        if not n.state.enabled:
+            raise ToolError(f'"{s.name}" is greyed out')
+        how = None
+        if not mouse and not right and times == 1:
+            if n.state.expanded is not None and n.role in (Role.COMBOBOX, Role.TREE_ITEM) and Action.INVOKE not in n.actions:
+                how = Action.COLLAPSE if n.state.expanded else Action.EXPAND
+            else:
+                how = next((a for a in (Action.INVOKE, Action.TOGGLE, Action.SELECT) if a in n.actions), None)
+                if how is None and n.role is Role.MENU_ITEM and Action.EXPAND in n.actions:
                     how = Action.COLLAPSE if n.state.expanded else Action.EXPAND
-                else:
-                    how = next((a for a in (Action.INVOKE, Action.TOGGLE, Action.SELECT) if a in n.actions), None)
-                    if how is None and n.role is Role.MENU_ITEM and Action.EXPAND in n.actions:
-                        how = Action.COLLAPSE if n.state.expanded else Action.EXPAND
-            did = f'Clicked {n.role.value} "{s.name}".'
-            if how is not None:
-                try:
-                    self.sys.perform(w.window_id, n.node_id, how)
-                    return self.changed(run, did), target
-                except (RuntimeError, OSError):
-                    pass                             # some controls only listen to a real mouse
-            x, y = self._spot(run, w, n, n.node_id)
-            self.sys.click(x, y, "right" if right else "left", times)
-            return self.changed(run, did), target
+        if how is not None:
+            try:
+                return self.sys.perform(w.window_id, n.node_id, how)
+            except (RuntimeError, OSError):
+                pass                                 # some controls only listen to a real mouse
+        x, y = self._spot(run, w, n, n.node_id)
+        self.sys.click(x, y, "right" if right else "left", times)
+
+    @staticmethod
+    def _choice(n: Node) -> bool:
+        return n.role is Role.COMBOBOX and (Action.SET_VALUE not in n.actions or n.state.read_only)
+
+    def _can_type(self, ref: str, n: Node, s: Seen) -> None:
+        if n.description == "password":
+            raise ToolError(f'"{s.name}" takes a password, which I never type. Use hand_over so the person fills it in')
+        if not n.state.enabled or n.state.read_only and not self._choice(n):
+            raise ToolError(f'"{s.name}" can\'t be typed in now')
+        if n.role in (Role.BUTTON, Role.CHECKBOX, Role.RADIO, Role.LINK, Role.TAB, Role.MENU_ITEM):
+            raise ToolError(f"{ref} is a {n.role.value}, not a box to type in")
 
     def type(self, run: "Run", ref: str, text: str, enter: bool = False, append: bool = False) -> tuple[str, dict[str, Any]]:
         with self._lock:
             self._take(run)
             w, n, root, s = self.control(run, ref)
-            if n.description == "password":
-                raise ToolError("that box takes a password, which I never type. Use hand_over so the person fills it in")
-            choice = n.role is Role.COMBOBOX and (Action.SET_VALUE not in n.actions or n.state.read_only)
-            if not n.state.enabled or n.state.read_only and not choice:
-                raise ToolError(f'"{s.name}" can\'t be typed in now')
-            if n.role in (Role.BUTTON, Role.CHECKBOX, Role.RADIO, Role.LINK, Role.TAB, Role.MENU_ITEM):
-                raise ToolError(f"{ref} is a {n.role.value}, not a box to type in")
-            target, done = self.target(w, root, n, s), False
-            if choice:
-                return self._choose(run, w, n, s, text), target
-            if Action.SET_VALUE in n.actions:
-                want = (n.value or "") + text if append else text
-                try:
-                    self.sys.perform(w.window_id, n.node_id, Action.SET_VALUE, want)
-                    now = self.sys.tree(w.window_id).find(s.node)
-                    done = now is not None and _same(now.value, want)
-                except (RuntimeError, OSError):
-                    pass
-            if not done or enter:
-                self._keys_to(run, w, n, s)
-            if not done:
-                if append:
-                    self.sys.press(["ctrl"] if self.sys.main_mod == "ctrl" else ["cmd"], "end" if self.sys.main_mod == "ctrl" else "down")
-                else:
-                    self.sys.press([self.sys.main_mod], "a")
-                    if not text:
-                        self.sys.press([], "backspace")
-                self.sys.type(text)
-                time.sleep(0.1)
-            now = self.sys.tree(w.window_id).find(s.node)
+            self._can_type(ref, n, s)
+            target = self.target(w, root, n, s)
+            if self._choice(n):
+                return self.changed(run, self._choose(run, w, n, s, text)), target
+            now = self._put(run, w, n, s, text, append).find(s.node)
             said = f'"{s.name}" now reads "{clip(now.value, 300)}".' if now is not None and now.value is not None else f'Typed into "{s.name}".'
             if enter:
+                self._keys_to(run, w, n, s)
                 self.sys.press([], "enter")
                 said += " Pressed Enter."
             return self.changed(run, said), target
+
+    def _put(self, run: "Run", w: WindowInfo, n: Node, s: Seen, text: str, append: bool = False) -> Node:
+        """Text into a box, through the system where it takes that and with the keyboard otherwise. Gives back the window as it is after."""
+        if Action.SET_VALUE in n.actions:
+            want = (n.value or "") + text if append else text
+            try:
+                self.sys.perform(w.window_id, n.node_id, Action.SET_VALUE, want)
+                root = self.sys.tree(w.window_id)
+                if (now := root.find(s.node)) is not None and (_same(now.value, want) or not append and alike(now.value or "", want)):
+                    return root
+            except (RuntimeError, OSError):
+                pass
+        self._keys_to(run, w, n, s)
+        if append:
+            self.sys.press(["ctrl"] if self.sys.main_mod == "ctrl" else ["cmd"], "end" if self.sys.main_mod == "ctrl" else "down")
+        else:
+            self.sys.press([self.sys.main_mod], "a")
+            if not text:
+                self.sys.press([], "backspace")
+        self.sys.type(text)
+        time.sleep(0.1)
+        return self.sys.tree(w.window_id)
+
+    def fill(self, run: "Run", fields: list[tuple[str, str]], click: str = "") -> tuple[str, dict[str, Any]]:
+        """Several boxes and lists of one window, each read again before and after, and then a button."""
+        with self._lock:
+            self._take(run)
+            w, root, boxes, last = self._form(run, fields, click)
+            targets, did, odd = [self.target(w, root, n, s) for _, n, s, _ in boxes], [], []
+            button = self.target(w, root, *last) if last else None
+            before = self._click_risk(w, last[0], root, last[1])[1] if last else set()
+            for ref, _, s, text in boxes:
+                try:
+                    if run.stop_event.is_set():
+                        raise ToolError("the person stopped the run")
+                    n = self._still(root, ref, s)    # what was typed before this can have changed the form
+                    self._can_type(ref, n, s)
+                    if self._choice(n):
+                        self._choose(run, w, n, s, text)
+                        read = self.settle(w, 2)     # one choice can change the rest of the form
+                        root = read[1][-1][1] if read else self._controls(w.window_id)
+                    else:
+                        root = self._put(run, w, n, s, text)
+                except (ToolError, KeyError, RuntimeError, OSError) as e:
+                    why = str(e) if isinstance(e, ToolError) else f'"{s.name}" couldn\'t be filled in'
+                    raise ToolError(f"{why}\n" + (f"Before that, {'; '.join(did)}. " if did else "") + ("Nothing was clicked." if click else "")) from None
+                now = root.find(s.node)
+                reads = now.value if now is not None else None
+                did.append(f'"{s.name}" now reads "{clip(reads, 300)}"' if reads is not None else f'typed into "{s.name}", which doesn\'t say what it reads')
+                if not alike(reads or "", text):
+                    odd.append(s.name)
+            said = "; ".join(did) + "."
+            if odd:
+                said += f" In {', '.join(map(repr, odd))} that is not quite what you typed." + (" So nothing was clicked yet." if click else "")
+            elif last:
+                n, s = self._still(root, click, last[1]), last[1]
+                if (more := self._click_risk(w, n, root, s)[1] - before):
+                    odd = [click]
+                    said += f' Nothing was clicked yet: filling this in changed what "{s.name}" does ({", ".join(WORDS[r] for r in sorted(more))}). Look, then click it on its own.'
+                else:
+                    self._click(run, w, n, s)
+                    said += f' Clicked {n.role.value} "{s.name}".'
+            return self.changed(run, said), {"fields": targets, **({"click": button} if button and not odd else {})}
 
     def _keys_to(self, run: "Run", w: WindowInfo, n: Node, s: Seen) -> None:
         """Put the keyboard in this box, and make sure of it: with it anywhere else, "select all" takes the whole page and the text lands who knows where."""
@@ -615,7 +717,7 @@ class Desktop:
         """A drop-down takes a choice, not text. Never select all here: that would take the whole page behind it."""
         same = lambda v: v is not None and _same(v.strip().casefold(), text.strip().casefold())            # noqa: E731
         if same(n.value):
-            return self.changed(run, f'"{s.name}" already reads "{clip(n.value or "", 300)}".')
+            return f'"{s.name}" already reads "{clip(n.value or "", 300)}".'
         try:
             if not w.popup:
                 self.sys.focus(w.window_id)
@@ -629,7 +731,7 @@ class Desktop:
         now = self.sys.tree(w.window_id).find(s.node)
         if now is not None and now.value is not None and not same(now.value):
             raise ToolError(f'"{s.name}" is a drop-down and reads "{clip(now.value, 100)}" now, not "{clip(text, 100)}". Click it with desktop_click and then click the choice you want')
-        return self.changed(run, f'"{s.name}" now reads "{clip(now.value, 300)}".' if now is not None and now.value is not None else f'Typed into the drop-down "{s.name}". Look whether it took the choice.')
+        return f'"{s.name}" now reads "{clip(now.value, 300)}".' if now is not None and now.value is not None else f'Typed into the drop-down "{s.name}". Look whether it took the choice.'
 
     def press(self, run: "Run", keys: str) -> str:
         with self._lock:

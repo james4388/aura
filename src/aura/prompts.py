@@ -43,6 +43,7 @@ CHANGES = {"look-around": "it is told what else is in its folder, and not to gue
            "stale-refs": "when it uses a control that isn't there any more, it is told what that was, where it is now, and what it can use instead",
            "follow-leads": "when something it reads points to newer facts, a correction, rules or help, it opens that before it answers or tries again",
            "fill-forms": "it can fill in a whole form and press its button in one step, where it took a step for each box",
+           "together": "it fills in a whole form of an app in one step, and sends steps that don't wait for each other in one go",
            "same-answer": "when a form it sends again brings back the very same page, it is told so, and to find out what the form wants first",
            "keep-thoughts": "while a job goes on, a model that thinks before each step gets its earlier thoughts back, so it needn't think them again",
            "think-less": "a model that thinks before each step does the work without that; the second look still thinks",
@@ -74,6 +75,10 @@ OFFICE = """
 - run_python has openpyxl for Excel files, python-docx for Word, python-pptx for PowerPoint and Pillow for pictures. To change such a file, open it and \
 change only the cells or words that are meant, so that it keeps its look, and save it under its own name. Then read it with read_file to see how it came out."""
 
+TOGETHER = """
+- Send steps that don't wait for each other in one turn: several tool calls at once, done in order. Send set_task along with the next step, not on its own. \
+Wait for the answer when a step opens something, sends something or can change what the next one needs."""
+
 HANDOVER = """This conversation is getting long, so you will carry on in a fresh one. Write the hand-over for yourself, without \
 calling a tool. Cover: what is done and how you know, what is left, exact names, paths, addresses and values you still need, what \
 you tried that failed and why, and the very next step. Write facts you saw, and mark guesses as guesses."""
@@ -91,7 +96,7 @@ def os_name() -> str:
 def instructions(off: frozenset[str] = frozenset()) -> str:
     """What every run is told, without the changes that are switched off."""
     at = SYSTEM.index("\n- When a step fails")
-    return SYSTEM[:at] + LOOK_AROUND * ("look-around" not in off) + FOLLOW_LEADS * ("follow-leads" not in off) + SYSTEM[at:]
+    return SYSTEM[:at] + LOOK_AROUND * ("look-around" not in off) + FOLLOW_LEADS * ("follow-leads" not in off) + TOGETHER * ("together" not in off) + SYSTEM[at:]
 
 
 def system_prompt(run: "Run") -> str:
