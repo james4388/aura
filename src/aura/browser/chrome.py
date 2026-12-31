@@ -217,6 +217,7 @@ class Page:
         self.answers: set[str] = set()               # what came back each time one was
         self._world = 0
         self._loading: dict[str, float] = {}         # what is being fetched, and since when
+        self._leaving = 0.0                          # since when this page is on its way to another
         c = browser._cdp
         assert c is not None
         self.c = c
@@ -264,6 +265,10 @@ class Page:
             self.dialog = None
         elif method == "Runtime.executionContextsCleared":
             self._world = 0
+        if method in ("Page.frameRequestedNavigation", "Page.frameScheduledNavigation") and p["frameId"] == self.target and p.get("disposition", "currentTab") == "currentTab":
+            self._leaving = time.monotonic()         # said before anything is fetched, which can take a while on a busy computer
+        elif method in ("Page.frameStoppedLoading", "Page.navigatedWithinDocument") and p["frameId"] == self.target or method == "Page.frameNavigated" and p["frame"]["id"] == self.target:
+            self._leaving = 0.0
         if method == "Network.requestWillBeSent" and p.get("type") == "Document" and p.get("frameId") == self.target and p["request"]["method"] == "POST":
             self.sent = True
         if method == "Network.requestWillBeSent" and p.get("type") in ("Document", "XHR", "Fetch", "Script"):
@@ -301,7 +306,7 @@ class Page:
                     raise ToolError(f"the page couldn't do that: {clip(text, 300)}")
                 return r["result"] if raw else r["result"].get("value")
             except CDPError as e:
-                if attempt == 3 or "closed" in str(e):
+                if attempt == 3 or "closed" in str(e) and "navigated" not in str(e):
                     raise ToolError(f"the browser stopped answering: {e}") from None
                 self._world = 0
                 time.sleep(0.15)
@@ -317,6 +322,7 @@ class Page:
             s = self.js("state")
             now = time.monotonic()                   # a fetch that stays open is the page waiting for news, not loading
             busy = now - start < longest / 2 and any(now - t < 2.5 for t in list(self._loading.values()))
+            busy = busy or bool(self._leaving) and now - self._leaving < longest
             blank = self.fresh and s["url"] == "about:blank" and now - start < 2.0      # its address is still to come
             if s["ready"] == "complete" and s["quiet"] > 180 and not busy and not blank:
                 self.fresh = False
@@ -492,11 +498,11 @@ class Page:
         if a["secret"]:
             raise ToolError("that box takes a password, code or card number, which I never type. Use hand_over so the person fills it in")
         if a["role"] == "combobox" and a["type"].startswith("select") or a["type"] in ("date", "time", "datetime-local", "month", "week", "color", "range"):
-            wrong = self.js("set", ref, text)
+            wrong, now = self.js("set", ref, text)   # told at once: the choice can send the page away
             if wrong:
                 hint = " Dates go in as YYYY-MM-DD, times as HH:MM." if a["type"] in ("date", "time", "datetime-local") else ""
                 raise ToolError(f"{a['name']!r} didn't take {text!r}: {wrong}.{hint}")
-            return self.js("value", ref)
+            return str(now)
         if a["type"] == "file":
             raise ToolError("that is a file picker. Use browser_upload")
         if a["role"] in ("button", "link", "checkbox", "radio"):

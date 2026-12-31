@@ -215,15 +215,15 @@
     value: (id) => { const el = get(id); return el ? valueOf(el, roleOf(el)) : null; },
     // date pickers and sliders don't take typed text the same everywhere
     set: (id, v) => {
-      const el = get(id); if (!el) return 'gone';
+      const el = get(id); if (!el) return ['it is gone', ''];
       const proto = tag(el) === 'select' ? HTMLSelectElement : tag(el) === 'textarea' ? HTMLTextAreaElement : HTMLInputElement;
       if (tag(el) === 'select') {
         const w = squash(v).toLowerCase(), o = [...el.options], m = o.find((x) => squash(x.textContent).toLowerCase() === w) || o.find((x) => x.value.toLowerCase() === w) || (o.filter((x) => squash(x.textContent).toLowerCase().includes(w)).length === 1 ? o.find((x) => squash(x.textContent).toLowerCase().includes(w)) : null);
-        if (!m) return 'no such choice'; v = m.value;
+        if (!m) return ['no such choice', '']; v = m.value;
       }
       Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(el, v);
       el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
-      return el.value === v ? '' : `it reads "${clip(el.value, 60)}" now`;
+      return [el.value === v ? '' : `it reads "${clip(el.value, 60)}" now`, valueOf(el, roleOf(el)) ?? ''];
     },
     rect: (id) => { const el = get(id); if (!el) return null; el.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = el.getBoundingClientRect(), [x, y] = offset(el); return { x: r.left + x, y: r.top + y, width: r.width, height: r.height }; },
     element: (id) => get(id),

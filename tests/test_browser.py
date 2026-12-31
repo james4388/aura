@@ -316,3 +316,20 @@ def test_tabs_keep_their_numbers(web, site):
 def test_a_click_on_a_list_says_how_to_pick(web, site):
     t = go(web(), call("browser_open", url=site + "/"), lambda t: call("browser_click", ref=ref(t[0].text, '"Size"')))
     assert "use browser_type" in t[1].text
+
+
+def test_a_choice_that_loads_the_page_again_is_waited_for_on_a_slow_computer(web):
+    from aura.lab.sites import Sites
+    s = Sites({"ferry": {"Holm": ["7:05", "9:20"], "Ness": ["8:45"]}})
+    try:
+        a = web(browser={"args": s.chrome_args})
+        run = a.new_run("slow")
+        p = a.browser.page(run)
+        for n in range(6):
+            p.cmd("Emulation.setCPUThrottlingRate", {"rate": 1 + 6 * n})
+            p.goto("http://ferry.test")
+            p.type(ref(p.look(), '"To"'), "Ness")
+            text = p.changed("Picked.")
+            assert "Leaves at" in text and "8:45" in text, (n, text)
+    finally:
+        s.close()
