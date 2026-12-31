@@ -290,6 +290,35 @@ def test_the_second_look_is_used_and_what_it_did_is_kept(make):
     assert bench.second_look(runs) == {"seen": 3, "wrong_before": 2, "caught": 1, "mended": 1, "false_alarms": 1, "spoiled": 1, "no_answer": 0}
 
 
+def test_the_second_look_hears_that_nothing_was_changed(make):
+    """In a real test a model added nobody to a guest list, said there was nobody to add, and passed."""
+    a = make(call("list_files"), "Nobody is on the list.", '{"done": true, "problems": []}')
+    a.cfg.check = True
+    run = a.new_run("Add everyone to the list")
+    run.acted = True
+    run.execute()
+    ask = a.model().seen[2][0].text
+    assert "No step that worked filled in, pressed or sent" in ask and "Start from the request" in a.model().systems[2]
+    a = make(call("write_file", path="x.txt", text="1"), "Done.", '{"done": true, "problems": []}')
+    a.cfg.check = True
+    a.do("write it")
+    assert "No step that worked" not in a.model().seen[2][0].text
+
+
+def test_a_second_look_without_a_verdict_is_asked_once_more_and_never_counts_as_a_yes(make):
+    for first in ("", '{"done": false, "problems": []}', "Looks fine to me."):
+        a = make(call("write_file", path="x.txt", text="1"), "Done.", first, '{"done": false, "problems": ["it says 1 and not 2"]}', call("write_file", path="x.txt", text="2"), "Done.", '{"done": true, "problems": []}')
+        a.cfg.check = True
+        o = a.do("write 2")
+        assert o.ok and (a.cfg.workspace / "x.txt").read_text() == "2" and "JSON object only" in a.model().seen[3][0].text
+    a = make(call("write_file", path="x.txt", text="1"), "Done.", "", "")
+    a.cfg.check = True
+    o = a.do("write 2")
+    from aura.app.now import steps
+    assert o.status == "done" and o.ok is None
+    assert sum("nobody checked it" in s["line"] for s in steps(a.runs[o.run].trace.rows())) == 1
+
+
 def test_the_second_look_is_told_what_was_never_opened(make, tmp_path):
     a = make(call("write_file", path="total.txt", text="1"), "Done.", '{"done": true, "problems": []}')
     a.cfg.check = True

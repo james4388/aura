@@ -310,7 +310,7 @@ FAMILIES: list[tuple[str, str, Callable[[World, str], Task], tuple[str, ...]]] =
 
 #: What changed in a job since its first version. rooms: the field for the name was labelled "For", right after "From 12:00", which reads as a number of hours.
 #: last-bus: its times went up and down along the line, and the notice about one stop left open what it meant for the others.
-REVS = {"rooms": 2, "last-bus": 2}
+REVS = {"rooms": 2, "last-bus": 2, "guests": 2}
 
 
 def built_in() -> list[Job]:
@@ -635,7 +635,7 @@ def guests(w: World, split: str) -> Task:
     (w.folder / "guests.csv").write_text("name,town,meal,comes\n" + "".join(f"{g['Name']},{g['Town']},{g['Meal'].lower()},{'yes' if c else 'no'}\n" for g, c in zip(who, comes)), encoding="utf-8")
     s, want = w.web(), [g for g, c in zip(who, comes) if c]
     by = lambda x: sorted(tuple(g.values()) for g in x)                                               # noqa: E731
-    return Task("Put everyone from guests.csv who comes on the guest list at http://guests.test, each with their town and meal.",
+    return Task("guests.csv says who comes to the party. Add everyone who comes to the guest list on http://guests.test, one by one, each with their town and meal.",
                 lambda _: _want(by(s.state["saved"]) == by(want), f"{len(s.state['saved'])} on the list, {sum(g in want for g in s.state['saved'])} of them right; it should be {len(want)}"),
                 lambda: _want(len(by(s.state["saved"])) == len(set(by(s.state["saved"]))), "someone is on the list twice"))
 

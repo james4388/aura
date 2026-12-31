@@ -537,10 +537,14 @@ def cmd_bench(a: argparse.Namespace) -> int:
             if good:
                 print(f"\n{BOLD}Result{' so far' if lab.cut else ''}{OFF}\n{bench.words(rep)}")
             write(rep)
-            for c in changes:
+            end = lab.until
+            for k, c in enumerate(changes):
+                lab.until = end
                 if lab.stopping or not lab.time_for():
                     lab.cut = True
                     break
+                if end:                                  # each gets its share of what is left, so the first can't use it all up
+                    lab.until = time.monotonic() + (end - time.monotonic()) / (len(changes) - k)
                 print(f"\n{BOLD}3. With and without a change to Aura{OFF}, {c}: {CHANGES[c]}.")
                 with watch.over(lab):
                     status, why, _ = lab.test(f"change:{c}", max_pairs=PROOF_PAIRS, seed=bench.FIRST_SEED + (1000 if c in THINKING else 0), trial=trial(f"change:{c}"))

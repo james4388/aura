@@ -154,3 +154,61 @@ def test_what_it_made_of_a_result_stays_when_the_thought_goes(make):
     assert "Letter 0 says 40" in texts[0] and "Letter 3 says 43" in texts[3] and "put away" in texts[3]
     assert all(t.count("Your thought when you saw it") <= 1 and len(t) < 700 for t in texts[:6]) and "Your thought" not in texts[-1]
     assert not any(t.raw for t in turns[:-6])
+
+
+class Template(FakeModel):
+    """Like Gemma's: sends thoughts back, and its template leaves them out from before the last message that isn't a tool's answer."""
+    keep_thoughts = True
+
+    def complete(self, system, turns, tools):
+        r = super().complete(system, turns, tools)
+        since = max((n for n, t in enumerate(turns) if t.role == "user" and (not t.results or any(x.images for x in t.results))), default=0)
+        text = sum(len(t.text) + sum(len(x.text) for x in t.results) + sum(len(str(c.args)) for c in t.calls) for t in turns)
+        n = 5000 + text // 4 + sum(len(t.raw["reasoning"]) for t in turns[since:] if isinstance(t.raw, dict)) // 4
+        return Reply(r.text, r.calls, r.stop, usage=Usage(n, 5), raw={"reasoning": "Let me see. " * 200} if r.calls else None, raw_kind="chat")
+
+
+def test_thoughts_a_server_leaves_out_arent_taken_for_a_small_model(make):
+    """In a real test this made a model that holds 65,000 tokens look like one that holds 6,000, and the job started over 25 times."""
+    m = Template(*[call("read_file", path=f"f{k}.txt") for k in range(8)], call("read_file", path="p.png"), *[call("read_file", path=f"f{k}.txt") for k in range(5)], "done", context=65_536)
+    a = make(models={"main": m})
+    fill(a.cfg.workspace, 8, 300)
+    from PIL import Image as P
+    P.new("RGB", (40, 40)).save(a.cfg.workspace / "p.png")
+    o = a.do("look at them all")
+    run = a.runs[o.run]
+    kinds = [r for r in run.trace.rows() if r["kind"] in ("room", "fresh_start")]
+    assert o.answer == "done" and run.room.limit == 0 and run.room.drops and len(kinds) == 1 and "drops_thoughts" in kinds[0], kinds
+    assert abs(run.room.size(run.turns[:-1]) - run._last_input) < 0.35 * run._last_input
+
+
+def test_a_wrong_guess_about_what_it_holds_is_taken_back(make):
+    run = make().new_run("x")
+    run.room.limit, run.room.fixed = 6000, 5000
+    from aura.models import Turn
+    run.room.learn([Turn("user", "x" * 9000)], 7200)
+    assert run.room.limit == 0
+    run.room.limit = 6000                             # once more, and it goes by what was shown
+    run.room.learn([Turn("user", "x" * 9000)], 7200)
+    assert 7200 <= run.room.limit <= 7600
+
+
+def test_a_model_with_too_little_room_ends_with_the_reason(make):
+    class Tiny(FakeModel):
+        def complete(self, system, turns, tools):
+            if len(turns) > 3:
+                raise ModelError("too long", "too_long")
+            return super().complete(system, turns, tools)
+    a = make(models={"main": Tiny(*[call("add_tasks", titles=[f"Part {k}"]) for k in range(60)], context=100_000)})
+    o = a.do("many things")
+    assert o.status == "stuck" and "larger context" in o.answer and a.runs[o.run].steps < 30, o
+
+
+def test_a_line_that_is_on_the_list_isnt_added_twice(make):
+    from aura.tools.plain import add_tasks, set_task
+    run = make().new_run("x")
+    add_tasks(run, ["Read guests.csv", "Add the guests"])
+    got = add_tasks(run, ["Add the guests.", "Check the list"])
+    assert "was there already" in got and got.count("Add the guests") == 1 and "Added #" in got
+    set_task(run, 1, "done")
+    assert "Added #" in add_tasks(run, ["Read guests.csv"])             # what is done can be needed again

@@ -49,7 +49,7 @@ def _tool_folders() -> list[str]:
     home, out = Path.home(), []
     for f in (sys.prefix, sys.base_prefix, home / ".local/share/uv", home / ".pyenv", home / ".nvm"):
         for p in (Path(f), Path(f).resolve()):
-            if p.is_dir() and any(h in p.parents for h in (home, home.resolve())) and str(p) not in out:
+            if p.is_dir() and any(h in p.parents for h in (home, home.resolve(), Path("/tmp"))) and str(p) not in out:
                 out.append(str(p))
     return out
 

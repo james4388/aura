@@ -54,7 +54,9 @@ class Room:
         self.ratio = 1.0                             # this conversation's tokens for each one of the rough count
         self.limit = 0                               # what the model turned out to hold, where that is less than its settings say
         self.noted: dict[str, str] = {}              # by call: what the model thought right after it saw the result
+        self.drops = False                           # the server leaves out thoughts from before the last message of ours
         self._seen: list[tuple[int, int]] = []       # the last few guesses, with what the server counted
+        self._wrong = 0                              # how often it turned out to hold more than was thought
 
     def holds(self) -> int:
         """Tokens for the conversation: what the model holds, less room for its answer."""
@@ -64,7 +66,10 @@ class Room:
 
     def _rough(self, turns: list[Turn]) -> int:
         keeps = getattr(self.run._worker, "keep_thoughts", False) or getattr(getattr(self.run._worker, "inner", None), "keep_thoughts", False)
-        return rough_tokens(self.run._system, turns) + (sum(_thoughts(t) for t in turns) // 4 if keeps else 0)
+        if not keeps:
+            return rough_tokens(self.run._system, turns)
+        since = max((n for n, t in enumerate(turns) if t.role == "user" and (not t.results or t.images or any(r.images for r in t.results))), default=0) if self.drops else 0
+        return rough_tokens(self.run._system, turns) + sum(_thoughts(t) for t in turns[since:]) // 4
 
     def size(self, turns: list[Turn]) -> int:
         return self.fixed + int(self._rough(turns) * self.ratio)
@@ -73,12 +78,25 @@ class Room:
         """Compare a guess with what the server counted for the same turns."""
         if counted <= 0:
             return
+        if self.limit and counted > self.limit * 1.1 and self._wrong < 5:
+            # It read more than it was thought to hold, so that was a mistake. After a second one, only as much more as it showed.
+            self._wrong += 1
+            self.limit = 0 if self._wrong == 1 else int(counted / 0.95)
+            self.run.trace.add("room", holds_more=counted)
         rough = self._rough(turns)
         self._seen = [*self._seen[-2:], (rough, counted)]
         old, had = self._seen[0]
         if len(self._seen) == 3 and min(c for _, c in self._seen) >= 2000 and rough > old * 1.2 and counted < had * 1.03:
+            sent, self._seen = self.fixed + int(rough * self.ratio), []
+            if not self.drops:
+                self.drops = True
+                less = self._rough(turns)
+                if counted >= 0.75 * (self.fixed + less * min(self.ratio, 1.0)) and (rough - less) * self.ratio > 0.4 * (sent - counted):        # Gemma's and others' templates do that with every message that isn't a tool's answer
+                    self.run.trace.add("room", drops_thoughts=counted, sent=sent)
+                    return
+                self.drops = False
             self.limit = max(2000, int(counted * 0.95))      # more was sent and less was read: this server cuts the start off without a word
-            self.run.trace.add("room", cut_at=counted, sent=self.fixed + int(rough * self.ratio))
+            self.run.trace.add("room", cut_at=counted, sent=sent)
         elif not self.fixed:
             self.fixed = max(0, counted - rough)
         elif rough > 3000:

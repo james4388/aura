@@ -120,6 +120,8 @@ def steps(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             add(f"Started a helper: {clip(r['task'], 120)}", "helpers", r)
         elif k == "check" and r.get("problems"):
             add("Looked it over again and found: " + "; ".join(r["problems"]), "check", r)
+        elif k == "check" and r.get("error") and not any(x["kind"] == "check" and x["n"] > r["n"] for x in rows):
+            add("I couldn't get a second look at this, so nobody checked it", "check", r)
         elif k == "plan" and r.get("text"):
             add("The bigger model stepped in" if r.get("stuck") else "The bigger model made a plan", "plan", r, more=r["text"])
         elif k == "room":

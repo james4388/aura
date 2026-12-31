@@ -133,6 +133,7 @@ class Run:
         self.line = 0                          # the task line this helper does
         self.holding = False                   # it has not begun, because its line waits for others
         self._reminded = False
+        self._fresh: list[int] = []                  # after which steps a new conversation was started
         self.outcome: Outcome | None = None
         self.model_error = ""          # why the model's server ended this run, if it did
         self.used_script = ""          # the saved script this run replayed, if any
@@ -376,6 +377,9 @@ class Run:
             if not self._within_budget():
                 return "budget", f"Stopped at the spending limit of ${self.budget:.2f}.\n\n{self._progress()}"
             self._maybe_fresh_start()
+            if len(self._fresh) > 4 and self._fresh[-1] - self._fresh[-5] < 12:
+                return "stuck", (f"I had to start over {len(self._fresh)} times, because there is too little room for this job: the model seems to hold about {self.room.limit or int(self.model.context):,} tokens at once, "
+                                 f"and what I need to work takes {self.room.fixed:,} of them. Give it a larger context where the model runs.\n\n{self._progress()}")
             reply = self._think()
             if reply.stop == "refusal":
                 return "refused", "The model declined this job." + (f" It said: {reply.detail}" if reply.detail else "")
@@ -717,13 +721,14 @@ class Run:
         first = next((r["text"] for r in rows if r["kind"] == "turn"), self.turns[0].text) if new else self.turns[0].text        # the job as it was given, not the hand-over before this one
         words = persons_words(rows) if new else ""
         self.trace.add("fresh_start", note=note)
+        self._fresh.append(self.steps)
         self.turns = []
         self._last_input = 0
         self.room.started_over()
         tasks = self.store.tasks(self.root_id)
         self._add(Turn("user", "\n\n".join(x for x in (
             first, words, "You have already been working on this. Your own hand-over:\n" + note,
-            "Task list:\n" + task_lines(tasks) if tasks else "",
+            "Your task list, as you left it. Go on with it, and add only what isn't in it:\n" + task_lines(tasks) if tasks else "",
             "The last result you got:\n" + recent if recent else "",
             "Look at the current state before you act on it, then carry on.") if x)))
 

@@ -2,7 +2,7 @@
 
 **The loop** (`loop.py`). Look, choose a step, take it, see what changed, until the job is done. Every step is written down in `~/.aura/runs`, so a job can be stopped and picked up again.
 
-**Room for long jobs** (`context.py`). A conversation is only ever added to, until it takes three quarters of what the model can hold, less room for its answer. Then Aura puts away what can be had again, oldest first, until it is under half: earlier thoughts, pictures, copies of pages and windows, then long results. Those go to a file in the job's own folder, and what stays says where, so the model can read them back. The newest few stay as they are. It is done in one go, because a paid model reads an unchanged start of a conversation from its cache at a fraction of the price. If that isn't enough, the model writes itself a hand-over and the job goes on in a new conversation.
+**Room for long jobs** (`context.py`). A conversation is only ever added to, until it takes three quarters of what the model can hold, less room for its answer. Then Aura puts away what can be had again, oldest first, until it is under half: earlier thoughts, pictures, copies of pages and windows, then long results. Those go to a file in the job's own folder, and what stays says where, so the model can read them back. The newest few stay as they are. It is done in one go, because a paid model reads an unchanged start of a conversation from its cache at a fraction of the price. If that isn't enough, the model writes itself a hand-over and the job goes on in a new conversation. How much is taken is learned from what the server counts. Some servers leave a model's earlier thoughts out of what it reads, so a count that falls for that reason isn't taken for a model that holds little.
 
 What you said is never left to a summary. The job in your words, what you added on the way, your answers and each yes and no are taken from the record by code, word for word. Each yes is marked as used up, and Aura still asks before the next such step, because the gate in front of a step doesn't read the conversation at all. The limit is each model's own, so a helper or another model with less room gets less. Aura goes by the tokens the server counts, and learns the real limit when a server says it is too long, or cuts off the start without saying so.
 
@@ -23,6 +23,10 @@ What you said is never left to a summary. The job in your words, what you added 
 - A lesson can't say what needs no asking, and can't hold a password, key or address.
 
 **Models** (`models/`). Three connections: Claude's own, OpenAI's Responses API, and the chat format nearly everything else speaks. Models that can't call tools get them as plain text.
+
+## The second look
+
+When a job that changed something is reported as done, a fresh reader gets the request, the record of what the steps returned and the files as they are now, with the report as a claim to test (`checker.py`). It is also told, from the record and not by the worker, when no step changed anything: right for a question, wrong for a request to add or send something. When it comes to no clear verdict it is asked once more, without thinking. If there is still none, the job counts as not checked, never as right, and its list of steps says so.
 
 ## Files people give it
 

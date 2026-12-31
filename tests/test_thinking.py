@@ -167,6 +167,19 @@ def test_a_bench_with_little_time_says_what_it_has_and_goes_on_later(server, tmp
     assert "3 pairs were done before" in p.stdout and "pair 4," in p.stdout, p.stdout + p.stderr
 
 
+def test_each_change_gets_its_share_of_the_time(server, tmp_path):
+    env = {**os.environ, "AURA_HOME": str(tmp_path / "h"), "PYTHONUNBUFFERED": "1"}
+    env.pop("AURA_MODEL", None)
+    (tmp_path / "h").mkdir()
+    (tmp_path / "h" / "config.toml").write_text("[browser]\nenabled = false\n")
+    code = ("import sys, time\nfrom aura import cli\nfrom aura.lab import run, stats\n"
+            "def test(self, item, **k):\n    print('TIME', item, round((self.until - time.monotonic()) / 60))\n    return 'unclear', 'x', stats.Tally()\n"
+            "run.Lab.test = test\nsys.exit(cli.main(sys.argv[1:]))")
+    p = subprocess.run([sys.executable, "-c", code, "lab", "bench", "--at", server.url, "--repeats", "0", "--minutes", "60", "--prove", "open-files", "look-back", "--yes", "--report", str(tmp_path / "r.json")],
+                       env=env, capture_output=True, text=True, timeout=200)
+    assert [x for x in p.stdout.splitlines() if x.startswith("TIME")] == ["TIME change:open-files 30", "TIME change:look-back 60"], p.stdout + p.stderr      # what the first leaves goes to the next
+
+
 def test_settings_can_switch_one_on(tmp_path):
     (tmp_path / "config.toml").write_text('on = ["quick-look"]\noff = ["stale-refs"]\n')
     c = Config.load(tmp_path)

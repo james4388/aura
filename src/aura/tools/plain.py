@@ -28,12 +28,17 @@ def add_tasks(run: "Run", titles: list[str], together: bool = False, after: list
         raise ToolError(f"there is no task {', '.join(f'#{n}' for n in odd)} yet. Yours: {', '.join(f'#{x}' for x in sorted(there)) or 'none'}")
     before = list(after) if after is not None else run.root.last_added if not parent else []
     ids: list[int] = []
+    same = lambda s: " ".join(str(s).lower().split()).rstrip(".")                                    # noqa: E731
+    open_, had = {same(t["title"]): t["id"] for t in rows if t["status"] in ("todo", "doing")}, []
     for t in titles:
-        if str(t).strip():
+        if same(t) in open_:
+            had.append(open_[same(t)])
+        elif str(t).strip():
             ids.append(run.store.add_task(str(t), parent or None, run.root_id, after=before if together or not ids else ids[-1:]))
     if ids and not parent:
         run.root.last_added = ids if together else ids[-1:]
-    return "Added " + ", ".join(f"#{x}" for x in ids) + "\n" + task_lines(run.store.tasks(run.root_id))
+    said = [*(["Added " + ", ".join(f"#{x}" for x in ids)] if ids else []), *([", ".join(f"#{x}" for x in had) + " was there already, so go on with it" if len(had) == 1 else ", ".join(f"#{x}" for x in had) + " were there already, so go on with those"] if had else [])]
+    return "\n".join(said) + "\n" + task_lines(run.store.tasks(run.root_id))
 
 
 def set_task(run: "Run", id: int, status: str = "", note: str = "") -> str:
