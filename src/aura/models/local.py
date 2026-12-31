@@ -12,7 +12,7 @@ from .base import ModelError
 NEEDS = 32_000      # tokens of context Aura wants at the least
 
 
-def _root(url: str) -> str:
+def address(url: str) -> str:
     url = url.strip().rstrip("/")
     if "://" not in url:
         url = "http://" + url
@@ -24,7 +24,7 @@ def _root(url: str) -> str:
 
 def look(url: str, token: str = "", timeout: float = 15.0) -> dict[str, Any]:
     """{"kind", "base_url", "models": [{"name", "tools", "vision", "max_context", "loaded_context", "quantization", "size_gb"}]}. What isn't known is None."""
-    root = _root(url)
+    root = address(url)
     with httpx2.Client(timeout=httpx2.Timeout(timeout, connect=6.0), trust_env=False, headers={"Authorization": f"Bearer {token}"} if token else {}) as c:
         def get(path: str) -> Any:
             try:
@@ -83,4 +83,4 @@ def settings(found: dict[str, Any], m: dict[str, Any]) -> dict[str, Any]:
     return d
 
 
-__all__ = ["NEEDS", "look", "settings"]
+__all__ = ["NEEDS", "address", "look", "settings"]

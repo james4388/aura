@@ -249,3 +249,59 @@ def test_picking_which_model_does_the_work(tmp_path, monkeypatch, capsys):
     f.write_text('check = false\n\n[models.a]\nkind = "chat"\nmodel = "a"\nbase_url = "http://x"\n[models.b]\nkind = "chat"\nmodel = "b"\nbase_url = "http://x"\n')
     set_main(tmp_path, "b")
     assert Config.load().model_name() == "b" and not Config.load().check
+
+
+def answers(monkeypatch, *said):
+    left, asked = list(said), []
+
+    def fake(prompt=""):
+        asked.append(prompt)
+        return left.pop(0)
+    monkeypatch.setattr("builtins.input", fake)
+    return asked
+
+
+def test_setup_asks_only_where_a_server_is(home, box, monkeypatch, capsys):
+    """It once asked for the model's exact name, its address and whether it sees pictures, all of which the server tells."""
+    b = box("ollama")
+    asked = answers(monkeypatch, "3", "127.0.0.1:9", b.url, "")
+    assert cli.main(["setup"]) == 0
+    assert len(asked) == 4 and "Address" in asked[1] and "Address" in asked[2] and "Folder" in asked[3]
+    assert "nothing answers" in capsys.readouterr().out
+    d = Config.load().models[Config.load().model_name()]
+    assert d["model"] == "qwen3.8:27b" and d["base_url"] == f"http://{b.url}/v1" and d["context"] == 64000
+    # again, for another one: what was there stays, and the folder isn't asked for again
+    asked = answers(monkeypatch, "4", box("lmstudio").url)
+    assert cli.main(["setup"]) == 0 and len(asked) == 2
+    assert Config.load().model_name() == "local-g-m" and len(Config.load().models) == 2
+
+
+def test_a_job_with_an_address_needs_no_setup(home, box, monkeypatch, capsys):
+    b, gone = box("ollama"), []
+    monkeypatch.setattr(cli, "_go", lambda aura, p, run: gone.append((aura.cfg.model_name(), run.goal)) or 0)
+    monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("it asked something"))
+    assert cli.main(["run", "--at", b.url, "--model", "27b", "say hello"]) == 0
+    n = len(b.asked)
+    assert n and gone == [("local-qwen3.8:27b", "say hello")] and Config.load().models["local-qwen3.8:27b"]["model"] == "qwen3.8:27b"
+    for more in (["--at", b.url, "--model", "27b"], ["--at", b.url], ["--model", "27b"], []):
+        monkeypatch.delenv("AURA_MODEL", raising=False)
+        assert cli.main(["run", *more, "again"]) == 0
+    assert len(b.asked) == n and len(gone) == 5 and {g[0] for g in gone} == {"local-qwen3.8:27b"}       # it is known now, so not tried again
+    monkeypatch.delenv("AURA_MODEL", raising=False)
+
+
+def test_a_computer_with_no_settings_says_so(home, capsys, monkeypatch):
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO(""))
+    assert cli.main(["run", "--model", "26b", "x"]) == 1
+    out = capsys.readouterr()
+    assert "This computer has no settings for Aura yet" in out.out and "aura setup" in out.err
+
+
+@pytest.mark.parametrize("kind,typed,want", [("lmstudio", "box.local", "http://box.local:1234"), ("vllm", "http://box.local/v1", "http://box.local:8000"), ("ollama", "", "http://127.0.0.1:11434"), ("ollama", "10.0.0.5:99", "http://10.0.0.5:99")])
+def test_an_address_gets_the_port_of_its_kind(monkeypatch, kind, typed, want):
+    from aura.models.local import address
+    seen = []
+    monkeypatch.setattr(cli, "_find_local", lambda at, part, yes: seen.append(address(at)) or ("x", {}))
+    answers(monkeypatch, typed)
+    cli._own_server(kind)
+    assert seen == [want]

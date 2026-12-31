@@ -35,7 +35,7 @@ aura check
 
 On a Mac, turn on Terminal (or the app you start Aura from) under System Settings, Privacy & Security, in both Accessibility and Screen Recording. Then close and open it again.
 
-`aura setup` asks which model to use. For a model on your own computer, install [Ollama](https://ollama.com) and pull one that can use tools first. `aura check` tries everything with a small practice window and needs no model.
+`aura setup` asks which model to use, and finds the ones on a server of yours by itself. Each computer has its own settings. For a model on your own computer, install [Ollama](https://ollama.com) and pull one that can use tools first. `aura check` tries everything with a small practice window and needs no model.
 
 ## Use
 

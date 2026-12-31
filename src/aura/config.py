@@ -197,7 +197,7 @@ def find_model(models: dict[str, Any], given: str) -> str:
     if len(like) == 1:
         return like[0]
     raise ModelError((f"{len(like)} models in your settings have {given} in their name: {', '.join(like)}" if like else
-                      f"there is no model with {given} in its name in your settings. There is: {', '.join(models) or 'none yet, so run aura setup'}"), "not_found")
+                      f"there is no model with {given} in its name in your settings. There is: {', '.join(models) or 'none yet, so run aura setup'}. For a new one, add --at and its server's address"), "not_found")
 
 
 def set_main(home_dir: Path, name: str) -> Path:

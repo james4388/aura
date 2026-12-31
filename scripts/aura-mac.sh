@@ -3,6 +3,7 @@
 #
 #   bash scripts/aura-mac.sh "Put the totals of sales.csv in summary.txt"
 #   bash scripts/aura-mac.sh --model 26b "..."            with a certain model from your settings; a part of its name will do
+#   bash scripts/aura-mac.sh --at 10.0.0.5 --model 26b "..."   the first time on a computer, with a model on another one: nothing else to set up
 #   bash scripts/aura-mac.sh --folder ~/Documents/work "..."   in a folder of yours, instead of ~/Aura
 #   bash scripts/aura-mac.sh                              Aura's own window, in your browser
 #
@@ -12,7 +13,7 @@ set -euo pipefail
 from="$PWD"
 . "$(dirname "$0")/setup-mac.inc"
 cd "$from"                       # a folder you give is taken from where you are
-[ -f "${AURA_HOME:-$HOME/.aura}/config.toml" ] || "$aura" setup
+if [ $# -eq 0 ] && [ ! -f "${AURA_HOME:-$HOME/.aura}/config.toml" ]; then "$aura" setup; fi
 missing="$("$aura" check --permissions 2>/dev/null)" && missing=""
 if [ -n "$missing" ]; then
   echo

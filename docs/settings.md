@@ -68,7 +68,13 @@ On that computer, let others on your network reach it:
 
 Anyone on that network can then use it, so do this only on one you trust. Or leave it closed and go through SSH instead: `ssh -N -L 11434:127.0.0.1:11434 that-computer`, and use `127.0.0.1` as the address below.
 
-Then, where Aura is:
+Then, where Aura is, give a job with the address. It finds the model, tries it and keeps it in your settings, so later jobs don't need the address:
+
+```bash
+aura run --at that-computer.local --model qwen3.8 "your job"
+```
+
+`aura setup --at that-computer.local` does the same without a job. To see how well a model does first:
 
 ```bash
 aura lab bench --at that-computer.local              # Ollama; for LM Studio add :1234

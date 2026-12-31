@@ -140,38 +140,95 @@ def _go(aura: Aura, person: Terminal, run: Any) -> int:
 # -- commands -------------------------------------------------------------------------------------------
 
 
+ABOUT = {"claude": "Claude, paid by use", "openai": "OpenAI, paid by use", "ollama": "a model of your own, through Ollama on this computer or another one of yours", "lmstudio": "a model of your own, through LM Studio",
+         "vllm": "your own server (vLLM and others)", "openrouter": "many models, paid by use", "gemini": "Google Gemini"}
+#: Servers of your own, and the port each listens on.
+OWN = {"ollama": 11434, "lmstudio": 1234, "vllm": 8000}
+
+
+def _new_settings(h: Path, name: str, d: dict[str, Any], ask: bool) -> None:
+    """The first settings of this computer, or one more model for those it has."""
+    if (h / "config.toml").exists():
+        add_model(h, name, d)
+        set_main(h, name)
+        return
+    ws = input(f"Folder it may work in freely [{Path.home() / 'Aura'}]: ").strip() if ask else ""
+    write_config(h, Path(ws).expanduser() if ws else Path.home() / "Aura", {name: d}, {"main": name})
+
+
+def _own_server(kind: str, at: str = "", part: str = "", ask: bool = True) -> tuple[str, dict[str, Any]]:
+    """Ask only where the server is; which models it has, and what they can do, it tells itself."""
+    port = OWN[kind]
+    for left in (2, 1, 0):
+        got = at or (input("Address of the computer it runs on, like 10.0.0.5 (Enter for this one): ").strip() if ask else "") or "127.0.0.1"
+        rest = got.split("://", 1)[-1].split("/")[0]
+        if not rest.rsplit(":", 1)[-1].isdigit():
+            got = got.replace(rest, f"{rest}:{port}", 1)
+        try:
+            return _find_local(got, part, not ask)
+        except ModelError as e:
+            if at or not ask or not left:
+                raise
+            print(f"{RED}{e}{OFF}")
+    raise AssertionError
+
+
 def cmd_setup(a: argparse.Namespace) -> int:
-    h = home()
-    print(f"Aura {__version__}. Settings go in {h}.\n\nWhich model should do the work?")
-    names = list(PRESETS)
-    about = {"claude": "Claude, paid by use", "openai": "OpenAI, paid by use", "ollama": "a model on this computer, through Ollama", "lmstudio": "a model on this computer, through LM Studio",
-             "vllm": "your own server (vLLM and others)", "openrouter": "many models, paid by use", "gemini": "Google Gemini"}
-    for n, x in enumerate(names, 1):
-        print(f"  {n}. {x}: {about[x]}")
-    got = a.model or input("> ").strip() or "1"
-    kind = names[int(got) - 1] if got.isdigit() and 1 <= int(got) <= len(names) else got
+    h, names, at = home(), list(PRESETS), getattr(a, "at", None) or ""
+    kind = a.model or ("ollama" if at else "")
+    if not kind:
+        print(f"Aura {__version__}. Settings go in {h}.\n\nWhich model should do the work?")
+        for n, x in enumerate(names, 1):
+            print(f"  {n}. {x}: {ABOUT[x]}")
+        got = input("> ").strip() or "1"
+        kind = names[int(got) - 1] if got.isdigit() and 1 <= int(got) <= len(names) else got
     if kind not in PRESETS:
         print(f"I don't know {kind!r}. Pick one of: {', '.join(names)}")
         return 2
-    d = dict(PRESETS[kind])
-    if not a.yes:
-        d["model"] = input(f"Model name [{d['model']}]: ").strip() or d["model"]
-        if kind in ("vllm", "lmstudio", "ollama"):
-            d["base_url"] = input(f"Address [{d['base_url']}]: ").strip() or d["base_url"]
-            d["vision"] = input("Can it see pictures? y or n [n]: ").strip().lower().startswith("y")
-        ws = input(f"Folder it may work in freely [{Path.home() / 'Aura'}]: ").strip()
+    if kind in OWN and (at or not a.yes):
+        name, d = _own_server(kind, at, getattr(a, "part", ""), not a.yes)
     else:
-        ws = ""
-    if d.get("key_env") and not keys.find(d["key_env"], h) and not a.yes:
-        import getpass
-        key = getpass.getpass(f"Your {d['key_env']} (it isn't shown; Enter to add it later): ").strip()
-        try:
-            print(f"Kept in {keys.save(d['key_env'], key, h)}." if key else f"Add it later with: aura key {kind}")
-        except ValueError as e:
-            print(f"Not kept: {e}. Try again with: aura key {kind}")
-    f = write_config(h, Path(ws).expanduser() if ws else Path.home() / "Aura", {kind: d}, {"main": kind})
-    print(f"\nWritten: {f}\nNext: aura check, then: aura run \"your first job\", or aura app for the window.")
+        name, d = kind, dict(PRESETS[kind])
+        if not a.yes:
+            d["model"] = input(f"Model name [{d['model']}]: ").strip() or d["model"]
+        if d.get("key_env") and not keys.find(d["key_env"], h) and not a.yes:
+            import getpass
+            key = getpass.getpass(f"Your {d['key_env']} (it isn't shown; Enter to add it later): ").strip()
+            try:
+                print(f"Kept in {keys.save(d['key_env'], key, h)}." if key else f"Add it later with: aura key {kind}")
+            except ValueError as e:
+                print(f"Not kept: {e}. Try again with: aura key {kind}")
+    _new_settings(h, name, d, not a.yes)
+    if hasattr(a, "part"):                               # a job is waiting for this
+        print()
+        return 0
+    print(f"\nWritten: {h / 'config.toml'}\nNext: aura check, then: aura run \"your first job\", or aura app for the window.")
     return 0
+
+
+def _model_for(a: argparse.Namespace) -> None:
+    """Settle which model a job gets, from what was typed with it. On a computer with no settings yet, say so and ask."""
+    cfg, part, at = Config.load(), a.model or "", a.at or ""
+    if at:
+        from .models.local import address
+        try:
+            name = find_model({n: d for n, d in cfg.models.items() if d.get("base_url") == address(at) + "/v1"}, part)
+        except ModelError:                               # not in the settings yet
+            name, d = _find_local(at, part, False)
+            (add_model if cfg.models else _new_settings)(cfg.home, name, d, *(() if cfg.models else (False,)))
+        os.environ["AURA_MODEL"] = name
+    elif not cfg.models:
+        print(f"This computer has no settings for Aura yet: there is nothing in {cfg.home}. Settings aren't shared between computers.")
+        if not sys.stdin.isatty():
+            raise ModelError("Set it up with: aura setup", "auth")
+        print("If your model runs on another computer, you can also stop with Ctrl+C and add --at ADDRESS to what you typed.\n")
+        if cmd_setup(argparse.Namespace(model=None, yes=False, at="", part=part)):
+            raise ModelError("no model is set up yet", "auth")
+        cfg = Config.load()
+        if part and part.lower() not in str(cfg.models[cfg.model_name()].get("model", "")).lower():
+            print(f"(Going on with {cfg.model_name()}, which you just picked, and not {part}.)")
+    elif part:
+        os.environ["AURA_MODEL"] = find_model(cfg.models, part)
 
 
 def cmd_key(a: argparse.Namespace) -> int:
@@ -195,29 +252,36 @@ def cmd_key(a: argparse.Namespace) -> int:
 
 def _pick_local(a: argparse.Namespace) -> str:
     """Find the models on another computer (or this one), pick one, and put it in the settings."""
+    name, d = _find_local(a.at, a.item[0] if a.item else "", a.yes)
+    add_model(home(), name, d)
+    return name
+
+
+def _find_local(at: str, part: str, yes: bool) -> tuple[str, dict[str, Any]]:
+    """The model on that server with this in its name, or the one the person picks, tried and ready for the settings."""
     from .models import local
     var, token = "AURA_LOCAL_TOKEN", ""
     try:
-        found = local.look(a.at)
+        found = local.look(at)
     except ModelError as e:
         if e.kind != "auth":
             raise
         token = keys.find(var, home()) or keys.ask("server's token")
-        found = local.look(a.at, token)
+        found = local.look(at, token)
         keys.save(var, token, home())
     usable = [m for m in found["models"] if m["tools"] is not False]
-    if a.item:
-        m = next((m for m in found["models"] if m["name"] in (a.item[0], a.item[0] + ":latest")), None)
-        like = [m for m in found["models"] if a.item[0].lower() in m["name"].lower()]
+    if part:
+        m = next((m for m in found["models"] if m["name"] in (part, part + ":latest")), None)
+        like = [m for m in found["models"] if part.lower() in m["name"].lower()]
         if m is None and len(like) == 1:
             m = like[0]                          # a part of the name will do when only one has it
         if m is None and like:
-            raise ModelError(f"{len(like)} models there have {a.item[0]} in their name. Give one of them whole: {', '.join(m['name'] for m in like)}", "not_found")
+            raise ModelError(f"{len(like)} models there have {part} in their name. Give one of them whole: {', '.join(m['name'] for m in like)}", "not_found")
         if m is None:
-            raise ModelError(f"{a.item[0]} isn't there. It has: {', '.join(m['name'] for m in found['models']) or 'no models'}", "not_found")
+            raise ModelError(f"{part} isn't there. It has: {', '.join(m['name'] for m in found['models']) or 'no models'}", "not_found")
     elif not usable:
         raise ModelError("no model there can use tools. Get one that can, for example: ollama pull qwen3.8:27b", "not_found")
-    elif len(usable) == 1 or a.yes:
+    elif len(usable) == 1 or yes:
         m = usable[0]
     else:
         print("Which model?")
@@ -236,7 +300,7 @@ def _pick_local(a: argparse.Namespace) -> str:
         took = _warm(build_model("local", d))
     if took is None:
         raise ModelError(f"{m['name']} answered but didn't use a tool when asked to, so it can't do Aura's jobs", "bad_request")
-    now = next((x for x in local.look(a.at, token)["models"] if x["name"] == m["name"]), m)
+    now = next((x for x in local.look(at, token)["models"] if x["name"] == m["name"]), m)
     if (have := now.get("loaded_context")):
         if have < local.NEEDS:
             raise ModelError(f"{m['name']} is loaded with only {have:,} tokens of context, and Aura needs {local.NEEDS:,}. In Ollama's settings on that computer, move the context length slider to 64k or more, then try again", "bad_request")
@@ -244,9 +308,8 @@ def _pick_local(a: argparse.Namespace) -> str:
     if now.get("runner"):
         d["runner"] = now["runner"]                  # the same model can run at a different speed on another one
     name = "local-" + m["name"].replace("/", "-")
-    add_model(home(), name, d)
     print(f"{m['name']} is ready: it used a tool when asked to, in {took:.0f} s." + (f" Context: {have:,} tokens." if have else ""))
-    return name
+    return name, d
 
 
 def _warm(model: Any) -> float | None:
@@ -473,8 +536,7 @@ def _aura(person: Any = None, listener: Any = None) -> Aura:
 
 
 def cmd_run(a: argparse.Namespace) -> int:
-    if a.model:
-        os.environ["AURA_MODEL"] = find_model(Config.load().models, a.model)
+    _model_for(a)
     p = Terminal()
     aura = _aura(p, show)
     print(f"{DIM}With {aura.cfg.model_name()}. Ctrl+C to tell it something or stop it.{OFF}")
@@ -740,10 +802,12 @@ def main(argv: list[str] | None = None) -> int:
     c = add("setup", cmd_setup, "Pick a model and a folder to work in.")
     c.add_argument("--model", help="One of: " + ", ".join(PRESETS))
     c.add_argument("--yes", action="store_true", help="Take the defaults and ask nothing")
+    c.add_argument("--at", help="The address of a model server of yours. It finds the models there by itself")
     c = add("run", cmd_run, "Do one job.")
     c.add_argument("goal", nargs="*")
     c.add_argument("--folder", help="Work in this folder instead of the workspace")
     c.add_argument("--model", help="Do it with this model from your settings. A part of its name will do")
+    c.add_argument("--at", help="The address of the model server it is on, if this computer has no settings for it yet")
     c = add("use", cmd_use, "Pick which of your models does the work from now on, or list them.")
     c.add_argument("name", nargs="?", help="A model from your settings. A part of its name will do")
     add("chat", cmd_chat, "Give jobs one after another in the terminal.")
