@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -89,8 +90,11 @@ def fix_args(tool: Tool, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
             v = v.lower() == "true"
         elif want == "string" and isinstance(v, (int, float)) and not isinstance(v, bool):
             v = str(v)
-        elif want == "array" and isinstance(v, str):
-            v = [v]
+        elif want == "array" and isinstance(v, (str, dict)):
+            try:
+                v = json.loads(v) if isinstance(v, str) and v.lstrip().startswith("[") else [v]
+            except ValueError:
+                v = [v]
         if want and (not isinstance(v, _TYPES[want]) or (want in ("integer", "number") and isinstance(v, bool))):
             return args, f"{k!r} must be {want}, not {type(v).__name__}"
         if "enum" in p and v not in p["enum"]:

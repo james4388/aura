@@ -321,7 +321,7 @@ def test_a_big_folder_is_cut_to_what_changed_last(tmp_path):
     assert t.startswith("sub/\nf21.txt") and "f59.txt" in t and "f20.txt" not in t and "21 more" in t and "hidden" not in t
 
 
-@pytest.mark.parametrize("change", ["look-around", pytest.param("stale-refs", marks=WEB), pytest.param("follow-leads", marks=WEB)])
+@pytest.mark.parametrize("change", ["look-around", pytest.param("stale-refs", marks=WEB), pytest.param("follow-leads", marks=WEB), pytest.param("fill-forms", marks=WEB), pytest.param("same-answer", marks=WEB)])
 def test_the_tools_alone_do_the_jobs_kept_apart(make, change):
     lab = Lab(make(browser={"path": chrome_path()}), limit=0)
     jobs, _ = lab.fitting(f"change:{change}")
@@ -350,6 +350,16 @@ def test_following_what_a_page_points_to_is_tried_with_and_without(make):
     status, why, t = lab.test("change:follow-leads", max_pairs=20, seed=1)
     assert status == "kept" and not t.losses, why
     assert lab.sides("change:follow-leads")["shelf"]["without end"] == lab.sides("change:follow-leads")["shelf"]["without n"]
+
+
+@WEB
+@pytest.mark.parametrize("change,harmless", [("same-answer", "bell"), ("fill-forms", "ferry")])
+def test_the_changes_about_forms_are_tried_with_and_without(make, change, harmless):
+    lab = Lab(make(browser={"path": chrome_path()}), lambda j, s, k: StandIn(f"{j.name}/{s}", slip=1, luck=0), model_name="stand-in", standin=True, limit=0, workers=4)
+    status, why, t = lab.test(f"change:{change}", max_pairs=24, seed=1)
+    assert status == "kept" and not t.losses, why
+    sides = lab.sides(f"change:{change}")[harmless]
+    assert sides["with end"] == sides["with n"] == sides["without end"], sides
 
 
 @WEB

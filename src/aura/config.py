@@ -189,6 +189,38 @@ def add_model(home_dir: Path, name: str, d: dict[str, Any]) -> Path:
     return path
 
 
+def find_model(models: dict[str, Any], given: str) -> str:
+    """A model's name in the settings, from the whole name or a part that only one has."""
+    if given in models:
+        return given
+    like = [n for n in models if given.lower() in n.lower() or given.lower() in str(models[n].get("model", "")).lower()]
+    if len(like) == 1:
+        return like[0]
+    raise ModelError((f"{len(like)} models in your settings have {given} in their name: {', '.join(like)}" if like else
+                      f"there is no model with {given} in its name in your settings. There is: {', '.join(models) or 'none yet, so run aura setup'}"), "not_found")
+
+
+def set_main(home_dir: Path, name: str) -> Path:
+    """Make a model the one that does the work from now on. The rest of the file stays as it is."""
+    path = home_dir / "config.toml"
+    text = path.read_text(encoding="utf-8")
+    head = re.search(r"^\[roles\].*$", text, re.M)
+    line = f"main = {_toml(name)}"
+    if head is None:
+        first = re.search(r"^\[", text, re.M)
+        at = first.start() if first else len(text)
+        text = text[:at] + f"[roles]\n{line}\n\n" + text[at:]
+    else:
+        end = re.search(r"^\[", text[head.end():], re.M)
+        stop = head.end() + end.start() if end else len(text)
+        part = text[head.end():stop]
+        new = re.sub(r"^main\s*=.*$", lambda _: line, part, count=1, flags=re.M)
+        text = text[:head.end()] + (new if re.search(r"^main\s*=", part, re.M) else f"\n{line}" + part) + text[stop:]
+    tomllib.loads(text)                              # never leave a file that can't be read
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 def save_key(home_dir: Path, var: str, value: str) -> None:
     """Add or replace one key in the .env file, readable only by its owner."""
     path = home_dir / ".env"

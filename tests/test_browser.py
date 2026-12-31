@@ -255,3 +255,64 @@ def test_code_gives_its_value_with_or_without_return(web, site):
         p.run_code("nope.x")
     with pytest.raises(ToolError, match="Unexpected"):
         p.run_code("return ][")
+
+
+def test_a_whole_form_in_one_step(web, site):
+    fields = lambda t: [{"ref": ref(t[0].text, '"Name"'), "text": "Ann"}, {"ref": ref(t[0].text, '"Size"'), "text": "large"}, {"ref": ref(t[0].text, '"Day"'), "text": "2027-02-03"}]        # noqa: E731
+    a = web()
+    t = go(a, call("browser_open", url=site + "/"), lambda t: call("browser_fill", fields=fields(t)), lambda t: call("browser_fill", fields=fields(t), click=ref(t[0].text, '"Continue"')))
+    assert '"Name" now reads "Ann"; "Size" now reads "Large"; "Day" now reads "2027-02-03".' in t[1].text and "Tea shop" not in t[1].text
+    assert 'Clicked button "Continue".' in t[2].text and "Thank you!" in t[2].text
+    from aura.learn.scripts import steps_of
+    import json
+    steps = steps_of([json.loads(x) for x in next((a.cfg.home / "runs").rglob("*.jsonl")).read_text().splitlines()])
+    assert [s["tool"] for s in steps] == ["browser_open", *["browser_type"] * 6, "browser_click"] and steps[1]["args"] == {"text": "Ann"} and steps[1]["target"]["name"] == "Name" and steps[-1]["target"]["name"] == "Continue"
+
+
+def test_a_form_that_does_not_go_as_asked_is_not_sent(web, site):
+    a = web()
+    t = go(a, call("browser_open", url=site + "/"),
+           lambda t: call("browser_fill", fields=[{"ref": ref(t[0].text, '"Name"'), "text": "Ann"}, {"ref": ref(t[0].text, '"Password"'), "text": "x"}], click=ref(t[0].text, '"Continue"')),
+           lambda t: call("browser_fill", fields=[{"ref": ref(t[0].text, '"Name"'), "text": "Bo"}, {"ref": ref(t[0].text, '"Size"'), "text": "huge"}], click=ref(t[0].text, '"Continue"')),
+           lambda t: call("browser_fill", fields=[{"ref": ref(t[0].text, '"Name"'), "text": "Cy"}], click="e999"),
+           lambda t: call("browser_fill", fields=[{"ref": ref(t[0].text, '"Name"')}]), call("browser_look"))
+    assert not t[1].ok and "hand_over" in t[1].text and '"Name" now reads "Ann"' in t[1].text and "Nothing was clicked" in t[1].text
+    assert not t[2].ok and '"Name" now reads "Bo"' in t[2].text and "Nothing was clicked" in t[2].text
+    assert not t[3].ok and "e999 isn't on this page" in t[3].text and not t[4].ok and "needs a ref and a text" in t[4].text
+    assert '"Name" (required) = "Bo"' in t[5].text or '"Name" = "Bo"' in t[5].text, t[5].text
+
+
+def test_sending_a_form_in_one_step_asks_as_a_click_does(web, site, person):
+    PAGES["/pay"] = "<title>Pay</title><form action=/thanks><label>Name <input name=n></label> <button>Buy now</button></form>"
+    person.answer = Decision(False)
+    t = go(web(), call("browser_open", url=site + "/pay"), lambda t: call("browser_fill", fields=[{"ref": ref(t[0].text, '"Name"'), "text": "Ann"}], click=ref(t[0].text, '"Buy now"')), call("browser_look"))
+    PAGES.pop("/pay")
+    card, = person.cards
+    assert card.summary.startswith("Fill in 1 box on ") and 'then click "Buy now"' in card.summary and "Name: Ann" in card.details
+    assert not t[1].ok and "did not approve" in t[1].text and "Ann" not in t[2].text
+
+
+def test_the_same_refusal_again_is_pointed_out(web):
+    from aura.lab.sites import Sites
+    s = Sites({})
+    try:
+        a = web(browser={"args": s.chrome_args})
+        fill = lambda plate: lambda t: call("browser_fill", fields=[{"ref": ref(t[-1].text, f'"{n}"'), "text": v} for n, v in (("Plate", plate), ("Zone", "B"), ("Name", "Ann"))], click=ref(t[-1].text, '"Save"'))        # noqa: E731
+        t = go(a, call("browser_open", url="http://permit.test"), fill("AB-123-CD"), fill("AB-123-CD"), fill("AB 123 CD"), fill("AB123CD"))
+        assert "could not be saved" in t[1].text and "word for word" not in t[1].text and "word for word" in t[2].text and "word for word" not in t[3].text and "# Saved" in t[4].text
+        a.cfg.off = frozenset({"same-answer", "fill-forms"})
+        run = a.new_run("without")
+        assert "browser_fill" not in run.tools and "browser_type" in run.tools
+    finally:
+        s.close()
+
+
+def test_tabs_keep_their_numbers(web, site):
+    a = web()
+    t = go(a, call("browser_open", url=site + "/"), call("browser_open", url=site + "/two", new_tab=True), call("browser_tabs"), call("browser_tabs", go_to=1), call("browser_open", url=site + "/long"), call("browser_tabs"))
+    assert f"1. {site}/\n2. (here) {site}/two" in t[2].text and "Tea shop" in t[3].text and f"1. (here) {site}/long\n2. {site}/two" in t[5].text
+
+
+def test_a_click_on_a_list_says_how_to_pick(web, site):
+    t = go(web(), call("browser_open", url=site + "/"), lambda t: call("browser_click", ref=ref(t[0].text, '"Size"')))
+    assert "use browser_type" in t[1].text

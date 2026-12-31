@@ -48,6 +48,8 @@ aura runs      # earlier jobs     aura show      # what the last one did
 aura lessons   # what it learned  aura tasks     # the task list
 ```
 
+On a Mac there is also a script that needs nothing set up first: `bash scripts/aura-mac.sh "your job"`.
+
 Press Ctrl+C while it works to tell it something or stop it. When it works on your desktop, pushing the mouse into the top left corner stops it, and it waits whenever you use the mouse yourself.
 
 For websites where you have an account, sign in once in Aura's own browser window. It never types passwords, codes or card numbers; it hands those steps to you.

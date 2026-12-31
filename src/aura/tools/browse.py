@@ -71,7 +71,8 @@ def browser_click(run: "Run", ref: str, times: int = 1, right: bool = False) -> 
     p = _page(run)
     a, target = p.about(ref), p.js("target", ref)
     p.click(ref, "right" if right else "left", times)
-    return Out(p.changed(f"Clicked {a['role']} \"{a['name']}\"."), target=target)
+    hint = " It is a list: to pick from it, use browser_type with the words of your choice." if a["role"] == "combobox" and a["type"].startswith("select") else ""
+    return Out(p.changed(f"Clicked {a['role']} \"{a['name']}\".{hint}"), target=target)
 
 
 def _click_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
@@ -99,6 +100,56 @@ def _type_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
     where = urlsplit(p.url).netloc
     risks = key_risks("Enter", x["submit"], x["around"], modal=x["modal"]) if a.get("enter") else set()
     return f'Type into "{x["name"]}" on {where}' + (f' and press Enter ("{x["submit"]}")' if risks else ""), risks, clip(a["text"], 1500)
+
+
+def _same(now: str, text: str) -> bool:
+    """Is that what was typed? A page may write it a little differently, like 1,000 for 1000."""
+    bare = lambda x: re.sub(r"[\W_]+", "", x).casefold()                                                       # noqa: E731
+    return bare(now) == bare(text) if bare(text) else now.strip() == text.strip()
+
+
+def _fields(a: dict[str, Any]) -> list[tuple[str, str]]:
+    out = []
+    for f in a["fields"]:
+        if not isinstance(f, dict) or not isinstance(f.get("ref"), str) or isinstance(f.get("text"), (dict, list, type(None))):
+            raise ToolError('each of the fields needs a ref and a text, like {"ref": "e12", "text": "Ann"}')
+        out.append((f["ref"], str(f["text"])))
+    if not out:
+        raise ToolError("fields is empty: give a ref and a text for each box")
+    return out
+
+
+def browser_fill(run: "Run", fields: list[dict[str, Any]], click: str = "") -> Out:
+    p, did, targets, odd = _page(run), [], [], []
+    last = {"about": p.about(click), "target": p.js("target", click)} if click else None      # a wrong ref is noticed before anything is typed
+    for ref, text in _fields({"fields": fields}):
+        try:
+            a, target = p.about(ref), p.js("target", ref)
+            now = p.type(ref, text)
+            p.settle(2)                              # one choice can change the rest of the form
+        except ToolError as e:
+            raise ToolError(f"{e}\n" + (f"Before that, {'; '.join(did)}. " if did else "") + ("Nothing was clicked." if click else "")) from None
+        targets.append(target)
+        did.append(f'"{a["name"]}" now reads "{clip(now, 300)}"')
+        if not _same(now, text):
+            odd.append(a["name"])
+    said = "; ".join(did) + "."
+    if odd:
+        said += f" In {', '.join(map(repr, odd))} that is not quite what you typed; the page may have changed it." + (" So nothing was clicked yet." if click else "")
+    elif last:
+        p.click(click)
+        said += f" Clicked {last['about']['role']} \"{last['about']['name']}\"."
+    return Out(p.changed(said), target={"fields": targets, **({"click": last["target"]} if last and not odd else {})})
+
+
+def _fill_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
+    p, fields = _page(run), _fields(a)
+    what = f"Fill in {len(fields)} box{'es' if len(fields) != 1 else ''} on {urlsplit(p.url).netloc or p.url}"
+    if not a.get("click"):
+        return what, set(), ""
+    summary, risks, around = _click_risk(run, {"ref": a["click"]})
+    names = [(x["name"] if (x := p.js("about", ref)) else ref, text) for ref, text in fields]
+    return f"{what}, then {summary[0].lower()}{summary[1:]}", risks, clip("\n".join(f"{n}: {t}" for n, t in names), 1500) + "\n" + around
 
 
 def browser_press(run: "Run", keys: str) -> str:
@@ -212,6 +263,11 @@ TOOLS = [
     Tool("browser_type", "Replace what is in a box, pick a choice in a list (give its words), or set a date (YYYY-MM-DD).",
          {"ref": REF, "text": s("What to type or pick"), "enter": b("Press Enter after. In a form that sends it"), "append": b("Add to what is there instead")},
          browser_type, ["ref", "text"], group="ui", risk=_type_risk),
+    Tool("browser_fill", "Fill in several boxes and lists of a form in one step, and then click its button if you want. Quicker than one box at a time.",
+         {"fields": {"type": "array", "description": "The boxes, in order", "items": {"type": "object", "properties": {"ref": REF, "text": s("What to type or pick; a date as YYYY-MM-DD in a date box")},
+                                                                                     "required": ["ref", "text"], "additionalProperties": False}},
+          "click": s("The ref of the button to click after that. Leave it out to look first")},
+         browser_fill, ["fields"], group="ui", risk=_fill_risk),
     Tool("browser_press", "Press a key or a combination, like Enter, Escape, Down or Ctrl+A.", {"keys": s("Keys")}, browser_press, ["keys"], group="ui", risk=_press_risk),
     Tool("browser_scroll", "Scroll the page, or the box a ref is in.", {"up": b("Up instead of down"), "ref": s("A ref inside the box to scroll"), "screens": i("How many screens, default 1")},
          browser_scroll, reads=True),

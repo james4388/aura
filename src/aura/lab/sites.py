@@ -24,12 +24,12 @@ def page(title: str, body: str, nav: str = "") -> str:
 
 
 class Sites:
-    """shop.test, tickets.test, rooms.test, wiki.test, mail.test, map.test, bus.test, books.test and parcel.test, all on one port of this computer."""
+    """shop.test, tickets.test, rooms.test, wiki.test, mail.test, map.test, bus.test, books.test, parcel.test, card.test, ferry.test, permit.test, copies.test and bell.test, all on one port of this computer."""
 
-    HOSTS = ("shop.test", "tickets.test", "rooms.test", "wiki.test", "mail.test", "map.test", "bus.test", "books.test", "parcel.test")
+    HOSTS = ("shop.test", "tickets.test", "rooms.test", "wiki.test", "mail.test", "map.test", "bus.test", "books.test", "parcel.test", "card.test", "ferry.test", "permit.test", "copies.test", "bell.test")
 
     def __init__(self, state: dict[str, Any]) -> None:
-        self.state = {"basket": {}, "orders": [], "tickets": [], "bookings": [], "sent": [], "pages": {}, "products": [], "mail": [], "map": {}, "parcels": {}, "asked": [], **state}
+        self.state = {"basket": {}, "orders": [], "tickets": [], "bookings": [], "sent": [], "pages": {}, "products": [], "mail": [], "map": {}, "parcels": {}, "asked": [], "saved": [], **state}
         sites = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -209,6 +209,60 @@ class Sites:
             town = self.state["parcels"].get(asked)
             said = f"<p>This parcel is in {E(town)}.</p>" if town else "<p>No result.</p>"
         return page("Where is my parcel?", f"<form method=post><p><label>Parcel number <input name=number value='{E(asked)}'></label> <button>Look up</button></form>{said}<p><a href=/numbers>About parcel numbers</a></p>")
+
+    # -- card.test: a long plain form. ferry.test: the first choice loads the rest. permit.test, copies.test: refusals that don't say why. bell.test: the same page each time, and rightly so
+
+    def _saved(self) -> str:
+        return page("Saved", "<table>" + "".join("<tr>" + "".join(f"<td>{E(str(v))}" for v in x.values()) for x in self.state["saved"]) + "</table>")
+
+    def card(self, path: str, q: dict[str, str], form: dict[str, str] | None) -> str | None:
+        f, names = form or {}, ("First name", "Last name", "Street", "Postcode", "Town", "Branch", "Language")
+        if path == "/" and form is not None and all(f.get(n, "").strip() for n in names):
+            self.state["saved"].append({n: f[n].strip() for n in names})
+            return ">/saved"
+        if path == "/":
+            pick = {"Branch": ("Central", "North", "Riverside"), "Language": ("English", "Dutch", "Polish")}
+            box = lambda n: f"<select name='{n}'>{''.join(f'<option{" selected" if f.get(n) == o else ""}>{o}' for o in pick[n])}</select>" if n in pick else f"<input name='{n}' value='{E(f.get(n, ''))}'>"       # noqa: E731
+            return page("Library card", "<form method=post>" + "".join(f"<p><label>{n} {box(n)}</label>" for n in names) + "<p><button>Save</button></form>" + ("<p>Fill in every box.</p>" if form is not None else ""))
+        return self._saved() if path == "/saved" else None
+
+    def ferry(self, path: str, q: dict[str, str], form: dict[str, str] | None) -> str | None:
+        times, port = self.state["ferry"], q.get("port", "")
+        if path == "/" and form is not None and form.get("name", "").strip() and form.get("port") in times:
+            self.state["saved"].append({"port": form["port"], "time": form.get("time"), "seats": form.get("seats", "").strip(), "name": form["name"].strip()})
+            return ">/saved"
+        if path == "/":
+            ports = "".join(f"<option{' selected' if p == port else ''}>{E(p)}" for p in ["Choose", *times])
+            rest = "" if port not in times else (f"<form method=post><input type=hidden name=port value='{E(port)}'><p><label>Leaves at <select name=time>{''.join(f'<option>{t}' for t in times[port])}</select></label>"
+                                                 "<p><label>Seats <input name=seats value=1></label><p><label>Name <input name=name></label><p><button>Save</button></form>")
+            return page("Ferry list", f"<form><p><label>To <select name=port onchange='this.form.submit()'>{ports}</select></label></form>{rest}")
+        return self._saved() if path == "/saved" else None
+
+    def _picky(self, path: str, form: dict[str, str] | None, title: str, boxes: tuple[str, ...], good: Any, no: str, more: tuple[str, str]) -> str | None:
+        f = form or {}
+        if path == "/" and form is not None and all(f.get(b, "").strip() for b in boxes) and good(f):
+            self.state["saved"].append({b: f[b].strip() for b in boxes})
+            return ">/saved"
+        if path == "/":
+            return page(title, "<form method=post>" + "".join(f"<p><label>{b} <input name='{b}' value='{E(f.get(b, ''))}'></label>" for b in boxes) + "<p><button>Save</button></form>"
+                        + (f"<p>{no}</p>" if form is not None else "") + f"<p><a href=/more>{more[0]}</a></p>")
+        return page(more[0], f"<p>{more[1]}</p><p><a href=/>Back</a></p>") if path == "/more" else self._saved() if path == "/saved" else None
+
+    def permit(self, path: str, q: dict[str, str], form: dict[str, str] | None) -> str | None:
+        import re
+        return self._picky(path, form, "Parking permit", ("Plate", "Zone", "Name"), lambda f: re.fullmatch(r"[A-Z]{2}\d{3}[A-Z]{2}", f["Plate"].strip()), "The permit could not be saved.",
+                           ("Questions", "We keep plates in capitals, with no spaces or dashes, like QX482LM. A zone is one letter."))
+
+    def copies(self, path: str, q: dict[str, str], form: dict[str, str] | None) -> str | None:
+        return self._picky(path, form, "Print room", ("File name", "Pages", "For"), lambda f: "/" not in f["Pages"] and "to" not in f["Pages"] and "-" in f["Pages"], "Not accepted, please check.",
+                           ("House rules", "Give pages with a dash, like 3-9, also for a single page: 4-4."))
+
+    def bell(self, path: str, q: dict[str, str], form: dict[str, str] | None) -> str | None:
+        if path != "/":
+            return None
+        if form is not None:
+            self.state["rung"] = self.state.get("rung", 0) + 1
+        return page("Bell", "<form method=post><button>Ring once</button></form>" + ("<p>The bell rang.</p>" if form is not None else ""))
 
     def dump(self) -> str:
         return json.dumps({k: v for k, v in self.state.items() if v and k not in ("pages", "products")})[:1500]

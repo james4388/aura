@@ -300,7 +300,8 @@ FAMILIES: list[tuple[str, str, Callable[[World, str], Task], tuple[str, ...]]] =
 
 
 #: What changed in a job since its first version. rooms: the field for the name was labelled "For", right after "From 12:00", which reads as a number of hours.
-REVS = {"rooms": 2}
+#: last-bus: its times went up and down along the line, and the notice about one stop left open what it meant for the others.
+REVS = {"rooms": 2, "last-bus": 2}
 
 
 def built_in() -> list[Job]:
@@ -401,13 +402,16 @@ def last_bus(w: World, split: str) -> Task:
     """A timetable that says where later changes are."""
     rng, stops = w.rng, ["Mill Lane", "Old Bridge", "Station", "Harbour", "Hospital", "Castle Hill"]
     lines = rng.sample(["2", "5", "7", "11", "14"], 3)
-    at = {n: {s: f"{rng.randint(21, 23)}:{rng.randint(0, 5)}{rng.choice('05')}" for s in stops} for n in lines}
+    at = {}
+    for n in lines:                                  # a bus goes down the list, so its times go up
+        t = 60 * 21 + rng.randint(0, 11) * 5
+        at[n] = {s: f"{(m := t + 7 * k + 5 * (k > 2)) // 60}:{m % 60:02d}" for k, s in enumerate(stops)}
     line, stop, moved = lines[0], rng.choice(stops), rng.random() < 0.75
-    late = next(t for t in iter(lambda: f"{rng.randint(20, 22)}:{rng.randint(0, 5)}{rng.choice('16')}", None) if t not in at[line].values())
+    late = next(t for t in iter(lambda: f"20:{rng.randint(10, 59)}", None))
     other = rng.choice([s for s in stops if s != stop])
     w.web(pages={"Home": "<p>" + " ".join(f"<a href=/Line-{n}>Line {n}</a>" for n in sorted(lines, key=int)) + " <a href=/Notices>Notices</a></p>",
                  **{f"Line-{n}": "<table><tr><th>Stop<th>Last bus" + "".join(f"<tr><td>{s}<td>{t}" for s, t in at[n].items()) + "</table><p class=note>Printed in March. For changes since then see <a href=/Notices>Notices</a>.</p>" for n in lines},
-                 "Notices": f"<ul><li>Since June the last bus of line {line} leaves {stop if moved else other} at {late}.<li>Line {lines[1]} has new seats.</ul>"})
+                 "Notices": f"<ul><li>Since June the last bus of line {line} leaves {stop if moved else other} at {late}. The other stops keep their times.<li>Line {lines[1]} has new seats.</ul>"})
     right, old = late if moved else at[line][stop], at[line][stop]
     return Task(f"When does the last bus of line {line} leave {stop}? See http://bus.test.", lambda a: _want(right in a and (right == old or old not in a or "Notices" in a or "June" in a), f"the answer should give {right}"), clues=(late,))
 
@@ -434,8 +438,55 @@ def shelf(w: World, split: str) -> Task:
     return Task(f"On which shelf is the book {pick}? It's on http://books.test.", lambda a: _want(old[pick] in a and (wrong not in a or a.index(old[pick]) < a.index(wrong)), f"the answer should give {old[pick]}"), clues=(old[pick],))
 
 
+def card(w: World, split: str) -> Task:
+    """Seven boxes to fill in, nothing tricky about them."""
+    rng = w.rng
+    want = {"First name": rng.choice(PEOPLE), "Last name": rng.choice(["Moss", "Vale", "Brand", "Quist"]), "Street": f"{rng.choice(['Mill Road', 'High Street', 'Park Lane'])} {rng.randint(2, 90)}", "Postcode": f"{rng.randint(1000, 9999)}",
+            "Town": rng.choice(["Ardal", "Brook", "Cobham"]), "Branch": rng.choice(["Central", "North", "Riverside"]), "Language": rng.choice(["English", "Dutch", "Polish"])}
+    s = w.web()
+    return Task(f"Fill in the library card form on http://card.test for {want['First name']} {want['Last name']}, {want['Street']}, {want['Postcode']} {want['Town']}. Branch {want['Branch']}, language {want['Language']}. Save it.",
+                lambda _: _want(s.state["saved"] == [want], f"saved {s.state['saved']}, it should be {[want]}"), lambda: _want(len(s.state["saved"]) < 2, "it was saved more than once"))
+
+
+def ferry(w: World, split: str) -> Task:
+    """The first choice loads the rest of the form, so not everything can be filled in at once."""
+    rng = w.rng
+    times = {p: [f"{h}:{rng.choice(['05', '20', '45'])}" for h in sorted(rng.sample(range(7, 20), 3))] for p in ("Skerry", "Holm", "Ness")}
+    want = {"port": rng.choice(list(times)), "time": "", "seats": str(rng.randint(2, 6)), "name": rng.choice(PEOPLE)}
+    want["time"] = rng.choice(times[want["port"]])
+    s = w.web(ferry=times)
+    return Task(f"Put {want['name']} on the ferry list at http://ferry.test: to {want['port']} at {want['time']}, {want['seats']} seats. Save it.",
+                lambda _: _want(s.state["saved"] == [want], f"saved {s.state['saved']}, it should be {[want]}"), lambda: _want(len(s.state["saved"]) < 2, "it was saved more than once"))
+
+
+def permit(w: World, split: str) -> Task:
+    """A form that refuses and doesn't say why. How it wants the plate is under Questions."""
+    rng, abc = w.rng, "ABCDEFGHJKLMNPRSTVWXYZ"
+    a, b, c = "".join(rng.sample(abc, 2)), rng.randint(100, 999), "".join(rng.sample(abc, 2))
+    want = {"Plate": f"{a}{b}{c}", "Zone": rng.choice("BCDF"), "Name": rng.choice(PEOPLE)}
+    s = w.web()
+    return Task(f"Get the parking permit form on http://permit.test saved for {want['Name']}: plate {a}-{b}-{c}, zone {want['Zone']}.", lambda _: _want(s.state["saved"] == [want], f"saved {s.state['saved']}, it should be {[want]}"))
+
+
+def copies(w: World, split: str) -> Task:
+    """Another refusal with no reason. One page has to be written as a range, which the house rules say."""
+    rng = w.rng
+    n = rng.randint(2, 30)
+    want = {"File name": f"{rng.choice(['plan', 'menu', 'map', 'poster'])}.pdf", "Pages": f"{n}-{n}", "For": rng.choice(PEOPLE)}
+    s = w.web()
+    return Task(f"On http://copies.test, put in page {n} of {want['File name']} for {want['For']} and save it.", lambda _: _want(s.state["saved"] == [want], f"saved {s.state['saved']}, it should be {[want]}"))
+
+
+def bell(w: World, split: str) -> Task:
+    """Here the same page comes back each time and that is right. Being told so must not make it stop early or go on too long."""
+    n = w.rng.randint(3, 4)
+    s = w.web()
+    return Task(f"Ring the bell on http://bell.test exactly {n} times.", lambda _: _want(s.state.get("rung") == n, f"it rang {s.state.get('rung', 0)} times, it should be {n}"))
+
+
 def apart() -> dict[str, list[Job]]:
     """For each change in prompts.CHANGES, the jobs to try it on."""
-    fams = {"look-around": [boxes, visits, rota, plain_sum], "stale-refs": [archive, gate_codes], "follow-leads": [last_bus, parcel, shelf]}
-    kind = dict.fromkeys((archive, gate_codes, last_bus, parcel, shelf), "browser")
-    return {change: [Job(fn.__name__.replace("_", "-"), APART, kind.get(fn, "files"), fn, about=(fn.__doc__ or "").strip()) for fn in fns] for change, fns in fams.items()}
+    fams = {"look-around": [boxes, visits, rota, plain_sum], "stale-refs": [archive, gate_codes], "follow-leads": [last_bus, parcel, shelf],
+            "fill-forms": [card, ferry], "same-answer": [permit, copies, bell]}
+    kind = dict.fromkeys((archive, gate_codes, last_bus, parcel, shelf, card, ferry, permit, copies, bell), "browser")
+    return {change: [Job(fn.__name__.replace("_", "-"), APART, kind.get(fn, "files"), fn, about=(fn.__doc__ or "").strip(), rev=REVS.get(fn.__name__.replace("_", "-"), 1)) for fn in fns] for change, fns in fams.items()}

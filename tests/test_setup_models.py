@@ -232,3 +232,20 @@ def test_a_paid_run_needs_a_yes(home, box, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "Tools alone" not in out and "3 of 3" in out and "Likely $" in out and "stops by itself before $3.00" in out and "nothing was spent" in out
     assert asked == ["Go on? y or n: "] and not b.asked
+
+
+def test_picking_which_model_does_the_work(tmp_path, monkeypatch, capsys):
+    from aura.cli import main
+    from aura.config import Config, add_model, set_main
+    monkeypatch.setenv("AURA_HOME", str(tmp_path))
+    for n in ("gemma4:31b", "gemma4:26b-nvfp4"):
+        add_model(tmp_path, "local-" + n, {"kind": "chat", "model": n, "base_url": "http://127.0.0.1:1/v1"})
+    assert Config.load().model_name() == "local-gemma4:31b"
+    assert main(["use", "26b"]) == 0 and Config.load().model_name() == "local-gemma4:26b-nvfp4"
+    assert main(["use", "gemma4"]) == 1 and "2 models" in capsys.readouterr().err and Config.load().model_name() == "local-gemma4:26b-nvfp4"
+    assert main(["use"]) == 0 and "* local-gemma4:26b-nvfp4" in capsys.readouterr().out
+    assert main(["run", "--model", "nope", "x"]) == 1
+    f = tmp_path / "config.toml"
+    f.write_text('check = false\n\n[models.a]\nkind = "chat"\nmodel = "a"\nbase_url = "http://x"\n[models.b]\nkind = "chat"\nmodel = "b"\nbase_url = "http://x"\n')
+    set_main(tmp_path, "b")
+    assert Config.load().model_name() == "b" and not Config.load().check

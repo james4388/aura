@@ -210,9 +210,11 @@ class Page:
         self.lines: list[str] = []                   # the page as the model last saw it
         self.controls: dict[str, str] = {}           # its refs, and what each one is
         self.title = ""
-        self.born: float | None = None               # when this page was loaded: a page that is sent again has the same address and another time
+        self.loaded: float | None = None             # when this page was loaded: a page that is sent again has the same address and another time
         self.url = ""
         self.typed = False
+        self.sent = False                            # a form was sent since the model last looked
+        self.answers: set[str] = set()               # what came back each time one was
         self._world = 0
         self._loading: dict[str, float] = {}         # what is being fetched, and since when
         c = browser._cdp
@@ -262,7 +264,9 @@ class Page:
             self.dialog = None
         elif method == "Runtime.executionContextsCleared":
             self._world = 0
-        elif method == "Network.requestWillBeSent" and p.get("type") in ("Document", "XHR", "Fetch", "Script"):
+        if method == "Network.requestWillBeSent" and p.get("type") == "Document" and p.get("frameId") == self.target and p["request"]["method"] == "POST":
+            self.sent = True
+        if method == "Network.requestWillBeSent" and p.get("type") in ("Document", "XHR", "Fetch", "Script"):
             self._loading[p["requestId"]] = time.monotonic()
         elif method in ("Network.loadingFinished", "Network.loadingFailed"):
             self._loading.pop(p["requestId"], None)
@@ -363,11 +367,13 @@ class Page:
                     self.browser._follow(info)
         if self.dialog:
             return f"{did}\n{self._news()}"
-        before, old_url, born = self.lines, self.url, self.born
+        before, old_url, loaded = self.lines, self.url, self.loaded
         v = self._view(14_000)
+        if v.get("born") != loaded:
+            did += self._same_answer(v)
         if v["url"].split("#")[0] != old_url.split("#")[0] or not before:
             return f"{did} The page changed:\n{self.look()}"
-        if v.get("born") != born:                        # the same address, sent again: a message on it can be the same as last time and still be the answer
+        if v.get("born") != loaded:                      # the same address, sent again: a message on it can be the same as last time and still be the answer
             return f"{did} The page was loaded anew, so what was filled in may be gone. This is all of it now:\n{self.look()}"
         self.lines, self.url = v["lines"], v["url"]
         news = self._news()
@@ -377,6 +383,18 @@ class Page:
             return f"{did}\n{news}\n{self.look()}"
         body = self.run.outside(v["url"], clip("\n".join(diff), 9000)) if diff else "Nothing on the page changed."
         return "\n".join(x for x in (did, news, body) if x)
+
+    def _same_answer(self, v: dict[str, Any]) -> str:
+        """Said when a form was sent and the page that came back is, to the letter, one that came back before."""
+        sent, self.sent = self.sent, False
+        if not sent:
+            return ""
+        key = v["url"] + "\n" + "\n".join(_CONTROL.sub(lambda m: m[2], x).replace(", focused", "").replace("(focused)", "").rstrip() for x in v["lines"])
+        again, _ = key in self.answers, self.answers.add(key)
+        if not again or "same-answer" in self.run.without:
+            return ""
+        return (" (This is word for word the page you got the last time you sent it with these values. If it was refused, the same values will be refused again: "
+                "first find out what it wants, for example from its help, its rules or an example, or write a value another way.)")
 
     def about(self, ref: str) -> dict[str, Any]:
         a = self.js("about", ref)
@@ -392,7 +410,7 @@ class Page:
         for line in v["lines"]:
             for m in _CONTROL.finditer(line):
                 self.controls[m[1]] = refs.seen[m[1]] = m[2]
-        self.title, self.born = v["title"] or v["url"], v.get("born")
+        self.title, self.loaded = v["title"] or v["url"], v.get("born")
         for ref in self.controls:
             refs.where[ref] = self.title
         return v

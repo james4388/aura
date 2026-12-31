@@ -90,4 +90,6 @@ The context needs memory on top of that. None of them has been tried with Aura y
 
 **Skills** are folders with a `SKILL.md`, in the open format other agents use too. Aura looks in `~/.aura/skills`, in `skills` in the workspace, and in `skill_folders`.
 
+**More than one model.** `aura use` lists them, `aura use 26b` makes one do the work from now on, and `aura run --model 26b "..."` uses one for a single job. A part of the name is enough.
+
 Other places: set `AURA_HOME`, `AURA_WORKSPACE` or `AURA_MODEL` to override a setting for one run.

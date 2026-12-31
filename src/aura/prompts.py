@@ -40,6 +40,8 @@ and anything the person should know, such as what you could not do or check. Nev
 CHANGES = {"look-around": "it is told what else is in its folder, and not to guess what a mark, code or label means; the second look sees what was never opened",
            "stale-refs": "when it uses a control that isn't there any more, it is told what that was, where it is now, and what it can use instead",
            "follow-leads": "when something it reads points to newer facts, a correction, rules or help, it opens that before it answers or tries again",
+           "fill-forms": "it can fill in a whole form and press its button in one step, where it took a step for each box",
+           "same-answer": "when a form it sends again brings back the very same page, it is told so, and to find out what the form wants first",
            "keep-thoughts": "while a job goes on, a model that thinks before each step gets its earlier thoughts back, so it needn't think them again",
            "think-less": "a model that thinks before each step does the work without that; the second look still thinks",
            "quick-look": "the second look at finished work is done without thinking first"}

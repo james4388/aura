@@ -90,7 +90,7 @@ class Aura:
         if run.depth < MAX_DEPTH:
             tools += plain.AGENT_TOOLS
         if self.cfg.browser.get("enabled", True):
-            tools += browse.TOOLS
+            tools += [t for t in browse.TOOLS if t.name != "browser_fill" or "fill-forms" not in run.without]
         if self.desktop is not None:
             tools += desk.TOOLS
         tools += self.addons()

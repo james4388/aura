@@ -40,6 +40,13 @@ def steps_of(rows: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
             continue
         if r["tool"] in _NOT or r["tool"].startswith("mcp_"):
             return None
+        if r["tool"] == "browser_fill":           # one step for the model, several to find again on another day
+            t = r.get("target") or {}
+            if len(t.get("fields") or []) != len(r["args"]["fields"]) or None in t["fields"] or bool(r["args"].get("click")) != bool(t.get("click")):
+                return None
+            out += [{"tool": "browser_type", "args": {"text": str(f["text"])}, "target": x} for f, x in zip(r["args"]["fields"], t["fields"])]
+            out += [{"tool": "browser_click", "args": {}, "target": t["click"]}] if t.get("click") else []
+            continue
         args = {k: v for k, v in r["args"].items() if k not in _REFS}
         if any(k in r["args"] for k in _REFS) and not r.get("target"):
             return None                       # no lasting way to find that control again

@@ -18,25 +18,7 @@
 # compared later. Ctrl+C stops it: what is done is kept, and the same command goes on from there.
 # The jobs work the mouse now and then, so leave the Mac alone until it says that the mouse is yours again. The Mac stays awake until it's done.
 set -euo pipefail
-here="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$here"
-unset PYTHONPATH PYTHONHOME VIRTUAL_ENV
-
-uv="$(command -v uv || true)"
-[ -n "$uv" ] || { [ -x "$here/.tools/uv" ] && uv="$here/.tools/uv"; } || true
-if [ -z "$uv" ]; then
-  echo "uv, which fetches Aura's Python and packages, isn't on this Mac. It can go in this folder only, from astral.sh."
-  read -r -p "Get it? y or n: " yes
-  case "$yes" in y|Y|yes) ;; *) echo "Nothing was changed."; exit 1 ;; esac
-  get="$(mktemp)"
-  curl -LsSf https://astral.sh/uv/install.sh -o "$get"
-  UV_UNMANAGED_INSTALL="$here/.tools" sh "$get" >/dev/null 2>&1
-  rm -f "$get"
-  uv="$here/.tools/uv"
-fi
-echo "Setting up Aura in this folder..."
-"$uv" sync --quiet --frozen --no-dev --python 3.14
-aura="$here/.venv/bin/aura"
+. "$(dirname "$0")/setup-mac.inc"
 
 missing="$("$aura" check --permissions 2>/dev/null)" && missing=""
 if [ -n "$missing" ]; then

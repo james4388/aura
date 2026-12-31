@@ -15,7 +15,7 @@ from typing import Any, Callable
 from . import __version__
 from .agent import Aura
 from . import keys
-from .config import PRESETS, Config, add_model, build_model, home, write_config
+from .config import PRESETS, Config, add_model, build_model, find_model, home, set_main, write_config
 from .gate import Approval, Decision
 from .measure import describe
 from .models import ModelError
@@ -123,7 +123,16 @@ def _go(aura: Aura, person: Terminal, run: Any) -> int:
     o = out[0]
     cost = f", ${o.usage.cost:.2f}" if o.usage.cost else ""
     print(f"\n{o.answer}\n\n{DIM}{o.status} after {o.steps} steps, {o.usage.input + o.usage.output:,} tokens{cost}. Run {o.run}{OFF}")
-    if o.status == "done":
+    if o.status in ("done", "stuck") and sys.stdin.isatty() and sys.stdout.isatty():
+        try:
+            said = input("\nDid it do what you asked? y, or say what was wrong. Enter skips this: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            said = ""
+        if said:
+            ok = said.lower() in ("y", "yes")
+            aura.verdict(o.run, ok, "" if ok or said.lower() in ("n", "no") else said)
+            print("Noted." if ok else "Noted. It learns from it when you say what was wrong: aura bad \"...\"" if said.lower() in ("n", "no") else "Noted, and I'll learn from it.")
+    elif o.status == "done":
         print(f"{DIM}Was it right? aura good, or: aura bad \"what was wrong\"{OFF}")
     return 0 if o.status == "done" else 1
 
@@ -464,13 +473,28 @@ def _aura(person: Any = None, listener: Any = None) -> Aura:
 
 
 def cmd_run(a: argparse.Namespace) -> int:
+    if a.model:
+        os.environ["AURA_MODEL"] = find_model(Config.load().models, a.model)
     p = Terminal()
     aura = _aura(p, show)
+    print(f"{DIM}With {aura.cfg.model_name()}. Ctrl+C to tell it something or stop it.{OFF}")
     try:
         goal = " ".join(a.goal) or sys.stdin.read()
         return _go(aura, p, aura.new_run(goal, **({"folder": Path(a.folder).resolve()} if a.folder else {})))
     finally:
         aura.close()
+
+
+def cmd_use(a: argparse.Namespace) -> int:
+    cfg = Config.load()
+    if a.name:
+        name = find_model(cfg.models, a.name)
+        set_main(cfg.home, name)
+        print(f"{name} does the work from now on.")
+        return 0
+    now = cfg.model_name()
+    print("\n".join(f"{'* ' if n == now else '  '}{n}" for n in cfg.models))
+    return 0
 
 
 def cmd_chat(a: argparse.Namespace) -> int:
@@ -719,6 +743,9 @@ def main(argv: list[str] | None = None) -> int:
     c = add("run", cmd_run, "Do one job.")
     c.add_argument("goal", nargs="*")
     c.add_argument("--folder", help="Work in this folder instead of the workspace")
+    c.add_argument("--model", help="Do it with this model from your settings. A part of its name will do")
+    c = add("use", cmd_use, "Pick which of your models does the work from now on, or list them.")
+    c.add_argument("name", nargs="?", help="A model from your settings. A part of its name will do")
     add("chat", cmd_chat, "Give jobs one after another in the terminal.")
     c = add("app", cmd_app, "Open Aura's window in your browser.")
     c.add_argument("--port", type=int, default=0)

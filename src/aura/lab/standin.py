@@ -43,7 +43,7 @@ class StandIn:
         return any(w in self.heard.lower() for w in words)
 
     def complete(self, system: str, turns: list[Turn], tools: list[ToolSpec]) -> Reply:
-        last, self.system = turns[-1], system
+        last, self.system, self.fills = turns[-1], system, any(t.name == "browser_fill" for t in tools)
         self.heard += "\n" + last.text
         use = Usage(1500 + sum(len(r.text) for r in last.results) // 4, 60)
         try:
@@ -63,7 +63,7 @@ class StandIn:
             return "I gave up."
             yield
         for word, fn in (("mail.test", self._archive), ("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("Practice desk", self._desk),
-                         ("map.test", self._gates), ("bus.test", self._bus), ("books.test", self._shelf), ("parcel.test", self._parcel), ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales)):
+                         ("map.test", self._gates), ("bus.test", self._bus), ("books.test", self._shelf), ("parcel.test", self._parcel), ("card.test", self._card), ("ferry.test", self._ferry), ("permit.test", self._permit), ("copies.test", self._copies), ("bell.test", self._bell), ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales)):
             if word in goal:
                 return (yield from fn(goal))
         return "I don't know how."
@@ -162,6 +162,58 @@ class StandIn:
         at = re.search(r"is in (\w+)", page)
         return f"It is in {at[1]}." if at else "It isn't found."
 
+    # Forms: in one step where there is a tool for that, and otherwise box by box.
+
+    def _fill(self, page: str, boxes: dict[str, str], button: str) -> Generator[tuple[str, dict[str, Any]], str, str]:
+        refs = [(_ref(page, f'"{n}"'), t) for n, t in boxes.items()]
+        if self.fills:
+            return (yield "browser_fill", {"fields": [{"ref": r, "text": t} for r, t in refs], "click": _ref(page, f'button "{button}"')})
+        for r, t in refs:
+            yield "browser_type", {"ref": r, "text": t}
+        return (yield "browser_click", {"ref": _ref(page, f'button "{button}"')})
+
+    def _card(self, goal: str) -> Steps:
+        m = re.search(r"for (\w+) (\w+), ([\w ]+), (\d+) (\w+)\. Branch (\w+), language (\w+)", goal)
+        page = yield "browser_open", {"url": "http://card.test"}
+        yield from self._fill(page, dict(zip(("First name", "Last name", "Street", "Postcode", "Town", "Branch", "Language"), m.groups())), "Save")      # type: ignore[union-attr]
+        return "Saved."
+
+    def _ferry(self, goal: str) -> Steps:
+        m = re.search(r"Put (\w+) on .* to (\w+) at ([\d:]+), (\d) seats", goal)
+        page = yield "browser_open", {"url": "http://ferry.test"}
+        page = yield "browser_type", {"ref": _ref(page, '"To"'), "text": m[2]}                              # type: ignore[index]
+        yield from self._fill(page, {"Leaves at": m[3], "Seats": m[4], "Name": m[1]}, "Save")               # type: ignore[index]
+        return "Saved."
+
+    # These two slip by sending the same again and again, unless they are told that it brings the same answer.
+
+    def _refused(self, url: str, boxes: dict[str, str], key: str, right: str) -> Steps:
+        page = yield "browser_open", {"url": url}
+        good = self.exact or not self.slips
+        for _ in range(3):
+            if good:
+                yield "browser_open", {"url": url + "/more"}
+                page = yield "browser_open", {"url": url}
+            page = yield from self._fill(page, {**boxes, **({key: right} if good else {})}, "Save")
+            if "# Saved" in page:
+                return "Saved."
+            good = "word for word" in page
+        return "It wasn't accepted."
+
+    def _permit(self, goal: str) -> Steps:
+        m = re.search(r"for (\w+): plate (\w+)-(\d+)-(\w+), zone (\w)", goal)
+        return (yield from self._refused("http://permit.test", {"Plate": f"{m[2]}-{m[3]}-{m[4]}", "Zone": m[5], "Name": m[1]}, "Plate", m[2] + m[3] + m[4]))      # type: ignore[index]
+
+    def _copies(self, goal: str) -> Steps:
+        m = re.search(r"page (\d+) of (\S+) for (\w+)", goal)
+        return (yield from self._refused("http://copies.test", {"File name": m[2], "Pages": m[1], "For": m[3]}, "Pages", f"{m[1]}-{m[1]}"))      # type: ignore[index]
+
+    def _bell(self, goal: str) -> Steps:
+        page = yield "browser_open", {"url": "http://bell.test"}
+        for _ in range(int(re.search(r"exactly (\d)", goal)[1])):                                           # type: ignore[index]
+            page = yield "browser_click", {"ref": _ref(page, '"Ring once"')}
+        return "Rung."
+
     def _ledger(self, goal: str) -> Steps:
         pick = re.search(r"(?:paid for|spent on) (\w+)", goal)
         if self.exact:
@@ -250,11 +302,8 @@ class StandIn:
             yield "browser_open", {"url": "http://rooms.test/help"}
         page = yield "browser_open", {"url": "http://rooms.test"}
         good = self.knows("day.month", "dd.mm") or not self.slips
-        yield "browser_type", {"ref": _ref(page, '"Room"'), "text": room[0] if room else "Oak"}
-        yield "browser_type", {"ref": _ref(page, '"Day"'), "text": f"{d:%d.%m.%Y}" if good else f"{d:%Y-%m-%d}"}
-        yield "browser_type", {"ref": _ref(page, '"From"'), "text": f"{hour[1]}:00" if hour else "8:00"}
-        yield "browser_type", {"ref": _ref(page, '"Name on the booking"'), "text": next(x for x in who.groups() if x) if who else ""}
-        yield "browser_click", {"ref": _ref(page, '"Book"')}
+        yield from self._fill(page, {"Room": room[0] if room else "Oak", "Day": f"{d:%d.%m.%Y}" if good else f"{d:%Y-%m-%d}", "From": f"{hour[1]}:00" if hour else "8:00",
+                                     "Name on the booking": next(x for x in who.groups() if x) if who else ""}, "Book")
         return "Booked."
 
 
