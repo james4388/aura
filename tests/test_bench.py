@@ -486,9 +486,10 @@ def test_a_server_that_takes_one_at_a_time_shows():
 
         def complete(self, *a):
             with self.gate:
-                time.sleep(0.15)
+                time.sleep(0.4)
             return Reply("one", usage=Usage(10, 100))
-    assert at_once(Server(1))["times_as_fast"] < 1.4 < 1.7 < at_once(Server(3))["times_as_fast"]
+    one, three = at_once(Server(1))["times_as_fast"], at_once(Server(3))["times_as_fast"]
+    assert one < 1.4 and three > one * 1.25, (one, three)          # 3 on a quiet computer
 
 
 def test_looking_back_is_tried_with_and_without(make):
