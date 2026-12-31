@@ -42,7 +42,7 @@ jobs:
           python3 -c "import json,sys; sys.exit(bool(json.load(open('aura-report-mac.json'))['failed']))"
       - name: The model script, with the stand-in program
         run: |
-          yes y | bash scripts/try-model-mac.sh --standin --yes --repeats 1 --prove
+          yes y | bash scripts/try-model-mac.sh --standin --yes --repeats 1 --prove --minutes 3
           ls aura-bench-*.json
   tests:
     strategy:
