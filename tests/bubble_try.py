@@ -190,8 +190,13 @@ def person(app, hands):
     check("Aura can't press its own yes", bool(app.window.cards))
     if not stage.value("!!document.querySelector('[data-do=yes]')?.offsetWidth") or not state()["open"]:
         time.sleep(0.4)
-        hands.click(*spot("#grab"))                  # the card stepped aside for Aura's press: the person opens it again
-        until(lambda: state()["open"], 5)
+        for _ in range(3):                           # the card stepped aside for Aura's press, which fell on the wallpaper: macOS slides all windows away then, and a click meanwhile gets lost
+            hands.click(*spot("#grab"))              # so the person opens it again, and tries once more if that did nothing
+            try:
+                until(lambda: state()["open"], 3)
+                break
+            except TimeoutError:
+                continue
         time.sleep(0.5)
     hands.click(*spot('#card [data-do=yes]'))
     until(lambda: not app.window.cards, 5, "a person's yes didn't arrive")
