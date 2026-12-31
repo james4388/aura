@@ -64,7 +64,7 @@ _lock = threading.Lock()
 
 
 def root(cfg: "Config") -> Path:
-    return cfg.home / "lab" / "osworld"
+    return cfg.home.resolve() / "lab" / "osworld"
 
 
 def files(cfg: "Config") -> Path:

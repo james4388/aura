@@ -400,7 +400,7 @@ def _outside(a: argparse.Namespace, lab: Any, main: Any, watch: Any) -> int:
             return 0
         jobs = it.jobs(lab.cfg)
     except RuntimeError as e:
-        print(str(e).capitalize())
+        print(str(e)[:1].upper() + str(e)[1:])
         return 1
     jobs = [j for j in jobs if not a.family or j.about in a.family or j.family.removeprefix(f"{a.outside}-").startswith(tuple(a.family))]
     notes, repeats = bench.Notes(lab, main, a.fresh), a.repeats or 1

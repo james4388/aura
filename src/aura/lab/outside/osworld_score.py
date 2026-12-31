@@ -9,6 +9,7 @@ import sys
 import types
 import zipfile
 from pathlib import Path
+from unittest.mock import MagicMock
 
 
 def bring(code: Path, name: str):
@@ -19,7 +20,8 @@ def bring(code: Path, name: str):
             m = types.ModuleType(mod)
             m.__path__ = [str(at)]
             sys.modules[mod] = m
-    sys.modules.setdefault("easyocr", types.ModuleType("easyocr"))          # only for tasks that aren't used here
+    for mod in ("easyocr", "acoustid", "borb", "borb.pdf"):                 # only for tasks that aren't used here
+        sys.modules.setdefault(mod, MagicMock())
     for f in sorted((top / "evaluators" / "metrics").glob("*.py")):
         if f.stem != "__init__" and re.search(rf"^def {re.escape(name)}\(", f.read_text(encoding="utf-8"), re.M):
             return getattr(importlib.import_module(f"desktop_env.evaluators.metrics.{f.stem}"), name)
