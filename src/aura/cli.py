@@ -788,6 +788,12 @@ def cmd_app(a: argparse.Namespace) -> int:
     return serve(Config.load(), port=a.port, open_it=not a.no_open)
 
 
+def cmd_bubble(a: argparse.Namespace) -> int:
+    from .bubble.shell import open_bubble
+    print("Aura is at the right edge of your screen. Click it, or press Option+Space (on Windows: Ctrl+Alt+Space). Ctrl+C here closes it.", flush=True)
+    return open_bubble(Config.load())
+
+
 def main(argv: list[str] | None = None) -> int:
     for s in (sys.stdout, sys.stderr):
         if hasattr(s, "reconfigure"):
@@ -817,6 +823,7 @@ def main(argv: list[str] | None = None) -> int:
     c = add("app", cmd_app, "Open Aura's window in your browser.")
     c.add_argument("--port", type=int, default=0)
     c.add_argument("--no-open", action="store_true")
+    add("bubble", cmd_bubble, "Show Aura as a small bubble at the edge of the screen.")
     c = add("resume", cmd_resume, "Pick up a run that stopped, or add to one that finished.")
     c.add_argument("run", nargs="?")
     c.add_argument("say", nargs="*")

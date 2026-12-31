@@ -19,3 +19,20 @@
 - A lesson can't say what needs no asking, and can't hold a password, key or address.
 
 **Models** (`models/`). Three connections: Claude's own, OpenAI's Responses API, and the chat format nearly everything else speaks. Models that can't call tools get them as plain text.
+
+## The bubble
+
+`aura bubble` is one see-through page over the whole screen (`bubble/page.html`), served by the same small server as the full window and locked with the same secret. The page says where it is solid, and everywhere else the mouse goes through to the program below. On a Mac it is a panel that never becomes the program in front (`bubble/mac.py`), on Windows a window that doesn't take the focus by itself (`bubble/windows.py`).
+
+Between Aura and its hands sits a thin layer (`Watched` in `bubble/shell.py`):
+
+- before a press it shows where, for about half a second;
+- while Aura works the mouse, the whole bubble lets the mouse through, so Aura can't press its own yes;
+- before Aura types, the bubble gives the keyboard back. If you are writing in it, Aura waits until you are done;
+- pictures of the screen leave the bubble out, and it isn't in the list of windows.
+
+None of this runs in the lab or in `aura run`.
+
+## One job has the mouse
+
+Only the main job in front can use the mouse, the keyboard and your apps, and two of them take turns (`control.py`). A lock file keeps this true between two Auras on one computer. Helpers and background jobs don't have those tools at all, and on a Mac the wall around commands keeps scripts away from them too.

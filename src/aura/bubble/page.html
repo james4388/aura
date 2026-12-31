@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Aura · bubble</title>
+<style>
+html,body{height:100%;background:transparent!important;overflow:hidden}
+body{--ink:light-dark(#10231f,#eaf6f1);--soft:light-dark(#4d625c,#a3bbb3);--glass:light-dark(#fbfefd,#0f1d1b);--line:light-dark(#10231f1f,#eaf6f121);--fill:light-dark(#10231f0d,#eaf6f112);
+--go:light-dark(#08775c,#55e6b4);--goink:light-dark(#fff,#04241a);--ask:light-dark(#8a5a00,#ffc857);--askbg:light-dark(#fff1cc,#3a2d0d);--bad:light-dark(#b3261e,#ff9a8f);--shade:light-dark(0 12px 34px #0d2b2440,0 12px 34px #000a);
+color:var(--ink);font:15px/1.45 system-ui,sans-serif;user-select:none;-webkit-user-select:none;cursor:default}
+button,input{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0}
+#stage{position:fixed;inset:0;overflow:hidden}
+:root{color-scheme:light dark}:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0;margin:0}
+:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+/* Aura */
+#ptr{position:absolute;left:0;top:0;z-index:20;pointer-events:none;opacity:0;transition:opacity .3s}
+#ptr svg{display:block;filter:drop-shadow(0 2px 4px #0006)}
+#aim{position:absolute;left:0;top:0;width:44px;height:44px;margin:-22px;border-radius:50%;border:2.5px solid #2fd6a0;z-index:19;pointer-events:none;opacity:0}
+#aim.go{animation:aim .75s ease-in forwards}@keyframes aim{0%{opacity:0;scale:1.7}35%{opacity:1}90%{opacity:1;scale:.45}100%{opacity:0;scale:.3}}
+#orb{position:absolute;left:0;top:0;width:96px;height:96px;margin:-48px;z-index:42;pointer-events:none}
+#orb canvas{width:96px;height:96px;display:block}
+#grab{position:absolute;left:24px;top:24px;width:48px;height:48px;border-radius:50%;pointer-events:auto;cursor:grab;touch-action:none}#grab:active{cursor:grabbing}
+#cap,#card{position:absolute;left:0;top:0;z-index:40;background:var(--glass);border:1px solid var(--line);box-shadow:var(--shade)}
+#cap{height:48px;border-radius:24px;display:flex;align-items:center;gap:8px;max-width:min(480px,calc(100vw - 32px));white-space:nowrap;overflow:hidden;transition:opacity .25s,clip-path .38s cubic-bezier(.2,.9,.25,1);clip-path:inset(0 0 0 0 round 24px)}
+#cap.r{padding:0 58px 0 18px}#cap.l{padding:0 10px 0 58px}
+#cap.hide{opacity:0;pointer-events:none}#cap.r.hide{clip-path:inset(0 0 0 100% round 24px)}#cap.l.hide{clip-path:inset(0 100% 0 0 round 24px)}
+#line{overflow:hidden;text-overflow:ellipsis;font-weight:550;cursor:pointer}
+#line.swap{animation:up .34s cubic-bezier(.2,.9,.3,1)}@keyframes up{from{transform:translateY(14px);opacity:0}}
+.mini{border-radius:16px;padding:0 13px;height:32px;font-size:14px;font-weight:600;background:var(--fill);flex:none}.mini.yes{background:var(--go);color:var(--goink)}.mini.stop{color:var(--bad)}
+#card{width:min(372px,calc(100% - 24px));border-radius:20px;transform-origin:var(--ox) var(--oy);transition:opacity .22s,scale .34s cubic-bezier(.2,1.15,.35,1);display:flex;flex-direction:column;max-height:calc(100% - 90px)}
+#card.hide{opacity:0;scale:.3;pointer-events:none;visibility:hidden;transition:opacity .16s,scale .2s ease-in,visibility 0s .2s}
+.top{display:flex;align-items:center;gap:8px;padding:12px 10px 8px 18px}.top b{flex:1;font-weight:650;line-height:1.3}
+.ico{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;flex:none;color:var(--soft)}.ico:hover,.ico.over{background:var(--fill)}.ico svg{width:19px}.ico.go{background:var(--go);color:var(--goink)}.ico.red{color:var(--bad)}.ico.red svg{fill:currentColor;width:15px}#cap .ico{width:32px;height:32px;margin-inline:-2px}.say .ico{width:44px;height:44px;border-radius:14px;background:var(--fill)}.say .ico.go{background:var(--go)}
+#tip{position:absolute;left:0;top:0;z-index:60;background:light-dark(#10231f,#eaf6f1);color:light-dark(#fff,#10231f);font-size:13px;border-radius:7px;padding:4px 9px;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .12s}
+.body{overflow:auto;padding:0 18px 4px}
+.now{color:var(--soft);padding-bottom:8px}
+.qu{background:var(--askbg);border-radius:14px;padding:13px 15px;margin:2px 0 10px}.qu b{display:block;font-size:16px;line-height:1.3}.qu p{color:var(--soft);margin:3px 0 11px}.qu.bad{background:color-mix(in srgb,var(--bad) 13%,transparent)}.qu.ok{background:color-mix(in srgb,var(--go) 13%,transparent)}
+.bs{display:flex;flex-wrap:wrap;gap:8px}.b{display:inline-flex;align-items:center;gap:7px;border-radius:10px;padding:0 15px;height:38px;font-weight:600;background:var(--fill)}.b svg{width:16px}.b.yes{background:var(--go);color:var(--goink)}
+ol{list-style:none;padding:0}
+li{position:relative;padding:6px 0 6px 38px;min-height:38px;color:var(--soft)}
+li::before{content:"";position:absolute;left:12px;top:35px;bottom:-4px;width:2px;background:var(--line)}li:last-child::before{display:none}li.done::before{background:color-mix(in srgb,var(--go) 55%,transparent)}
+li>i{position:absolute;left:0;top:6px;width:26px;height:26px;border-radius:50%;background:var(--fill);box-shadow:0 0 0 2px transparent;display:grid;place-items:center;transition:background .3s,border-color .3s}
+li>i svg{width:13px}
+.par li>i{width:22px;height:22px}
+li small{display:block;font-size:13px;color:var(--soft);line-height:1.35}
+li.done,li.now,li.ask,li.bad{color:var(--ink)}li.now{font-weight:600}li.now small,li.ask small{font-weight:400}
+li.done>i{background:var(--go);color:var(--goink);animation:pop .4s cubic-bezier(.2,1.7,.4,1)}@keyframes pop{from{scale:.5}}
+li.now>i{color:var(--go)}li.now>i::before{content:"";position:absolute;inset:-3px;border-radius:50%;border:2.5px solid var(--go);border-right-color:transparent;animation:sp 1s linear infinite}@keyframes sp{to{rotate:1turn}}
+li.back,li.back small{color:var(--ink)}li.back>i{color:var(--ask);background:var(--askbg)}
+li.ask>i{background:#ffc246;color:#2b1d00}
+li.bad>i{background:color-mix(in srgb,var(--bad) 18%,transparent);color:var(--bad)}
+.par{margin:6px 0 2px;border:1.5px solid var(--line);border-left-color:color-mix(in srgb,var(--go) 60%,transparent);border-radius:12px;padding:3px 10px 4px;font-weight:400}
+.par li{padding-block:5px}.par li::before{display:none}.par li.now{font-weight:550}
+.me{color:var(--ink)}
+.who{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--soft);padding-bottom:7px}.who svg{width:14px;flex:none;color:var(--go)}
+.say{display:flex;gap:8px;padding:10px 12px 12px}.say input{flex:1;height:44px;border-radius:14px;border:1px solid var(--line);background:var(--fill);padding:0 15px;font-size:16px}.say input::placeholder{color:var(--soft)}
+kbd{font:inherit;font-size:12.5px;background:var(--fill);border-radius:5px;padding:1px 6px}
+@media(prefers-reduced-motion:reduce){*,*::before{animation:none!important;transition:none!important}}
+#mine{position:absolute;left:0;top:0;z-index:18;pointer-events:none;border:3px solid #12b886;border-radius:15px;box-shadow:0 0 0 5px #12b88638,0 0 34px #12b88655;opacity:0;transition:opacity .3s}#mine.on{opacity:1}#mine span{position:absolute;left:50%;bottom:100%;transform:translate(-50%,7px);display:flex;align-items:center;gap:7px;white-space:nowrap;background:#0b7a5a;color:#fff;font-size:13px;font-weight:600;border-radius:9px;padding:2px 3px 2px 11px}#mine b{width:8px;height:8px;border-radius:50%;background:#7df5cb;animation:beat 1.3s ease-in-out infinite}@keyframes beat{50%{opacity:.35;scale:.7}}#mine .ico{width:26px;height:24px;color:#fff;border-radius:7px}#mine.on .ico{pointer-events:auto}#mine .ico.red svg{width:11px}
+#mine.in span{bottom:auto;top:4px;transform:translate(-50%,0)}
+#card{max-height:calc(100% - 90px)}
+.qu pre{font:12.5px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:170px;overflow:auto;background:var(--fill);border-radius:9px;padding:8px 10px;margin:0 0 11px;user-select:text;-webkit-user-select:text}
+.ans{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}.ans+.bs{margin-top:11px}.qu b{overflow-wrap:anywhere}.qu p:empty{margin:0 0 9px}
+.who span{flex:1}.who .ico{width:30px;height:28px}.who button:not(.ico){display:flex;gap:7px;align-items:center;text-align:left;padding:0}.other{padding-bottom:7px}
+.b.over{filter:brightness(1.07)}.mini.over{filter:brightness(1.07)}
+.keys{color:var(--soft);font-size:13px;padding:0 18px 12px}
+.top b{overflow-wrap:anywhere}#line{user-select:none}
+</style></head><body>
+<div id="stage">
+<div id="mine" aria-live="polite"><span><b></b>Aura is working on this<button class="ico red" data-do="stop" aria-label="Stop"></button></span></div><div id="aim"></div>
+<div id="ptr"><svg width="26" height="34" viewBox="0 0 22 30"><path d="M2 2v21l5.5-5.2L11.3 26l3.9-1.8-3.8-7.9 7.6-.3Z" fill="#12b886" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/></svg></div>
+<div id="cap" class="hide"><span id="line"></span><span id="acts" style="display:contents"></span></div>
+<section id="card" class="hide" aria-label="Aura"></section>
+<div id="orb"><canvas width="192" height="192"></canvas><button id="grab" aria-label="Open Aura"></button></div>
+<div id="tip" role="tooltip"></div></div>
+<script>
+{
+// Lucide icons, ISC licence: see lucide-LICENSE.txt
+const L={'square':'<rect width="18" height="18" x="3" y="3" rx="2"/>','play':'<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>','pause':'<rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/>','plus':'<path d="M5 12h14"/><path d="M12 5v14"/>','maximize-2':'<path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/>','x':'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>','arrow-up':'<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>','globe':'<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>','file-text':'<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>','terminal':'<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>','app-window':'<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M14 4v4"/><path d="M18 4v4"/><path d="M2 8h20"/>','brain':'<path d="M12 18V5"/><path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4"/><path d="M17.707 6.294A3 3 0 1 0 12 5a3 3 0 1 0-5.707 1.294"/><path d="M17.996 5.125a4 4 0 0 1 2.526 5.77"/><path d="M18 18a4 4 0 0 0 2-7.465"/><path d="M19.967 17.482a4 4 0 1 1-7.967.517 4 4 0 1 1-7.967-.517"/><path d="M6 18a4 4 0 0 1-2-7.465"/><path d="M6.004 5.125a4 4 0 0 0-2.526 5.77"/>','check':'<path d="M20 6 9 17l-5-5"/>','mouse-pointer-2':'<path d="M13.97 15.76a3 3 0 0 1 1.8-1.8l5.71-2.08a1 1 0 0 0-.1-1.8l-17-7a1 1 0 0 0-1.3 1.3l7 17a1 1 0 0 0 1.86-.04z"/>','thumbs-up':'<path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88"/><path d="M7 10v12"/>','thumbs-down':'<path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88"/><path d="M17 14V2"/>','hand':'<path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>','clock':'<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>','users':'<path d="M14 22v-1a3 3 0 0 0-3-3H5a3 3 0 0 0-3 3v1"/><path d="M22 16v-1a3 3 0 0 0-3-3h-4"/><circle cx="16" cy="5" r="3"/><circle cx="8" cy="11" r="3"/>','power':'<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>'};
+const $=i=>document.getElementById(i),stage=$('stage'),calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
+const ic=(n,w=2)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${L[n]}</svg>`;
+const ib=(n,name,d,c='',x='')=>`<button type="button" class="ico ${c}" data-do="${d}" ${x} aria-label="${name}">${ic(n)}</button>`;
+const KIND={web:'globe',app:'app-window',command:'terminal',file:'file-text',think:'brain',helpers:'users'};
+// ---- to and from Aura, and to and from the window this page is in
+const key=location.hash.slice(1);
+async function api(path,body){const r=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{'X-Aura':key},body:body?JSON.stringify(body):undefined}),d=await r.json();if(d.error)throw Error(d.error);return d}
+const shell=m=>{const w=window.webkit?.messageHandlers?.shell;if(w)w.postMessage(m);else if(window.pywebview?.api)window.pywebview.api.heard(m);else(window.heard??=[]).push(m)};
+addEventListener('pywebviewready',()=>{for(const m of(window.heard||[]).splice(0))shell(m)});let sentN=0;
+// ---- what is true now
+let D={jobs:[],cards:[]},cur='',gone=new Set(),open=false,fresh=false,flash='',lost=false,wrong='',pos,edge={top:28,right:0,bottom:0,left:0},ptr=null,work=null,hot='',tipText='',lastLine='',lineAt=0,typing=false;
+const jobs=()=>D.jobs,job=()=>fresh?null:jobs().find(j=>j.id===cur)||null;
+const cardOf=j=>j&&D.cards.find(c=>c.run===j.id||c.run?.startsWith?.(j.id))||(j&&D.cards[0])||null;
+function pick(){                                  // which job the bubble is about: the one that needs you, then the one with the mouse, then the newest
+ const live=jobs().filter(j=>j.live),c=D.cards[0];if(fresh&&!c)return;
+ const want=c&&(jobs().find(j=>j.id===c.run)||live[0])||(cur&&live.find(j=>j.id===cur))||live.find(j=>j.mouse)||live.at(-1);
+ if(want){if(c)fresh=false;cur=want.id;gone.delete(cur)}
+ else if(cur&&gone.has(cur))cur=''}
+function mode(){const j=job();if(lost)return 'bad';if(!j||gone.has(j.id))return 'idle';if(j.live){if(cardOf(j))return 'ask';if(j.paused)return 'held';if(j.busy)return j.kind=='helpers'||j.helpers?'help':'work';return j.helpers?'help':'think'}
+ return j.status=='done'?'done':j.status=='stopped'?'held':'bad'}
+const cut=(s,n)=>s.length>n?s.slice(0,n-1).trimEnd()+'…':s;
+const first=s=>cut(plain(s).split('\n').find(x=>x.trim())?.split(/(?<=[.!?])\s/)[0]||'',120);
+const plain=s=>String(s).replace(/\*\*(.+?)\*\*/g,'$1').replace(/^#+\s*/gm,'').replace(/`([^`\n]+)`/g,'$1').replace(/^\s*[*-]\s+/gm,'• ');
+function words(){const j=job(),m=mode();if(lost)return 'Aura has closed. Start it again';if(flash)return flash;if(m=='idle')return '';if(m=='ask')return cardOf(j).summary;
+ if(m=='held')return j.live?'Paused. The mouse is yours':'Stopped. Say what to change, or go on';
+ if(m=='done')return first(j.answer)||'Done';if(m=='bad')return first(j.answer)||'I couldn’t finish this';
+ const doing=j.tasks.find(t=>t.status=='doing'&&!t.helper),want=j.waits?'Waiting for the mouse. Another job has it':m=='think'&&!j.line?(doing?'Thinking: '+doing.title:'Thinking about how to do this'):m=='think'&&Date.now()-lineAt>2600?(doing?'Thinking: '+doing.title:'Thinking about the next step'):j.line||'Working';
+ if(j.line!==lastLine){lastLine=j.line;lineAt=Date.now()}return want}
+// ---- drawing the words
+const li=(c,icon,title,small,inner='',x='')=>`<li class="${c}" ${x}><i>${ic(icon,c=='done'?3:2)}</i>${esc(title)}${small?`<small>${esc(small)}</small>`:''}${inner}</li>`;
+function line1(t,j,all){const h=t.helper,k=t.status=='done'?'done':t.status=='blocked'?'bad':h&&!h.waits||t.status=='doing'?(mode()=='ask'&&!h?'ask':'now'):'wait',icon=k=='done'?'check':k=='bad'?'x':h?KIND[h.kind]:k=='now'||k=='ask'?KIND[j.kind]:'clock';
+ const after=t.waits.map(n=>all.find(x=>x.id==n)?.title).filter(Boolean),small=k=='done'||k=='bad'?t.note:h&&!h.waits?h.line||'A helper has started':k=='now'&&j.live?'':k=='ask'?'waiting for your answer':after.length?'after '+cut(after.join(' and '),60):h?'a helper takes this':'';
+ const kids=all.filter(x=>x.parent==t.id);return li(k,icon,t.title,small,kids.length?`<ol class="par">${kids.map(x=>line1(x,j,all)).join('')}</ol>`:'')}
+function list(j){const all=j.tasks,ids=new Set(all.map(t=>t.id)),top=all.filter(t=>!ids.has(t.parent));let out='',n=0;
+ while(n<top.length){const w=JSON.stringify(top[n].waits.length?top[n].waits:top[n].after||[]);let m=n+1;const run=[top[n]];while(m<top.length&&top[n].helper&&top[m].helper&&JSON.stringify(top[m].waits)==JSON.stringify(top[n].waits)){run.push(top[m]);m++}
+  out+=run.length>1?`<li class="now"><i>${ic('users')}</i>At the same time<ol class="par">${run.map(t=>line1(t,j,all)).join('')}</ol></li>`:line1(top[n],j,all);n=m}
+ return out?`<ol>${out}</ol>`:''}
+const btn=(t,d,yes,icon='',x='')=>`<button type="button" class="b ${yes?'yes':''}" data-do="${d}" ${x}>${icon?ic(icon):''}${esc(t)}</button>`;
+function box(j,m){if(m=='ask'){const c=cardOf(j);if(c.type=='approve')return `<div class="qu"><b>${esc(c.summary)}</b>${c.why?`<p>It ${esc(c.why)}.</p>`:'<p></p>'}${c.details?(/^run_|script/.test(c.tool)||c.details.includes('\n')?`<pre>${esc(c.details)}</pre>`:`<p>${esc(c.details)}</p>`):''}<div class="bs">${btn('Yes','yes',1)}${btn('No','no')}${c.remember?btn('Yes, for this whole job','always'):''}</div></div>`;
+  return `<div class="qu"><b>${esc(c.summary)}</b><p>${c.options?.length?'':'Type your answer below.'}</p><div class="bs">${(c.options||[]).map((o,n)=>btn(o,'opt',!n,'',`data-n="${n}"`)).join('')}</div></div>`}
+ if(wrong==j.id)return `<div class="qu"><b>What was wrong?</b><p>Tell me below in a few words. I’ll turn it into a lesson, and test it before I trust it.</p></div>`;
+ if(m=='done'||m=='bad'){const rate=m=='done'&&!j.outcome;return `<div class="qu ${m=='done'?'ok':'bad'}"><div class="ans">${esc(plain(j.answer||''))}</div>${rate?`<div class="bs">${btn('It’s right','right',1,'thumbs-up')}${btn('Not right','wrong',0,'thumbs-down')}</div>`:''}</div>`}
+ return ''}
+function who(j){const others=jobs().filter(x=>x.live&&x.id!==j.id);let o='';
+ if(j.live)o=`<p class="who">${ic(j.mouse?'mouse-pointer-2':j.background?'file-text':'mouse-pointer-2')}<span>${j.mouse?'This job has the mouse. Helpers never use it.':j.waits?'Another job has the mouse. This one waits for it.':j.background?'Works in the background, without your mouse or apps.':'Your mouse is free. I’ll take it only when a step needs it.'}</span>${j.waits?ib('hand','Give this job the mouse','give','',`data-id="${j.id}"`):''}</p>`;
+ return o+others.map(x=>`<p class="who other"><button type="button" data-do="see" data-id="${x.id}">${ic(x.mouse?'mouse-pointer-2':'brain')}<span>Also working: ${esc(cut(x.goal,60))}</span></button></p>`).join('')}
+let drawn='';
+function draw(){pick();
+ const j=job(),m=mode(),line=words(),right=pos.x>innerWidth/2,cap=$('cap'),card=$('card'),show=line&&!open;
+ cap.className=(right?'r':'l')+(show?'':' hide');
+ if($('line').textContent!==line&&line){$('line').textContent=line;$('line').title='';$('line').classList.remove('swap');void $('line').offsetWidth;$('line').classList.add('swap')}
+ const c=m=='ask'&&cardOf(j),short=c&&c.type=='approve'&&!c.details&&c.summary.length<58;
+ const acts=m=='ask'?(short?`<button class="mini yes" data-do="yes">Yes</button><button class="mini" data-do="no">No</button>`:`<button class="mini yes" data-do="open">${c.type=='ask'?'Answer':'Look'}</button>`):m=='done'&&!j.outcome&&!flash?ib('thumbs-up','It’s right','right')+ib('thumbs-down','Not right','wrong'):m=='bad'&&!lost?ib('maximize-2','See why','open'):m=='held'?ib('play','Carry on','on','go'):j?.live&&!gone.has(j.id)?ib('square','Stop','stop','red'):'';
+ if($('acts').dataset.k!==acts){$('acts').innerHTML=acts;$('acts').dataset.k=acts}
+ const k=JSON.stringify([m,j,D.cards,open,fresh,wrong,lost,line,jobs().map(x=>[x.id,x.live,x.mouse,x.goal])]);
+ if(k!==drawn){drawn=k;const inp=$('say1'),keep=inp?[inp.value,document.activeElement==inp,inp.selectionStart]:null,sc=card.querySelector('.body')?.scrollTop||0,idle=m=='idle';
+  const busy=j?.live&&!gone.has(j.id),ph=idle?'What should I do?':m=='ask'&&cardOf(j).type=='ask'?'Your answer':wrong==j?.id?'What was wrong?':m=='ask'?'Or tell me what to change':busy?'Add or change something':'What next?';
+  card.innerHTML=`<div class="top"><b>${idle||!j?'Hi. What should I do?':esc(cut(j.goal,140))}</b>${idle?ib('power','Close Aura','quit'):ib('plus','New job','new')}${ib('maximize-2','Open the full window','full')}${ib('x','Close this card','shut')}</div><div class="body">${idle||!j?jobs().filter(x=>x.live).map(x=>`<p class="who other"><button type="button" data-do="see" data-id="${x.id}">${ic('brain')}<span>Working: ${esc(cut(x.goal,60))}</span></button></p>`).join(''):`${who(j)}${busy&&m!='ask'?`<p class="now">${esc(line)}</p>`:''}${box(j,m)}${list(j)}`}</div><form class="say"><input id="say1" autocomplete="off" spellcheck="false" placeholder="${ph}" aria-label="${ph}">${busy?(j.paused?ib('play','Carry on','on','go'):ib('pause','Pause','hold'))+ib('square','Stop','stop','red'):`<button class="ico go" aria-label="Send">${ic('arrow-up')}</button>`}</form>${idle&&hot?`<p class="keys"><kbd>${hot.split(' ').join('</kbd> <kbd>')}</kbd> opens me. <kbd>Esc</kbd> twice stops me.</p>`:''}`;
+  if(keep){const i=$('say1');i.value=keep[0];if(keep[1]){i.focus({preventScroll:true});i.setSelectionRange(keep[2],keep[2])}}const nb=card.querySelector('.body');if(nb)nb.scrollTop=sc}
+ card.classList.toggle('hide',!open);
+ const on=!!(work&&j?.live&&!j.paused),w=$('mine');w.classList.toggle('on',on);if(work){w.style.translate=`${work.x-4}px ${work.y-4}px`;w.style.width=work.w+8+'px';w.style.height=work.h+8+'px';w.classList.toggle('in',work.y-34<edge.top)}
+ $('ptr').style.opacity=on&&ptr?1:0;place()}
+function place(){const W=innerWidth,H=innerHeight,right=pos.x>W/2,cap=$('cap'),card=$('card');
+ $('orb').style.transform=`translate(${pos.x}px,${pos.y}px)`;
+ const cw=cap.offsetWidth;cap.style.transform=`translate(${right?pos.x+24-cw:pos.x-24}px,${pos.y-24}px)`;
+ const w=card.offsetWidth,h=card.offsetHeight,x=Math.max(edge.left+12,Math.min(W-edge.right-w-12,right?pos.x-w-34:pos.x+34)),y=Math.max(edge.top+8,Math.min(H-edge.bottom-h-12,pos.y-h/2));
+ card.style.translate=`${x}px ${y}px`;card.style.setProperty('--ox',pos.x-x+'px');card.style.setProperty('--oy',pos.y-y+'px');shapes()}
+// ---- where the page is solid. Everywhere else the mouse goes through to what is below
+let sent='';
+function shapes(){const out=[[pos.x-24,pos.y-24,48,48]],add=(el,r)=>{if(el){const q=el.getBoundingClientRect();if(q.width)out.push([q.left,q.top,q.width,q.height])}};
+ if(!$('cap').classList.contains('hide')){const right=pos.x>innerWidth/2,cw=$('cap').offsetWidth;out.push([right?pos.x+24-cw:pos.x-24,pos.y-24,cw,48])}
+ if(open){const c=$('card'),[x,y]=c.style.translate.split(' ').map(parseFloat);out.push([x,y,c.offsetWidth,c.offsetHeight])}
+ if($('mine').classList.contains('on'))add($('mine').querySelector('button'));
+ const s=JSON.stringify(out.map(r=>r.map(Math.round)));if(s!==sent){sent=s;shell({do:'shapes',n:++sentN,shapes:JSON.parse(s)})}}
+// ---- moving
+let gid=0,drag=null;
+function glide(x,y,ms=520){const a={...pos},t0=performance.now(),id=++gid;(function f(n){if(id!==gid)return;const k=calm?1:Math.min(1,Math.max(0,(n-t0)/ms)),e=1-(1-k)**4;pos={x:a.x+(x-a.x)*e,y:a.y+(y-a.y)*e};draw();if(k<1)requestAnimationFrame(f)})(t0)}
+const sideX=()=>pos.x>innerWidth/2?innerWidth-edge.right-40:edge.left+40,inY=y=>Math.max(edge.top+40,Math.min(innerHeight-edge.bottom-44,y));
+const home=()=>({x:innerWidth-edge.right-40,y:inY(innerHeight*.78)});
+// the bubble steps aside when the work comes near it, and the card closes unless you are typing in it
+function aside(x,y){const hit=(b,m)=>x>b.left-m&&x<b.right+m&&y>b.top-m&&y<b.bottom+m;if(open&&!typing&&hit($('card').getBoundingClientRect(),8)){open=false;draw()}
+ const c=$('cap').offsetWidth||60,right=pos.x>innerWidth/2,b={left:right?pos.x+24-c:pos.x-24,right:right?pos.x+24:pos.x-24+c,top:pos.y-24,bottom:pos.y+24};
+ if(!hit(b,34))return;const ys=[.78,.5,.2].map(k=>inY(innerHeight*k)).filter(v=>Math.abs(v-y)>90);if(ys.length)glide(sideX(),ys[0],360)}
+function aim(x,y,ms){const a=ptr||{x:pos.x,y:pos.y},t0=performance.now(),bend=Math.min(70,Math.hypot(x-a.x,y-a.y)*.2);aside(x,y);aim.id=(aim.id||0)+1;const id=aim.id,at=$('aim');
+ at.style.translate=`${x}px ${y}px`;at.style.animationDuration=Math.max(.3,ms/1000*1.15)+'s';at.classList.remove('go');void at.offsetWidth;at.classList.add('go');
+ (function f(n){if(id!==aim.id)return;const k=calm?1:Math.min(1,Math.max(0,(n-t0)/(ms*.8))),e=k<.5?4*k**3:1-((-2*k+2)**3)/2;ptr={x:a.x+(x-a.x)*e,y:a.y+(y-a.y)*e+Math.sin(e*Math.PI)*bend};$('ptr').style.transform=`translate(${ptr.x-2}px,${ptr.y-2}px)`;if(k<1)requestAnimationFrame(f)})(t0);draw()}
+// ---- what the window tells the page
+let over=null;const tip=$('tip');
+function hover(x,y){const el=x<0?null:document.elementFromPoint(x,y),b=el?.closest?.('button');if(b!==over){over?.classList.remove('over');over=b;b?.classList.add('over')}
+ if(!b?.matches('.ico')){tip.style.opacity=0;return}tip.textContent=b.ariaLabel;const q=b.getBoundingClientRect(),w=tip.offsetWidth;tip.style.translate=`${Math.max(8,Math.min(innerWidth-w-8,q.left+q.width/2-w/2))}px ${q.top>70?q.top-32:q.bottom+6}px`;tip.style.opacity=1}
+window.aura={tell(m){
+ if(m.kind=='mouse')hover(m.x,m.y);
+ else if(m.kind=='screen'){edge=m;hot=m.keys||'';const was=pos;pos=was&&!m.first?{x:sideX(),y:inY(was.y)}:home();draw()}
+ else if(m.kind=='work'){work=m.w?m:null;if(!work)ptr=null;draw()}
+ else if(m.kind=='aim')aim(m.x,m.y,m.ms);
+ else if(m.kind=='toggle')act(open?'shut':'open');
+ else if(m.kind=='esc')escape(m.mine);
+ else if(m.kind=='blur'){typing=false;$('say1')?.blur()}},
+ state:()=>({mode:mode(),line:words(),open,pos,cur,work,ptr,shapes:JSON.parse(sent||'[]')})};
+// ---- what you press
+const setTyping=v=>{if(v!==typing){typing=v;shell({do:'typing',on:v})}};
+const say=t=>{flash=t;draw();setTimeout(()=>{if(flash==t){flash='';draw()}},2600)};
+const post=(p,b)=>api(p,b).catch(e=>say(e.message));
+function focus(){setTyping(true);setTimeout(()=>$('say1')?.focus({preventScroll:true}),60)}
+function act(d,b){const j=job(),c=cardOf(j);
+ if(d=='open'){open=true;draw();focus()}
+ else if(d=='shut'){open=false;wrong='';setTyping(false);if(fresh)fresh=false;else if(j&&!j.live)gone.add(j.id);draw()}
+ else if(d=='yes'||d=='always')post('answer',{id:c.id,ok:true,remember:d=='always'});
+ else if(d=='no')post('answer',{id:c.id,ok:false,note:$('say1')?.value.trim()||''});
+ else if(d=='opt')post('answer',{id:c.id,ok:true,text:c.options[+b.dataset.n]});
+ else if(d=='stop')post('stop',{run:j.id});else if(d=='hold')post('pause',{run:j.id});
+ else if(d=='on')j.live?post('go_on',{run:j.id}):post('say',{run:j.id,text:'Go on where you stopped.'});
+ else if(d=='give')post('control',{run:b.dataset.id});
+ else if(d=='see'){fresh=false;cur=b.dataset.id;draw()}
+ else if(d=='new'){fresh=true;wrong='';open=true;draw();$('say1').value='';focus()}
+ else if(d=='full')shell({do:'full'});else if(d=='quit')shell({do:'quit'});
+ else if(d=='right'){post('verdict',{run:j.id,ok:true});open=false;setTyping(false);say('Good. I’ll remember what worked');setTimeout(()=>{gone.add(j.id);draw()},2500)}
+ else if(d=='wrong'){wrong=j.id;open=true;draw();focus()}}
+stage.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(b){tip.style.opacity=0;act(b.dataset.do,b)}});
+$('line').onclick=()=>act('open');
+stage.addEventListener('pointerdown',e=>{if(e.target.closest('#card'))setTyping(true)});
+stage.addEventListener('input',()=>shell({do:'typed'}));
+stage.addEventListener('submit',e=>{e.preventDefault();const i=$('say1'),v=i.value.trim(),j=job(),c=cardOf(j),m=mode();if(!v)return;i.value='';
+ if(m=='ask'){post('answer',c.type=='ask'?{id:c.id,ok:true,text:v}:{id:c.id,ok:false,note:v})}
+ else if(j&&wrong==j.id){post('verdict',{run:j.id,ok:false,note:v});wrong='';open=false;setTyping(false);say('Thanks. I’ll learn from that');setTimeout(()=>{gone.add(j.id);draw()},2500)}
+ else if(j&&!gone.has(j.id))post('say',{run:j.id,text:v});
+ else api('run',{goal:v}).then(d=>{fresh=false;cur=d.run;draw()},er=>{say(er.message);$('say1').value=v});
+ if(m!='idle'||1)setTyping(false);$('say1')?.blur()});
+let esc1=0,esc1m=false;function escape(mine){const n=Date.now(),j=job();if(n-esc1<900&&j?.live&&(mine||esc1m||j.mouse||work)){post('stop',{run:j.id});esc1=0}else{if(open&&mine)act('shut');esc1=n;esc1m=mine}}
+addEventListener('keydown',e=>{if(e.key=='Escape'){e.preventDefault();if(!window.webkit?.messageHandlers?.shell&&!window.pywebview)escape(true)}});
+// dragging the bubble, and letting it find the nearest edge
+{const g=$('grab');
+g.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY,px:pos.x,py:pos.y,m:false};g.setPointerCapture(e.pointerId);gid++;shell({do:'drag',on:true})};
+g.onpointermove=e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)>4)drag.m=true;if(drag.m){pos={x:drag.px+dx,y:drag.py+dy};draw()}};
+g.onpointerup=g.onpointercancel=()=>{if(!drag)return;g.dataset.m=drag.m?1:'';if(drag.m)glide(sideX(),inY(pos.y));drag=null;shell({do:'drag',on:false})};
+g.onclick=()=>{if(g.dataset.m){g.dataset.m='';return}act(open?'shut':'open')}}
+for(const x of['pointerover','focusin'])document.addEventListener(x,e=>{const b=e.target.closest?.('.ico');if(b){const q=b.getBoundingClientRect();hover(q.left+q.width/2,q.top+q.height/2)}});
+for(const x of['pointerleave','focusout'])document.addEventListener(x,()=>tip.style.opacity=0);
+// ---- the ball: a little northern light in glass. The ring is the checklist, the moons are helpers
+const cv=$('orb').firstChild,c=cv.getContext('2d');let ph=0,mixv=[47,214,160],sp=.4,grow=.8,last=0,frame=0;
+const HUE={idle:[47,190,160],help:[47,214,160],think:[70,190,235],work:[47,224,150],ask:[255,186,60],done:[60,226,150],bad:[240,110,95],held:[150,170,165]},SPD={idle:.25,think:1.5,work:.9,help:1.1,ask:.6,done:.3,bad:.15,held:.08};
+function ball(n){requestAnimationFrame(ball);const m=mode();if(++frame%(m=='idle'?6:2))return;const dt=Math.min(.12,(n-last)/1000);last=n;const h=HUE[m];mixv=mixv.map((v,i)=>v+(h[i]-v)*(calm?1:.14));sp+=((SPD[m])-sp)*.1;grow+=((m=='idle'&&!open?.84:1)-grow)*.2;ph+=dt*sp;
+ const col=(a,k=1)=>`rgba(${mixv.map(v=>Math.min(255,v*k|0))},${a})`;c.setTransform(2,0,0,2,96,96);c.clearRect(-48,-48,96,96);
+ const pulse=m=='ask'?1+Math.sin(n/260)*.045:1,R=20*grow*pulse;
+ if(m=='ask'||m=='work'||m=='think'){const k=(n/1500)%1;c.beginPath();c.arc(0,0,R+3+k*(m=='ask'?17:9),0,7);c.strokeStyle=col((1-k)*(m=='ask'?.6:.25));c.lineWidth=2;c.stroke()}
+ c.save();c.beginPath();c.arc(0,0,R,0,7);c.shadowColor='#0007';c.shadowBlur=14;c.shadowOffsetY=6;c.fillStyle='#06211f';c.fill();c.shadowColor='transparent';c.clip();
+ c.globalCompositeOperation='lighter';
+ for(let r=0;r<4;r++){const y=-R*.55+r*R*.36,g=c.createLinearGradient(0,y-R*.7,0,y+R*.55);g.addColorStop(0,col(0));g.addColorStop(.7,r==1?`rgba(70,170,235,.5)`:col(.55,1+r*.12));g.addColorStop(1,col(0));c.fillStyle=g;c.beginPath();c.moveTo(-R,R);
+  for(let x=-R;x<=R;x+=2)c.lineTo(x,y+Math.sin(x*.14+ph*(1.6+r*.5)+r*1.9)*R*.22+Math.sin(x*.07-ph*1.3+r)*R*.17+R*.35);for(let x=R;x>=-R;x-=2)c.lineTo(x,y-R*.75+Math.sin(x*.12+ph*(1.2+r*.4)+r)*R*.25);c.fill()}
+ c.globalCompositeOperation='source-over';let g=c.createRadialGradient(-R*.4,-R*.55,1,0,0,R);g.addColorStop(0,'rgba(255,255,255,.55)');g.addColorStop(.35,'rgba(255,255,255,.06)');g.addColorStop(.85,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(255,255,255,.28)');c.fillStyle=g;c.fillRect(-R,-R,2*R,2*R);c.restore();
+ c.lineCap='round';c.lineJoin='round';
+ if(m=='done'){c.strokeStyle='#fff';c.lineWidth=3.4;c.beginPath();c.moveTo(-7.5,.5);c.lineTo(-2,6);c.lineTo(8,-5.5);c.stroke()}
+ if(m=='ask'||m=='bad'){c.fillStyle='#fff';c.font='700 22px system-ui,sans-serif';c.textAlign='center';c.textBaseline='middle';c.shadowColor='#0009';c.shadowBlur=4;c.fillText(m=='ask'?'?':'!',0,1.5);c.shadowBlur=0}
+ if(m=='held'){c.fillStyle='#fff';c.fillRect(-6,-7,4,14);c.fillRect(2,-7,4,14)}
+ const p=job()&&!gone.has(cur)?job().tasks.filter(t=>!job().tasks.some(x=>x.id==t.parent)):[];if(p.length){const A=Math.PI*2/p.length,gap=p.length>1?Math.min(.16,A*.18):0;p.forEach((t,i)=>{const a0=-Math.PI/2+i*A+gap,a1=a0+A-gap*2,s=t.status;c.lineWidth=3;c.beginPath();c.arc(0,0,R+4.5,a0,a1);c.strokeStyle='rgba(140,165,158,.45)';c.stroke();
+   const f=s=='done'?1:s=='doing'||s=='blocked'||t.helper&&!t.helper.waits?.5:0;if(f){c.beginPath();c.arc(0,0,R+4.5,a0,a0+(a1-a0)*f);c.strokeStyle=m=='ask'&&s=='doing'?'#ffba3c':s=='blocked'?'#f06e5f':'#2fd6a0';c.stroke()}})}
+ const hs=Math.min(6,job()?.live?job().helpers:0);for(let i=0;i<hs;i++){const a=ph*.9+i*Math.PI*2/hs,r=R+14;c.beginPath();c.arc(Math.cos(a)*r,Math.sin(a)*r,4.2,0,7);c.fillStyle='#dffcf1';c.fill();c.lineWidth=1.6;c.strokeStyle='#0b5a45';c.stroke()}}
+$('mine').querySelector('button').innerHTML=ic('square');
+pos=home();draw();requestAnimationFrame(ball);
+addEventListener('resize',()=>{pos={x:sideX(),y:inY(pos.y)};draw()});
+setInterval(()=>{if(job()?.live&&!gone.has(cur))draw();shapes()},700);
+(async()=>{let at='';for(;;){try{const d=await api('bubble?at='+at);const was=D;D=d;at=d.mark;lost=false;
+  for(const c of d.cards)if(!was.cards.some(x=>x.id==c.id)&&(c.details||c.type=='ask'||c.summary.length>=58)&&!open){open=true;fresh=false}      // too much for one line: the card opens by itself
+  draw()}catch(e){lost=true;draw();await new Promise(r=>setTimeout(r,1500))}}})();
+shell({do:'ready'});
+}
+</script></body></html>
