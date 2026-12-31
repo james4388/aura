@@ -33,6 +33,8 @@ _SKIP = {Role.SCROLLBAR}
 _BOXES = {Role.TEXT_FIELD, Role.COMBOBOX, Role.SLIDER}
 _ITEMS = {Role.LIST_ITEM, Role.ROW, Role.TREE_ITEM}
 MAX_LINES, MAX_ITEMS = 350, 40
+#: How long to wait for the person to let go of Cmd or Ctrl. After that it counts as stuck.
+HELD = 10
 
 
 def open_desktop(strict: bool = False) -> "Desktop | None":
@@ -90,6 +92,18 @@ class Desktop:
         while Gate.open_cards and not run.stop_event.wait(0.1):
             pass
         self._person_first(run)
+        self._keys_free(run)
+
+    def _keys_free(self, run: "Run") -> None:
+        """Cmd or Ctrl may be down: the person is pressing it, or it got stuck. With it, "a" selects everything and a click opens a new tab."""
+        if not (held := self.sys.held()):
+            return
+        end = time.monotonic() + HELD
+        while held and time.monotonic() < end and not run.stop_event.wait(0.1):
+            held = self.sys.held()
+        if held:
+            self.sys.let_go(held)
+        run.trace.add("note", text=f"{'let go of a key that stayed down' if held else 'waited while a key was held'}: {'+'.join(held) or 'it is free now'}")
 
     def _person_first(self, run: "Run") -> None:
         now = self.sys.pointer()
@@ -537,11 +551,14 @@ class Desktop:
             w, n, root, s = self.control(run, ref)
             if n.description == "password":
                 raise ToolError("that box takes a password, which I never type. Use hand_over so the person fills it in")
-            if not n.state.enabled or n.state.read_only:
+            choice = n.role is Role.COMBOBOX and (Action.SET_VALUE not in n.actions or n.state.read_only)
+            if not n.state.enabled or n.state.read_only and not choice:
                 raise ToolError(f'"{s.name}" can\'t be typed in now')
             if n.role in (Role.BUTTON, Role.CHECKBOX, Role.RADIO, Role.LINK, Role.TAB, Role.MENU_ITEM):
                 raise ToolError(f"{ref} is a {n.role.value}, not a box to type in")
             target, done = self.target(w, root, n, s), False
+            if choice:
+                return self._choose(run, w, n, s, text), target
             if Action.SET_VALUE in n.actions:
                 want = (n.value or "") + text if append else text
                 try:
@@ -551,12 +568,7 @@ class Desktop:
                 except (RuntimeError, OSError):
                     pass
             if not done or enter:
-                try:
-                    if not w.popup:
-                        self.sys.focus(w.window_id)
-                    self.sys.perform(w.window_id, n.node_id, Action.FOCUS)
-                except (RuntimeError, OSError):
-                    self.sys.click(*self._spot(run, w, n, n.node_id))
+                self._keys_to(run, w, n, s)
             if not done:
                 if append:
                     self.sys.press(["ctrl"] if self.sys.main_mod == "ctrl" else ["cmd"], "end" if self.sys.main_mod == "ctrl" else "down")
@@ -572,6 +584,52 @@ class Desktop:
                 self.sys.press([], "enter")
                 said += " Pressed Enter."
             return self.changed(run, said), target
+
+    def _keys_to(self, run: "Run", w: WindowInfo, n: Node, s: Seen) -> None:
+        """Put the keyboard in this box, and make sure of it: with it anywhere else, "select all" takes the whole page and the text lands who knows where."""
+        try:
+            if not w.popup:
+                self.sys.focus(w.window_id)
+            self.sys.perform(w.window_id, n.node_id, Action.FOCUS)
+        except (RuntimeError, OSError):
+            self.sys.click(*self._spot(run, w, n, n.node_id))
+        if self._elsewhere(w, s):
+            self.sys.click(*self._spot(run, w, n, n.node_id))
+            if (at := self._elsewhere(w, s)):
+                raise ToolError(f'"{s.name}" didn\'t take the keyboard: it stays in {at}. Nothing was typed. Close what is open there first, or look again')
+
+    def _elsewhere(self, w: WindowInfo, s: Seen) -> str:
+        """What has the keyboard instead of this control, or nothing when this one has it or the program doesn't say."""
+        at: Node | None = None
+        for wait in (0, 0.1, 0.25):                  # a browser tells a moment later
+            time.sleep(wait)
+            root = self.sys.tree(w.window_id)
+            on = [x for x in root.walk() if x.state.focused]
+            here = root.find(s.node)
+            if not on or here is None or on[-1].role in (Role.WINDOW, Role.PANE, Role.UNKNOWN) or any(x is on[-1] for x in here.walk()):
+                return ""
+            at = on[-1]
+        return f'{at.role.value} "{clip(at.name, 60)}"' if at is not None else ""
+
+    def _choose(self, run: "Run", w: WindowInfo, n: Node, s: Seen, text: str) -> str:
+        """A drop-down takes a choice, not text. Never select all here: that would take the whole page behind it."""
+        same = lambda v: v is not None and _same(v.strip().casefold(), text.strip().casefold())            # noqa: E731
+        if same(n.value):
+            return self.changed(run, f'"{s.name}" already reads "{clip(n.value or "", 300)}".')
+        try:
+            if not w.popup:
+                self.sys.focus(w.window_id)
+            self.sys.perform(w.window_id, n.node_id, Action.FOCUS)
+        except (RuntimeError, OSError, KeyError):
+            pass
+        if self._elsewhere(w, s) or not text.strip():
+            raise ToolError(f'"{s.name}" is a drop-down, not a box to type in. Click it with desktop_click and then click the choice you want')
+        self.sys.type(text)                          # the letters go to the choice that starts with them
+        time.sleep(0.25)
+        now = self.sys.tree(w.window_id).find(s.node)
+        if now is not None and now.value is not None and not same(now.value):
+            raise ToolError(f'"{s.name}" is a drop-down and reads "{clip(now.value, 100)}" now, not "{clip(text, 100)}". Click it with desktop_click and then click the choice you want')
+        return self.changed(run, f'"{s.name}" now reads "{clip(now.value, 300)}".' if now is not None and now.value is not None else f'Typed into the drop-down "{s.name}". Look whether it took the choice.')
 
     def press(self, run: "Run", keys: str) -> str:
         with self._lock:

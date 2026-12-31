@@ -214,6 +214,12 @@ def person(app, hands):
     q = im.width / area.width
     px = im.convert("RGB").getpixel((int((ox + s["ptr"]["x"] * k - area.x) * q), int((oy + s["ptr"]["y"] * k - area.y) * q)))
     picture("7b-browser")
+    page = next(t for ts in app.aura.browser.pages.values() for t in ts if not t.gone)
+    page.c.call("Browser.setWindowBounds", {"windowId": page.cmd("Browser.getWindowForTarget")["windowId"], "bounds": {"left": 60, "top": 90, "width": 700, "height": 500}})
+    near, end = (lambda w: w and abs(w["w"] - 700) < 20 and abs(w["y"] + oy / k - 90) < 20), time.monotonic() + 5
+    while not near(state().get("work")) and time.monotonic() < end:
+        time.sleep(0.1)
+    check("the outline goes with the browser when it is moved", near(state().get("work")), state().get("work"))
     check("in the browser its pointer is on what it presses", px[0] > 200 and px[1] < 60 and px[2] > 200 or px[1] > 200 and px[0] < 60, (px, s["ptr"], s["work"]))
     until(lambda: not app.live, 60)
     stage.value("document.querySelector('[data-do=shut]')?.click()")

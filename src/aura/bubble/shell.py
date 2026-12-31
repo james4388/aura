@@ -96,6 +96,10 @@ class Stage:
     def bounds_of(self, sys_: Any, window_id: str) -> Bounds | None:
         raise NotImplementedError
 
+    def boxes(self, pid: int) -> dict[int, Bounds]:
+        """Every window of one program that can be seen, and where it is now."""
+        return {}
+
     def close(self) -> None:
         raise NotImplementedError
 
@@ -328,10 +332,21 @@ class Web:
         k = self.stage.origin()[2]                   # the page counts in the screen's points; the hands on Windows in real pixels
         b = Bounds(sx * k, sy * k, ow * k, oh * k)
         zoom = dpr / k if k != 1 else 1.0
-        self.stage.work((lambda: b if self.stage.owner_at(*b.center) == proc.pid else None) if seen and ow > 60 else None)
+        self.stage.work(self._follow(proc.pid, b) if seen and ow > 60 else None)
         if x is not None and y is not None and seen:
             side = max(0.0, (ow - iw * zoom) / 2)
             self.stage.aim((sx + side + x * zoom) * k, (sy + oh - ih * zoom - side + y * zoom) * k)
+
+    def _follow(self, pid: int, b: Bounds) -> Callable[[], Bounds | None]:
+        """Which window that is, so that the outline goes with it when the person moves it between two steps."""
+        off = lambda o: abs(o.x - b.x) + abs(o.y - b.y) + abs(o.width - b.width) + abs(o.height - b.height)        # noqa: E731
+        there = self.stage.boxes(pid)
+        which = min(there, key=lambda n: off(there[n]), default=None)
+
+        def where() -> Bounds | None:
+            now = self.stage.boxes(pid).get(which) if which is not None else b
+            return now if now is not None and self.stage.owner_at(*now.center) == pid else None
+        return where
 
 
 def watch(app: "App", stage: Stage) -> None:

@@ -54,6 +54,23 @@ The model gets a page as text, with a ref for each control (`browser/page.js`). 
 
 `browser_mouse` is for what a click can't do: hover for a menu, drag, select words, or press a spot in a drawing that has no parts. A spot with no name asks first.
 
+## When a page crashes
+
+A page can crash in Chrome ("Aw, Snap"). Its tab is still there, so Aura loads it again in the same tab and tells the model what may be lost; when the person loads it again by hand, Aura takes it up where it is. An answer to a sent form is never loaded a second time. Each time a site crashes, Aura adds less of its own to its pages: first it stops asking what the page's code listens to and stops telling the page that it has the keyboard, then it also stops following its console and network. After three crashes in one job it lets go of the tab. The desktop tools can still work the window from outside, and otherwise the person does that part. The record keeps the reason Chrome gave for each crash. To leave these off everywhere:
+
+```toml
+[browser]
+off = ["hear", "focus", "network", "runtime"]
+```
+
+## Keys that stay where they belong
+
+Before "select all" and before typing, Aura makes sure that the box it means has the keyboard; otherwise the whole page would be selected. A drop-down is never selected all: the letters go to the choice that starts with them, and Aura reads what it shows afterwards. While Cmd, Ctrl, Alt or Shift is held, Aura waits, and one that stays down for ten seconds is let go.
+
+## Out of steps
+
+A job that has used its steps (150, or `steps` under `[limits]`) asks whether to go on, with what is done and what is left. A yes gives it as many again, and so does going on with it later. The limit in dollars still holds.
+
 ## Scripts that work the page or an app
 
 The same form for thirty people is thirty rounds of asking the model what comes next. With `run_steps` the model writes a short script once, and Aura does each step of it (`tools/steps.py`). The model isn't asked in between, and nothing else changes:

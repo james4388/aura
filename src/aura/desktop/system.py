@@ -93,6 +93,13 @@ class System:
     def press(self, mods: list[str], key: str) -> None:
         raise NotImplementedError
 
+    def held(self) -> list[str]:
+        """The keys like Cmd and Ctrl that are down right now, whoever holds them. With one down, a letter is a shortcut and a click means something else."""
+        return []
+
+    def let_go(self, mods: list[str]) -> None:
+        """Let those go, when one of them was left down."""
+
     def grab(self, area: Bounds | None) -> tuple["Image", Bounds]:
         """A picture of an area (or the whole screen), and the area it shows."""
         raise NotImplementedError

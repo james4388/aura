@@ -21,6 +21,9 @@ class Hands:
     def pointer(self):
         return self.at
 
+    def held(self):
+        return []
+
     def __getattr__(self, name):
         return lambda *a: self.did.append((name, *a))
 
@@ -142,6 +145,9 @@ def el(role, kids=(), verbs=(), **a):
 
 
 class FakeMac:
+    down = [[]]                                      # what is held, each time it is asked
+    typed = staticmethod(lambda text: None)
+
     def __init__(self):
         self.did = []
         p = ("AXPress",)
@@ -166,6 +172,11 @@ class FakeMac:
     def verbs(self, e): return e.verbs
     def can_set(self, e, k): return e["AXRole"] in ("AXTextField", "AXRow")
     def pointer(self): return (5, 5)
+    def held(self): return self.down.pop(0) if len(self.down) > 1 else self.down[0]
+    def let_go(self, mods): self.did.append(("let go", *mods)); self.down = [[]]
+    def type(self, text): self.did.append(("type", text)); self.typed(text)
+    def press(self, mods, key): self.did.append(("press", *mods, key))
+    def click(self, x, y, button, times): self.did.append(("click", x, y))
     def raise_window(self, *a): pass
 
     def set(self, e, k, v):
@@ -191,6 +202,82 @@ def test_mac_window_as_text_and_acts(make):
     assert b.did == [("Save", "AXPress"), ("AXValue", "Ann")]
     assert d.click_risk(r, ref(t, 'button "OK"'))[1] == {"delete"}
     assert next(n for n in d.sys.tree("4.1").walk() if n.name == "PIN").role is Role.TEXT_FIELD
+
+
+def _web(b):
+    """A page with a drop-down and a box that only takes real keys."""
+    b.size = el("AXPopUpButton", verbs=("AXPress",), Title="Kind", Value="None", Position=(10, 100))
+    b.box = el("AXTextArea", Title="Why", Value="old", Position=(10, 200))
+    b.page = el("AXWebArea", [b.size, b.box], Title="Report", Size=(600, 400), Position=(0, 50))
+    b.win["AXChildren"].append(b.page)
+    b.focus = lambda e: [x.update(AXFocused=x is e) for x in (b.size, b.box, b.page)]
+    real = b.set
+    b.can_set = lambda e, k: e is b.box
+    b.set = lambda e, k, v: (real(e, k, v), b.focus(e)) if k == "AXFocused" else None      # it says yes to a new value and doesn't take it
+
+
+def test_a_drop_down_is_never_selected_all(make):
+    b = FakeMac()
+    _web(b)
+    d = Desktop(Mac(b))
+    r = make(desktop=d).new_run("x")
+    t = d.look(r)
+    b.typed = lambda text: b.size.update(AXValue="Travel") if text == "Travel" else None
+    said, _ = d.type(r, ref(t, '"Kind"'), "Travel")
+    assert '"Kind" now reads "Travel"' in said and not [x for x in b.did if x[0] == "press"]
+    with pytest.raises(ToolError, match='is a drop-down and reads "Travel" now, not "Hotel"'):
+        d.type(r, ref(t, '"Kind"'), "Hotel")
+    b.set = lambda e, k, v: b.focus(b.page)          # it doesn't take the keyboard: then nothing is typed at all
+    n = len(b.did)
+    with pytest.raises(ToolError, match="is a drop-down, not a box"):
+        d.type(r, ref(t, '"Kind"'), "Meals")
+    assert b.did[n:] == []
+
+
+def test_nothing_is_typed_when_another_part_of_the_page_has_the_keyboard(make):
+    b = FakeMac()
+    _web(b)
+    d = Desktop(Mac(b))
+    r = make(desktop=d).new_run("x")
+    t = d.look(r)
+    d.type(r, ref(t, '"Why"'), "new")
+    assert b.did[-2:] == [("press", "cmd", "a"), ("type", "new")]
+    b.set, n = lambda e, k, v: b.focus(b.page), len(b.did)
+    with pytest.raises(ToolError, match='didn.t take the keyboard: it stays in document "Report"'):
+        d.type(r, ref(t, '"Why"'), "again")
+    assert [x[0] for x in b.did[n:]] == ["click"]
+    b.click = lambda *a: b.focus(b.box)              # the mouse gets it there
+    d.type(r, ref(t, '"Why"'), "again")
+    assert b.did[-1] == ("type", "again")
+
+
+def test_a_key_that_is_held_is_waited_for_and_a_stuck_one_let_go(make, monkeypatch):
+    from aura.desktop import hands
+    monkeypatch.setattr(hands, "HELD", 0.5)
+    b = FakeMac()
+    d = Desktop(Mac(b))
+    r = make(desktop=d).new_run("x")
+    t = d.look(r)
+    b.down = [["cmd"], ["cmd"], []]
+    d.click(r, ref(t, '"Save"'))
+    assert b.did == [("Save", "AXPress")]
+    b.down = [["cmd"]]
+    d.click(r, ref(t, '"Save"'))
+    assert b.did[1:] == [("let go", "cmd"), ("Save", "AXPress")]
+
+
+def test_it_is_sent_back_to_the_browser_tools_in_its_own_browser(make):
+    from types import SimpleNamespace as N
+
+    from aura.tools.desk import desktop_look
+    a = make(desktop=Desktop(Mac(FakeMac())))
+    r = a.new_run("x")
+    assert "own browser" not in desktop_look(r)
+    page = N(left=False, close=lambda: None)
+    a._browser = N(_proc=N(pid=4), pages={r.id: [page]}, close_tabs=lambda *_: None, close=lambda: None)
+    assert "browser_fill" in desktop_look(r)
+    page.left = True                                 # a page that keeps crashing is worked from outside
+    assert "own browser" not in desktop_look(r)
 
 
 class BusyMac(FakeMac):

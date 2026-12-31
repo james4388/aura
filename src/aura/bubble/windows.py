@@ -316,12 +316,28 @@ class WindowsStage(Stage):
         self.u.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)(look), 0)
         return found[0]
 
-    def bounds_of(self, sys_: Any, window_id: str) -> Bounds | None:
-        h, r, pid = int(window_id.removeprefix("hwnd")), wintypes.RECT(), wintypes.DWORD()
-        if not self.u.IsWindow(h) or self.u.IsIconic(h):
-            return None
+    def _box(self, h: int) -> Bounds:
+        r = wintypes.RECT()
         if self.dwm.DwmGetWindowAttribute(wintypes.HWND(h), 9, ctypes.byref(r), ctypes.sizeof(r)):       # without the invisible border Windows adds
             self.u.GetWindowRect(h, ctypes.byref(r))
+        return Bounds(r.left, r.top, r.right - r.left, r.bottom - r.top)
+
+    def boxes(self, pid: int) -> dict[int, Bounds]:
+        out: dict[int, Bounds] = {}
+
+        def look(h: int, _: int) -> bool:
+            whose = wintypes.DWORD()
+            self.u.GetWindowThreadProcessId(h, ctypes.byref(whose))
+            if whose.value == pid and self.u.IsWindowVisible(h) and not self.u.IsIconic(h):
+                out[int(h)] = self._box(h)
+            return True
+        self.u.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)(look), 0)
+        return out
+
+    def bounds_of(self, sys_: Any, window_id: str) -> Bounds | None:
+        h, pid = int(window_id.removeprefix("hwnd")), wintypes.DWORD()
+        if not self.u.IsWindow(h) or self.u.IsIconic(h):
+            return None
         self.u.GetWindowThreadProcessId(h, ctypes.byref(pid))
-        b = Bounds(r.left, r.top, r.right - r.left, r.bottom - r.top)
+        b = self._box(h)
         return b if pid.value != os.getpid() and self.owner_at(*b.center) == pid.value else None

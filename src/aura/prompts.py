@@ -103,7 +103,7 @@ def system_prompt(run: "Run") -> str:
     if run.sandbox.kind != "docker" and "make-office" not in run.without:
         parts[-1] += OFFICE
     if run.depth:
-        parts.append("You are a helper for another agent. Do only the piece you were given. Your answer goes to that agent: make it complete "
+        parts.append("You are a helper for another agent. Do only the piece you were given. Your answer goes to that agent: start with one plain sentence on what came of it, then make it complete "
                      "and exact, with the paths of any files you made.")
     if (run.depth or run.background) and run.aura.desktop is not None:
         parts.append("You work in the background: you have no mouse, no keyboard and none of the apps on this computer. If a step needs an app, do the rest and say exactly which step is left"

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from ..gate import BLIND, READ_OUTSIDE, SEND, STATEMENT, WORDS, button_risks, code_risks, icon_risks, inside, key_risks, signs
+from ..browser.chrome import CRASHES, too_many
 from .base import Out, Tool, ToolError, b, clip, i, s
 from .files import resolve
 
@@ -19,8 +20,14 @@ if TYPE_CHECKING:
 LOCAL = "local_site"
 
 
-def _page(run: "Run") -> "Page":
-    return run.aura.browser.page(run)
+def _page(run: "Run", anew: bool = False) -> "Page":
+    """The run's tab. One that crashed is loaded again first, unless another page is about to be opened in it."""
+    p = run.aura.browser.page(run)
+    if anew:
+        return run.aura.browser.open_tab(run) if p.left else p
+    if p.crashed or p.back or p.left:
+        p.revive()
+    return p
 
 
 def _is_local(host: str) -> bool:
@@ -50,7 +57,10 @@ def _open_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
 
 
 def browser_open(run: "Run", url: str, new_tab: bool = False) -> str:
-    page = run.aura.browser.open_tab(run) if new_tab else _page(run)
+    site = urlsplit(_address(url)).netloc
+    if (n := run.aura.browser.crashes.get((run.root.id, site), 0)) >= CRASHES:
+        raise ToolError(too_many(run, site, n))
+    page = run.aura.browser.open_tab(run) if new_tab else _page(run, anew=True)
     page.goto(_address(url))
     return page.look()
 

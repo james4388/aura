@@ -224,3 +224,10 @@ def test_skills_are_found_and_read(tmp_path, make):
     a.skills = Skills([a.cfg.workspace / "skills"])
     a.model().steps = [("use_skill", {"name": "tea"}), "done"]
     assert a.do("make tea").answer == "done" and "Boil the water first." in a.model().seen[-1][-1].results[0].text
+
+
+def test_a_report_comes_down_to_one_plain_sentence():
+    from aura.tools.base import gist
+    assert gist("# Found\n| A | B |\n|---|---:|\n| x | 2 |\n\nI read **nine** images. The files were not changed.") == "I read nine images."
+    assert gist("**Summary**\n- 3 [letters](https://a.example/b) are new\n- x") == "3 letters are new x" and gist("| A | B |\n|---|---|\n| x | 1 |") == "A | B x | 1" and gist("") == ""
+    assert len(gist("word " * 90)) <= 140 and gist("word " * 90).endswith("…")

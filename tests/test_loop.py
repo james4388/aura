@@ -93,9 +93,26 @@ def test_going_round_in_circles_ends_the_run(make):
     assert any("same result" in t.text for t in a.model().seen[-1])
 
 
-def test_step_limit(make):
+def test_step_limit(make, person):
+    person.says = "Stop here"
     a = make(*[call("write_file", path=f"{n}", text="x") for n in range(30)], max_steps=5)
     assert a.do("many").status == "stuck"
+
+
+def test_out_of_steps_asks_whether_to_go_on(make, person):
+    person.says = "Go on"
+    a = make(call("add_tasks", titles=["Read the letters", "Write the list"]), *[call("write_file", path=f"{n}", text="x") for n in range(7)], "done", max_steps=4)
+    o = a.do("many")
+    assert o.status == "done" and o.steps == 10 and len(person.questions) == 2
+    assert "taken 4 steps so far. 0 of 2 tasks are done. Left: Read the letters; Write the list. Go on?" in str(person.questions[0])
+
+
+def test_going_on_after_the_last_step_gives_new_ones(make, person):
+    person.says = "Stop here"
+    a = make(*[call("write_file", path=f"{n}", text="x") for n in range(5)], "done", max_steps=3)
+    o = a.do("many")
+    assert o.status == "stuck" and o.steps == 3
+    assert a.resume(o.run_id if hasattr(o, "run_id") else next(iter(a.runs)), "Go on where you stopped.").execute().status == "done"
 
 
 def test_spending_limit_asks_once(make, person):

@@ -30,7 +30,7 @@ from .models import Call, Image, Model, ModelError, Reply, Result, Turn, Usage, 
 from .measure import facts
 from .prompts import BY_TIME, CHANGES, HANDOVER, UNPROVEN, system_prompt
 from .store import task_lines, waits_for
-from .tools.base import SKIP, Out, Tool, ToolError, clip, fix_args
+from .tools.base import SKIP, Out, Tool, ToolError, clip, fix_args, gist
 from .trace import Trace, new_id
 
 if TYPE_CHECKING:
@@ -68,6 +68,7 @@ class Refs:
         self.next = 1
         self.seen: dict[str, str] = {}
         self.where: dict[str, str] = {}              # and the page each was on
+        self.alone: set[str] = set()                 # those that were the only one of their kind and name there
 
 
 def folder_note(folder: Path, most: int = 40) -> str:
@@ -119,6 +120,7 @@ class Run:
         self.usage = Usage()
         self.budget = self.cfg.max_cost
         self.steps = 0
+        self.steps_until = aura.cfg.max_steps        # then the person is asked
         self.seen_files: dict[Path, int] = {}
         self.made: set[Path] = set()
         self.touched: list[Path] = []
@@ -263,8 +265,8 @@ class Run:
                 self.store.set_task(child.line, "doing")
                 box.append(child.execute())
         o = box[0]
-        said = " ".join(o.answer.split())
-        self.store.set_task(child.line, "done" if o.status == "done" else "blocked", clip(said, 140) if o.status == "done" else clip(f"{o.status}: {said}", 140))
+        said = gist(o.answer)
+        self.store.set_task(child.line, "done" if o.status == "done" else "blocked", said if o.status == "done" else gist(f"{o.status}: {said}"))
         self.trace.add("helper_done", name=child.name, line=child.line, status=o.status)
 
     def _wait_for_line(self, child: "Run") -> str:
@@ -372,7 +374,7 @@ class Run:
             self._break()
             if self.stop_event.is_set():
                 return "stopped", STOPPED
-            if self.steps >= self.cfg.max_steps:
+            if self.steps >= self.steps_until and not self._more_steps():
                 return "stuck", f"Stopped after {self.steps} steps without finishing.\n\n{self._progress()}"
             if not self._within_budget():
                 return "budget", f"Stopped at the spending limit of ${self.budget:.2f}.\n\n{self._progress()}"
@@ -553,6 +555,21 @@ class Run:
         while r is not None:
             r.usage.add(u)
             r = r.parent
+
+    def _more_steps(self) -> bool:
+        """The steps are used up. That isn't a failure when the job is long: ask the person, with where it stands."""
+        if self is not self.root:
+            return False
+        tasks = self.store.tasks(self.id)
+        done = [t for t in tasks if t["status"] == "done"]
+        left = [t["title"] for t in tasks if t["status"] in ("todo", "doing", "blocked")]
+        where = f" {len(done)} of {len(tasks)} tasks are done." if tasks else ""
+        where += (" Left: " + "; ".join(clip(x, 60) for x in left[:3]) + (f"; and {len(left) - 3} more" if len(left) > 3 else "") + ".") if left else ""
+        said = self.gate.ask(self.id, f"This job has taken {self.steps} steps so far.{where} Go on?", ["Go on", "Stop here"])
+        if said.lower().startswith(("go", "yes", "ok")):
+            self.steps_until = self.steps + self.cfg.max_steps
+            return True
+        return False
 
     def _within_budget(self) -> bool:
         root = self.root
@@ -747,6 +764,7 @@ class Run:
         self.turns = self.trace.turns()
         rows = self.trace.rows()
         self.steps = sum(1 for r in rows if r["kind"] == "think")
+        self.steps_until = self.steps + self.cfg.max_steps      # going on is a yes to more of them
         self.background = next((bool(r.get("background")) for r in rows if r["kind"] == "start"), False)
         self.given += [Path(p) for r in rows if r["kind"] in ("start", "said") for p in r.get("given") or [] if Path(p) not in self.given]
         self.refs.next = 1 + max((int(n) for t in self.turns for r in t.results for n in re.findall(r"\[e(\d+)\]", r.text)), default=0)      # don't use a number again

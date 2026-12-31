@@ -377,6 +377,9 @@ class MacStage(Stage):
                 return int(r.get("kCGWindowOwnerPID", 0))
         return 0
 
+    def boxes(self, pid: int) -> dict[int, Bounds]:
+        return {int(r["kCGWindowNumber"]): Bounds(b["X"], b["Y"], b["Width"], b["Height"]) for r in self._rows() if int(r.get("kCGWindowOwnerPID", 0)) == pid and (b := r.get("kCGWindowBounds"))}
+
     def bounds_of(self, sys_: Any, window_id: str) -> Bounds | None:
         w = sys_._tops.get(window_id) or (sys_._ever.get(window_id),)
         if w[0] is None:

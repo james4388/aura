@@ -9,7 +9,7 @@ from test_browser import chrome_path
 
 from aura.app.now import Now, own_words, sentence
 from aura.app.server import App, start
-from aura.bubble.shell import Stage, Watched
+from aura.bubble.shell import Stage, Watched, Web
 from aura.config import Config
 from aura.desktop.model import Bounds, WindowInfo
 
@@ -103,6 +103,22 @@ def test_auras_hands_never_land_in_the_bubble(monkeypatch):
 
 
 @pytest.mark.skipif(not chrome_path(), reason="no Chrome here")
+def test_the_outline_goes_with_the_browser_when_it_is_moved():
+    from types import SimpleNamespace as N
+    stage, web = FakeStage(), {7: Bounds(20, 200, 900, 600), 8: Bounds(500, 0, 300, 200)}
+    stage.boxes = lambda pid: web
+    page = N(browser=N(_proc=N(pid=1), set={}), run=N(depth=0, background=False), cmd=lambda *a, **k: {"result": {"value": [20, 200, 900, 600, 900, 480, 2, 1]}})
+    Web(stage)(page)
+    stage.outline()
+    assert stage._shown == (20, 200, 900, 600)
+    web[7] = Bounds(35, 5, 900, 700)                 # between two steps the person puts it higher up
+    stage.outline()
+    assert stage._shown == (35, 5, 900, 700)
+    del web[7]                                       # and away
+    stage.outline()
+    assert stage._shown is None
+
+
 def test_a_job_through_the_bubble(make, tmp_path):
     def slow(x):
         return lambda turns: (time.sleep(0.4), x)[1]

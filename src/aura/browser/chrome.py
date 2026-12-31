@@ -70,6 +70,8 @@ class Browser:
         self._cdp: CDP | None = None
         self._proc: subprocess.Popen | None = None
         self.pages: dict[str, list[Page]] = {}       # run id -> its tabs, the current one last
+        self.crashes: dict[tuple[str, str], int] = {}     # how often a page of each site crashed in one job
+        self.rough: dict[str, int] = {}              # and in all of them, which says how much Aura leaves off there
 
     # -- starting and stopping ---------------------------------------------------------
 
@@ -194,7 +196,11 @@ class Browser:
             for tabs in list(self.pages.values()):
                 for t in tabs:
                     if t.target == p["targetId"]:
-                        t.gone = True
+                        if method == "Target.targetCrashed":      # its tab is still there and can be loaded again, by Aura or by the person
+                            t.crash()
+                            t.run.trace.add("crash", count=t.crashes, status=str(p.get("status", "")), code=p.get("errorCode"), off=t.had)
+                        else:
+                            t.gone = True
         elif session:
             for tabs in list(self.pages.values()):
                 for t in tabs:
@@ -202,16 +208,34 @@ class Browser:
                         t.event(method, p)
 
 
+#: What Aura leaves off on a site after its first and its second crash, in case one of these is the cause. The settings can leave them off everywhere: browser.off.
+GENTLER = ({"hear", "focus"}, {"hear", "focus", "network", "runtime"})
+CRASHES = 3                                          # after so many in one job Aura lets go of the tab
+
+
+def too_many(run: "Run", site: str, n: int) -> str:
+    hands = run.aura.desktop is not None and not run.depth and not run.background and not run.aura.browser.set.get("headless")
+    return (f"Pages of {site} have crashed {n} times in Aura's browser, so the browser tools let go of this tab and won't open that site again in this job. What wasn't saved is gone. " +
+            ("The page may hold when it is worked from outside: use desktop_look on the browser's window and desktop_click and desktop_type there, and check what arrived before you send anything again. If it crashes there too, "
+             if hands else "") + "tell the person what is done and what isn't, and use hand_over so they do this part in their own browser.")
+
+
 class Page:
     def __init__(self, browser: Browser, target: str, run: "Run") -> None:
         self.browser, self.target, self.run = browser, target, run
         self.born = time.monotonic()
         self.gone = False
+        self.crashed = False                         # Chrome's "Aw, Snap": the tab is there, its page isn't
+        self.back = False                            # it was loaded again after that, and the model doesn't know yet
+        self.posted = False                          # this page is the answer to a form that was sent
+        self.left = False                            # it crashed too often, so Aura let go of the tab
+        self.had: list[str] = []                     # what was left off when it crashed
         self.fresh = False                           # opened by a link and not looked at yet
         self.news: list[str] = []                    # things that happened since the model last looked
         self.dialog: dict[str, Any] | None = None    # an alert/confirm/prompt that is open now
         self.lines: list[str] = []                   # the page as the model last saw it
         self.controls: dict[str, str] = {}           # its refs, and what each one is
+        self.moved: dict[str, str] = {}              # a ref that went, and the one the same control has now
         self.title = ""
         self.loaded: float | None = None             # when this page was loaded: a page that is sent again has the same address and another time
         self.url = ""
@@ -227,9 +251,9 @@ class Page:
         assert c is not None
         self.c = c
         self.session = c.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
-        for m, a in (("Page.enable", {}), ("Runtime.enable", {}), ("Network.enable", {}),
-                     ("Emulation.setFocusEmulationEnabled", {"enabled": True})):
-            self.cmd(m, a)
+        self.cmd("Page.enable")
+        self.cmd("Inspector.enable")
+        self._features()
         if browser.set.get("headless"):
             self.cmd("Emulation.setDeviceMetricsOverride", {"width": VIEW[0], "height": VIEW[1], "deviceScaleFactor": 1, "mobile": False})
         down = run.folder / "downloads"
@@ -238,13 +262,88 @@ class Page:
         except CDPError:
             pass
 
+    def _features(self) -> None:
+        for what, m, a in (("runtime", "Runtime.", {}), ("network", "Network.", {})):
+            self.c.call(m + ("disable" if what in self.off else "enable"), a, self.session)
+        self.c.call("Emulation.setFocusEmulationEnabled", {"enabled": "focus" not in self.off}, self.session)
+
     def cmd(self, method: str, params: dict[str, Any] | None = None, timeout: float = 30) -> dict[str, Any]:
-        return self.c.call(method, params, self.session, timeout)
+        got = self.c.call(method, params, self.session, timeout, until=lambda: self.crashed)
+        if self.crashed:                             # nothing answers from a page that isn't there: don't wait for it
+            raise CDPError("the page crashed")
+        return got
+
+    # -- a page that crashes ------------------------------------------------------------------
+
+    @property
+    def site(self) -> str:
+        return (re.match(r"\w+://([^/]*)", self.url) or ["", ""])[1]
+
+    @property
+    def off(self) -> set[str]:
+        """What Aura leaves off on this site."""
+        rough = self.browser.rough.get(self.site, 0)
+        return set(self.browser.set.get("off", [])) | (GENTLER[min(rough, len(GENTLER)) - 1] if rough else set())
+
+    @property
+    def crashes(self) -> int:
+        return self.browser.crashes.get((self.run.root.id, self.site), 0)
+
+    def crash(self) -> None:
+        """Only noted here: this runs where Chrome's messages come in."""
+        if self.crashed or self.left:
+            return
+        self.crashed, self.back, self._world, self.dialog, self.had = True, False, 0, None, sorted(self.off)
+        self.browser.crashes[self.run.root.id, self.site] = self.crashes + 1
+        self.browser.rough[self.site] = self.browser.rough.get(self.site, 0) + 1
+
+    def _loaded_again(self) -> None:
+        if self.crashed:
+            self.crashed, self.back = False, True
+
+    def _was_sent(self) -> bool:
+        """Whether this page is the answer to a form. Asked of Chrome's own history where Aura doesn't hear what goes over the network."""
+        if self.posted or "network" not in self.had:
+            return self.posted
+        try:
+            h = self.c.call("Page.getNavigationHistory", {}, self.session, 5)
+            return h["entries"][h["currentIndex"]].get("transitionType") == "form_submit"
+        except (CDPError, KeyError, IndexError):
+            return True
+
+    def revive(self) -> None:
+        """Load a crashed page again in its own tab, and tell the model. Never a form a second time, and not for ever."""
+        if self.crashed and self._was_sent():
+            raise ToolError("The page crashed. It was the answer to a form that was sent, and loading it again could send that twice, so I left it. "
+                            "Go to the site's own page with browser_open, and see there whether the form arrived before you send anything.")
+        if self.crashed:
+            self.c.call("Page.reload", {}, self.session)
+            if self.crashes >= CRASHES:
+                self.leave()
+            end = time.monotonic() + 20
+            while self.crashed and time.monotonic() < end:
+                time.sleep(0.05)
+            if self.crashed:
+                raise ToolError("The page crashed and couldn't be loaded again. Open it once more with browser_open.")
+        if self.left:
+            raise ToolError(too_many(self.run, self.site, self.crashes))
+        self.back, self.lines = False, []
+        self._features()
+        raise ToolError("The page crashed and was loaded again in the same tab. What was filled in and not saved is gone, and all refs are new. If you had just pressed something, "
+                        f"check whether it arrived before you press it again. This is the page now:\n{self.look()}")
+
+    def leave(self) -> None:
+        """Let go of a page that keeps crashing. It may hold when nothing but the person's kind of input reaches it."""
+        self.left, self.crashed, self.back = True, False, False
+        try:
+            self.browser.cdp.call("Target.detachFromTarget", {"sessionId": self.session}, timeout=5)
+        except CDPError:
+            pass
 
     def input(self, method: str, params: dict[str, Any]) -> None:
-        if not self.dialog and not self.gone:
+        if not self.dialog and not self.gone and not self.crashed:
             try:
-                self.c.call(method, params, self.session, 30, until=lambda: self.dialog or self.gone)
+                self.c.call(method, params, self.session, 30, until=lambda: self.dialog or self.gone or self.crashed)
             except CDPError:
                 if not self.gone:                    # a click can close its own tab
                     raise
@@ -270,12 +369,17 @@ class Page:
             self.dialog = None
         elif method == "Runtime.executionContextsCleared":
             self._world = 0
+        elif method == "Inspector.targetCrashed":
+            self.crash()
+        elif method == "Inspector.targetReloadedAfterCrash":
+            self._loaded_again()
         if method in ("Page.frameRequestedNavigation", "Page.frameScheduledNavigation") and p["frameId"] == self.target and p.get("disposition", "currentTab") == "currentTab":
             self._leaving = time.monotonic()         # said before anything is fetched, which can take a while on a busy computer
         elif method in ("Page.frameStoppedLoading", "Page.navigatedWithinDocument") and p["frameId"] == self.target or method == "Page.frameNavigated" and p["frame"]["id"] == self.target:
             self._leaving = 0.0
-        if method == "Network.requestWillBeSent" and p.get("type") == "Document" and p.get("frameId") == self.target and p["request"]["method"] == "POST":
-            self.sent = True
+        if method == "Network.requestWillBeSent" and p.get("type") == "Document" and p.get("frameId") == self.target:
+            self.posted = p["request"]["method"] == "POST"
+            self.sent = self.sent or self.posted
         if method == "Network.requestWillBeSent" and p.get("type") in ("Document", "XHR", "Fetch", "Script"):
             self._loading[p["requestId"]] = time.monotonic()
         elif method in ("Network.loadingFinished", "Network.loadingFailed"):
@@ -294,12 +398,14 @@ class Page:
 
     def js(self, fn: str, *args: Any, raw: bool = False) -> Any:
         """Call one of page.js's functions. Tries again when the page changed under it."""
+        if self.crashed or self.back or self.left:
+            self.revive()
         if self.dialog:
             raise ToolError(f'the page is waiting for an answer to: "{clip(self.dialog["message"], 300)}". Use browser_dialog')
         for attempt in range(4):
             try:
                 world = self._ready()
-                r = self.cmd("Runtime.evaluate", {"expression": f"__aura.{fn}({', '.join(json.dumps(a) for a in args)})", "contextId": world,
+                r = self.cmd("Runtime.evaluate", {"expression": f"__aura.{fn}({', '.join(json.dumps(self.moved.get(a, a) if k == 0 and isinstance(a, str) else a) for k, a in enumerate(args))})", "contextId": world,
                                                   "returnByValue": not raw})
                 if "exceptionDetails" in r:
                     e = r["exceptionDetails"]
@@ -311,6 +417,8 @@ class Page:
                     raise ToolError(f"the page couldn't do that: {clip(text, 300)}")
                 return r["result"] if raw else r["result"].get("value")
             except CDPError as e:
+                if self.crashed:
+                    self.revive()
                 if attempt == 3 or "closed" in str(e) and "navigated" not in str(e):
                     raise ToolError(f"the browser stopped answering: {e}") from None
                 self._world = 0
@@ -409,13 +517,27 @@ class Page:
 
     def about(self, ref: str) -> dict[str, Any]:
         a = self.js("about", ref)
+        if a is None and (new := self._moved(ref)):
+            self.moved[ref] = new
+            a = self.js("about", ref)
         if a is None:
             raise self._stale(ref)
         return a
 
+    def _moved(self, ref: str) -> str:
+        """The same control under a new ref, where the page drew itself again: just one like it, on the same page. The gate judges it anew."""
+        refs = self.run.refs
+        if "stale-refs" in self.run.without or ref not in refs.alone or refs.where.get(ref) != self.title:
+            return ""
+        self.settle(3)
+        self._view(14_000)
+        same = [k for k, v in self.controls.items() if v == refs.seen[ref]]
+        return same[0] if len(same) == 1 and refs.where[ref] == self.title else ""
+
     def _view(self, size: int) -> dict[str, Any]:
         refs = self.run.refs
-        self._hear()
+        if "hear" not in self.off:
+            self._hear()
         v = self.js("view", size, refs.next)
         refs.next = max(refs.next, v.get("next") or 1)
         self.controls = {}
@@ -425,6 +547,8 @@ class Page:
         self.title, self.loaded = v["title"] or v["url"], v.get("born")
         for ref in self.controls:
             refs.where[ref] = self.title
+        kinds = list(self.controls.values())
+        refs.alone |= {k for k, x in self.controls.items() if kinds.count(x) == 1 and '"' in x and '""' not in x}
         return v
 
     def _hear(self) -> None:
@@ -486,14 +610,18 @@ class Page:
     def goto(self, url: str) -> None:
         self.dialog = None
         self._world = 0
+        old_off = self.off
+        was, self.crashed, self.back, self.posted = self.crashed, False, False, False        # a crashed tab gets a page of its own again
         doc = lambda: self.cmd("Page.getFrameTree")["frameTree"]["frame"]["loaderId"]               # noqa: E731
         try:
-            old = doc()
+            old = "" if was else doc()               # a page that crashed can't say
             r = self.cmd("Page.navigate", {"url": url}, timeout=45)
             end = time.monotonic() + 10              # the answer can come just before the new page takes the old one's place
             while r.get("loaderId") and not r.get("errorText") and not self.dialog and doc() == old and time.monotonic() < end:
                 time.sleep(0.02)
             self._world = 0
+            if was or self.off != old_off:
+                self._features()
         except CDPError as e:
             raise ToolError(f"couldn't open {url}: {e}") from None
         if r.get("errorText") and "ERR_ABORTED" not in r["errorText"]:
@@ -521,6 +649,8 @@ class Page:
             time.sleep(0.2)                          # something may still be moving out of the way
         if "x" not in s:
             raise ToolError(f"{ref} can't be clicked: {s['why']}")
+        if "focus" in self.off and not self.run.depth and not self.run.background:
+            self.cmd("Page.bringToFront")            # it isn't told that it has the keyboard, so it has to have it
         if self.browser.show:
             self.browser.show(self, s["x"], s["y"])
         self._mouse("mouseMoved", s["x"], s["y"])

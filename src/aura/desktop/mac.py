@@ -209,6 +209,12 @@ class Mac(System):
     def press(self, mods: list[str], key: str) -> None:
         self.ax.press(mods, key)
 
+    def held(self) -> list[str]:
+        return self.ax.held()
+
+    def let_go(self, mods: list[str]) -> None:
+        self.ax.let_go(mods)
+
     def grab(self, area: Bounds | None) -> tuple["Image", Bounds]:
         from PIL import Image
         area = area or self.ax.screen()
@@ -414,6 +420,7 @@ class AXBackend:
 
     def _mouse(self, kind: int, x: float, y: float, button: int = 0, n: int = 1) -> None:
         e = self.Q.CGEventCreateMouseEvent(None, kind, (x, y), button)
+        self.Q.CGEventSetFlags(e, 0)                 # a plain click, whatever was held a moment ago
         self.Q.CGEventSetIntegerValueField(e, self.Q.kCGMouseEventClickState, n)
         self.Q.CGEventPost(self.Q.kCGHIDEventTap, e)
 
@@ -466,19 +473,36 @@ class AXBackend:
         code = CODES.get(key, LETTERS.get(key))
         if code is None:
             return self.type(key)
-        held = {"cmd": (55, Q.kCGEventFlagMaskCommand), "ctrl": (59, Q.kCGEventFlagMaskControl), "alt": (58, Q.kCGEventFlagMaskAlternate), "shift": (56, Q.kCGEventFlagMaskShift)}
+        held = self._mods()
         flags = 0
 
         def send(code: int, down: bool) -> None:
             e = Q.CGEventCreateKeyboardEvent(None, code, down)
             Q.CGEventSetFlags(e, flags)
             Q.CGEventPost(Q.kCGHIDEventTap, e)
-        for m in mods:                               # held down and let go like a person does: otherwise macOS takes Cmd for still held, and the next letters for shortcuts
-            flags |= held[m][1]
-            send(held[m][0], True)
-        for down in (True, False):
-            send(code, down)
-            time.sleep(0.02)
-        for m in reversed(mods):
-            flags &= ~held[m][1]
-            send(held[m][0], False)
+        try:
+            for m in mods:                           # held down and let go like a person does: otherwise macOS takes Cmd for still held, and the next letters for shortcuts
+                flags |= held[m][1]
+                send(held[m][0], True)
+            for down in (True, False):
+                send(code, down)
+                time.sleep(0.02)
+        finally:                                     # whatever happens, none of them stays down
+            for m in reversed(mods):
+                flags &= ~held[m][1]
+                send(held[m][0], False)
+
+    def _mods(self) -> dict[str, tuple[int, int]]:
+        Q = self.Q
+        return {"cmd": (55, Q.kCGEventFlagMaskCommand), "ctrl": (59, Q.kCGEventFlagMaskControl), "alt": (58, Q.kCGEventFlagMaskAlternate), "shift": (56, Q.kCGEventFlagMaskShift)}
+
+    def held(self) -> list[str]:
+        now = self.Q.CGEventSourceFlagsState(self.Q.kCGEventSourceStateHIDSystemState)
+        return [m for m, (_, flag) in self._mods().items() if now & flag]
+
+    def let_go(self, mods: list[str]) -> None:
+        for m in mods:
+            for code in (self._mods()[m][0], {"cmd": 54, "ctrl": 62, "alt": 61, "shift": 60}[m]):      # the left one and the right one
+                e = self.Q.CGEventCreateKeyboardEvent(None, code, False)
+                self.Q.CGEventSetFlags(e, 0)
+                self.Q.CGEventPost(self.Q.kCGHIDEventTap, e)

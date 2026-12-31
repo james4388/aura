@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -104,6 +105,19 @@ def fix_args(tool: Tool, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
     if missing:
         return args, f"{tool.name} also needs: {', '.join(missing)}"
     return out, ""
+
+
+def gist(text: str, limit: int = 140) -> str:
+    """What a report comes to, for one line in a list: its first plain sentence, without headings, tables and marks."""
+    text = re.sub(r"```.*?(```|$)", "\n", text, flags=re.S)
+    lines = [x.strip() for x in text.splitlines()]
+    plain = [x for x in lines if x and not re.match(r"(#|\||[-=*_]{3,}$|\|?[\s:|-]+$)", x) and not re.fullmatch(r"\*\*[^*]+\*\*:?", x)]
+    said = " ".join(plain) or " ".join(x.strip("#|*- ") for x in lines if x.strip("#|*-_ :"))
+    said = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", said)
+    said = " ".join(re.sub(r"[*`]+|(?:(?<=\s)|^)(?:[-•>]|\d+[.)])\s", " ", said).split())
+    first = re.match(r".{12,}?[.!?](?=\s|$)", said)
+    out = first[0] if first else said
+    return out if len(out) <= limit else out[: limit - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
 
 
 def clip(text: str, limit: int = 12_000, *, saved: str = "") -> str:

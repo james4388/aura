@@ -259,6 +259,12 @@ class Windows(System):
     def press(self, mods: list[str], key: str) -> None:
         self.input.press(mods, key)
 
+    def held(self) -> list[str]:
+        return self.input.held()
+
+    def let_go(self, mods: list[str]) -> None:
+        self.input.let_go(mods)
+
     def grab(self, area: Bounds | None) -> tuple["Image", Bounds]:
         from PIL import ImageGrab
         g = ctypes.windll.user32.GetSystemMetrics
@@ -622,6 +628,12 @@ class Input:
         vk = VK.get(key) or self.u.VkKeyScanW(ord(key)) & 0xFF
         codes = [VK[m] for m in mods] + [vk]
         self._keys([(c, 0, 0) for c in codes] + [(c, 0, 2) for c in reversed(codes)])
+
+    def held(self) -> list[str]:
+        return [m for m in ("ctrl", "shift", "alt", "cmd") if self.u.GetAsyncKeyState(VK[m]) & 0x8000 or m == "cmd" and self.u.GetAsyncKeyState(0x5C) & 0x8000]
+
+    def let_go(self, mods: list[str]) -> None:
+        self._keys([(vk, 0, 2) for m in mods for vk in {"ctrl": (0xA2, 0xA3), "shift": (0xA0, 0xA1), "alt": (0xA4, 0xA5), "cmd": (0x5B, 0x5C)}[m]])
 
     def focus(self, hwnd: int) -> None:
         if self.u.IsIconic(hwnd):
