@@ -97,6 +97,21 @@ Models that can use tools, by the memory they take (from Ollama's own pages, Dec
 
 The context needs memory on top of that. None of them has been tried with Aura yet.
 
+### A paid model
+
+In the app, Settings has one form for all of them: a type, an address where it isn't the usual one, and the key. The key goes to the Mac's Keychain or Windows' Credential Manager.
+
+Claude also works through Azure (Microsoft Foundry). Pick Anthropic, paste the address of your resource (`https://YOUR-RESOURCE.services.ai.azure.com/anthropic`; the longer one that ends in `/v1/messages` is fine too) and its key, and type the name you gave your deployment. Azure doesn't say which models are there, so Aura can't list them. Where that name doesn't hold the model's own name, Aura asks what it costs, because the spending limit needs it. When Claude declines a step for safety, Anthropic can have another of its models answer that step; Azure can't do that yet, so there the job stops and says so.
+
+To see how a paid model does on the practice jobs, name it. It is added to your settings, and the model that does your everyday work stays what it is:
+
+```bash
+aura lab bench gpt-6.2-sol
+aura lab bench my-deployment --at https://YOUR-RESOURCE.services.ai.azure.com/anthropic
+```
+
+The tools go first, for free. Then it says what the model is likely to cost, asks, and stops by itself before $3, or what you give with `--limit`.
+
 **Skills** are folders with a `SKILL.md`, in the open format other agents use too. Aura looks in `~/.aura/skills`, in `skills` in the workspace, and in `skill_folders`.
 
 **More than one model.** `aura use` lists them, `aura use 26b` makes one do the work from now on, and `aura run --model 26b "..."` uses one for a single job. A part of the name is enough.

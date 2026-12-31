@@ -34,7 +34,8 @@ TYPES: dict[str, dict[str, Any]] = {
 #: Where a price depends on how much is sent or was about to go up, this is the higher one that Aura can meet.
 PRICES: dict[str, tuple[float, float, float]] = {
     "claude-fable-5-2": (8, .2, 40), "claude-opus-5-6": (4, .2, 20), "claude-opus-5-5": (4, .2, 20), "claude-sonnet-5-6": (2, .1, 10), "claude-sonnet-5-5": (2, .1, 10), "claude-haiku-5-5": (.5, .5, 2.5),
-    "gpt-6.3-astra": (8, .4, 40), "gpt-6.2-sol": (2, .1, 10), "gpt-6.1-sol": (2, .1, 10), "gpt-6.1-terra": (1, .05, 5), "gpt-6-luna": (.1, .01, .5),
+    "gpt-6.3-astra": (8, .4, 40), "gpt-6.2-sol": (2, .1, 10), "gpt-6.1-sol": (2, .1, 10), "gpt-6.1-terra": (1, .05, 5), "gpt-6-luna": (.1, .01, .5), "gpt-5.6-luna": (.2, .02, 1.2), "gpt-5.5": (5, .5, 30),
+    "deepseek-v4-pro": (1.32, .044, 3.96),
     "gemini-4-argon": (4, .2, 20), "gemini-3.8-flash": (1.5, .15, 7.5), "gemini-3.6-flash": (1.5, .15, 7.5), "gemini-3.5-flash-lite": (.3, .03, 2.5), "gemini-3.1-pro-preview": (4, .4, 18),
 }
 #: The most a paid model is given to read at once. They can hold more, but every step then costs more, and some charge double from about here.
@@ -42,9 +43,16 @@ ENOUGH = 250_000
 _NOT_FOR_WORK = re.compile(r"embed|tts|audio|image|imagen|veo|whisper|realtime|live|moderation|transcri|translat|speech|video|sora|dall|aqa|robotics|computer-use|instruct|babbage|davinci")
 
 
-def price_of(model: str) -> tuple[float, float, float] | None:
-    name = re.sub(r"-20\d{2}-?\d{2}-?\d{2}$", "", model.split("/")[-1])
+def price_of(model: str, base_url: str = "") -> tuple[float, float, float] | None:
+    name = re.sub(r"-20\d{2}-?\d{2}-?\d{2}$", "", model.split("/")[-1].lower())
+    if azure(base_url):                              # Claude costs the same there, under any name the person gave it. What Azure takes for others isn't known here.
+        return next((PRICES[k] for k in sorted(PRICES, key=len, reverse=True) if k.startswith("claude-") and k in name), None)
     return PRICES.get(name)
+
+
+def azure(url: str) -> bool:
+    """Whether this is a resource in Microsoft Foundry, where Claude can be had through Azure."""
+    return (urlsplit(url).hostname or "").endswith(".services.ai.azure.com")
 
 
 def unsafe(url: str) -> bool:
@@ -61,7 +69,10 @@ def tidy(type_: str, url: str) -> str:
         raise ModelError("that isn't an address: it should look like http://10.0.0.5:11434", "bad_request")
     if type_ == "ollama":
         return local.address(url) + "/v1"
-    if type_ == "compatible" and not urlsplit(url).path:
+    if type_ == "anthropic":                         # people paste the whole address of a request
+        return f"https://{urlsplit(url).netloc}/anthropic" if azure(url) else re.sub(r"(/v1)?(/messages?)?$", "", url)
+    url = re.sub(r"/(responses|chat/completions|models)$", "", url)
+    if type_ in ("compatible", "openai") and not urlsplit(url).path:
         return url + "/v1"
     return url
 
@@ -99,6 +110,10 @@ def look(type_: str, url: str, key: str = "") -> dict[str, Any]:
             if type_ == "ollama" or e.kind == "network":
                 raise
             return {"base_url": base, "listed": False, "models": []}
+    if type_ == "anthropic" and azure(base):
+        if not key:
+            raise ModelError("Azure needs its own key: it's in the Foundry portal, next to your deployment", "auth")
+        return {"base_url": base, "listed": False, "models": [], "say": "Azure doesn’t say which models you have there. Type the name of your deployment, like claude-sonnet-5-6"}
     if type_ == "anthropic":
         return {"base_url": base, "listed": True, "models": _claude(base, key)}
     if type_ == "gemini":
@@ -148,6 +163,41 @@ def paid(type_: str, base_url: str) -> bool:
     return type_ in ("openai", "anthropic", "gemini") or not near(base_url)
 
 
+def title_of(type_: str, base_url: str) -> str:
+    return "Azure" if azure(base_url) else str(TYPES[type_]["title"])
+
+
+_MAKERS = {"gpt-": "openai", "claude-": "anthropic", "gemini-": "gemini"}
+_KEYS = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "gemini": "GEMINI_API_KEY"}
+
+
+def by_name(cfg: Config, model: str, url: str = "") -> tuple[str, dict[str, Any]]:
+    """A paid model from its bare name, for a command: its name in the settings and what goes there. ``url`` where it isn't at its maker's own address."""
+    host = urlsplit(url if "://" in url or not url else "https://" + url).hostname or ""
+    if not url:
+        type_ = next((t for start, t in _MAKERS.items() if model.startswith(start)), "")
+        if not type_:
+            raise ModelError(f"there is no model named {model!r} in your settings, and its name doesn't say who makes it. Add it in Aura's Settings, or give its address with --at", "not_found")
+    else:
+        type_ = next((t for t in _KEYS if host == urlsplit(TYPES[t]["url"]).hostname), "anthropic" if azure("https://" + host) and "/openai" not in url else "compatible")
+    base = tidy(type_, url)
+    if unsafe(base):
+        raise ModelError(f"{urlsplit(base).netloc} has no lock (https), so anyone on the way could read your key", "unsafe")
+    var = next((d["key_env"] for d in cfg.models.values() if d.get("key_env") and _base(d) == base), "")
+    if not var:
+        label = title_of(type_, base) if type_ != "compatible" else host
+        var = _KEYS[type_] if type_ in _KEYS and base == TYPES[type_]["url"] else f"AURA_KEY_{slug(label)}"
+        if any(d.get("key_env") == var for d in cfg.models.values()):          # kept for another address, and never sent to this one
+            var = f"AURA_KEY_{slug(host)}"
+    d = settings(type_, base, {"name": model}, title_of(type_, base) if type_ != "compatible" else host, var)
+    return name_for(cfg, d), d
+
+
+def _base(d: dict[str, Any]) -> str:
+    """The address a model in the settings is at."""
+    return str(d.get("base_url") or TYPES.get(d.get("type") or {"claude": "anthropic"}.get(d.get("kind", ""), d.get("kind", "")), {}).get("url", ""))
+
+
 def slug(text: str) -> str:
     return re.sub(r"[^A-Z0-9]+", "_", text.upper()).strip("_")[:40] or "MODEL"
 
@@ -167,7 +217,9 @@ def settings(type_: str, base_url: str, m: dict[str, Any], label: str, key_env: 
     else:
         d = {"kind": TYPES[type_]["kind"], "model": m["name"], "context": min(int(m.get("max_context") or 64_000), ENOUGH if paid(type_, base_url) else 128_000), "vision": bool(m.get("vision"))}
         if type_ in ("openai", "anthropic"):
-            d["context"] = min(int(m.get("max_context") or ENOUGH), ENOUGH)
+            d["context"], d["vision"] = min(int(m.get("max_context") or ENOUGH), ENOUGH), m.get("vision") is not False
+        if type_ == "anthropic" and azure(base_url):
+            d["azure"] = True
         if base_url != TYPES[type_]["url"] or TYPES[type_]["kind"] == "chat":
             d["base_url"] = base_url
         if TYPES[type_]["kind"] == "chat" and m.get("tools") is False:
@@ -178,7 +230,7 @@ def settings(type_: str, base_url: str, m: dict[str, Any], label: str, key_env: 
     if key_env:
         d["key_env"] = key_env
     if paid(type_, base_url):
-        p = price or m.get("price") or price_of(m["name"])
+        p = price or m.get("price") or price_of(m["name"], base_url)
         if p:
             d["price_in"], d["price_out"] = float(p[0]), float(p[-1])
             if len(p) == 3 and p[1] is not None:
@@ -219,7 +271,7 @@ def _kept(home: Path, type_: str, base: str, label: str) -> str:
 
 def save(home: Path, type_: str, url: str, m: dict[str, Any], key: str = "", label: str = "", *, price: list[float] | None = None, main: bool = True, folder: Path | None = None) -> dict[str, Any]:
     """Try a model of your own, then put it in the settings, and its key where keys are kept. Says how it went."""
-    cfg, base, label = Config.load(home), tidy(type_, url), " ".join(label.split())[:40] or TYPES[type_]["title"]
+    cfg, base, label = Config.load(home), tidy(type_, url), " ".join(label.split())[:40] or title_of(type_, tidy(type_, url))
     var = ""
     if key:
         var = f"AURA_KEY_{slug(label)}"
@@ -231,6 +283,8 @@ def save(home: Path, type_: str, url: str, m: dict[str, Any], key: str = "", lab
         var = next((d["key_env"] for d in cfg.models.values() if d.get("key_env") and (d.get("base_url") or TYPES[type_]["url"]) == base), "")
     d = settings(type_, base, m, label, var, price)
     took = None
+    if d.get("azure"):
+        build_model("trial", d).check()
     if not paid(type_, base):
         took = warm(build_model("trial", d))
         if took is None and d.get("tools", "native") == "native":
@@ -276,4 +330,4 @@ def together(cfg: Config, names: list[str]) -> dict[str, Any]:
     return {"fit": not out, "out": out}
 
 
-__all__ = ["PRICES", "TYPES", "connect", "look", "name_for", "paid", "price_of", "save", "settings", "tidy", "together", "unsafe", "warm"]
+__all__ = ["PRICES", "TYPES", "azure", "by_name", "connect", "look", "name_for", "paid", "price_of", "save", "settings", "tidy", "together", "unsafe", "warm"]

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 from ..learn.lessons import Knowledge
 from ..measure import code, describe, machine
 from ..models import Turn, rough_tokens
-from .jobs import Job
+from .jobs import ONLY_NAMED, Job
 from .stats import interval
 
 if TYPE_CHECKING:
@@ -29,6 +29,11 @@ AT_LEAST = 3            # tries with the tools alone before a job is trusted
 
 def seeds(n: int) -> list[int]:
     return [FIRST_SEED + k for k in range(n)]
+
+
+def times(job: Job | str, repeats: int) -> int:
+    """How often a job is done. One try says too little about a sentence that can be read two ways."""
+    return max(repeats, 3) if repeats and (job if isinstance(job, str) else job.name).split("/")[0] in ONLY_NAMED else repeats
 
 
 class Notes:
@@ -99,11 +104,12 @@ def cost(lab: "Lab", model: Any, stage1: dict[str, list["Result"]], repeats: int
         d = rs[0].data
         calls, top, read = d["model_calls"], d["peak_context"] * 1.4, d["input"] * 1.4          # newer tokenizers count more than 4 letters each
         look = 1.5 * (read / max(calls, 1)) + 2000                    # the second look reads the record of what was done, and sends some work back
-        lo += (look * pin + 200 * pout) / 1e6
-        hi += (2 * look * pin * 1.25 + 2 * 800 * pout) / 1e6
-        lo += (top * pin * 1.25 + max(read - top, 0) * cheap + calls * 250 * pout) / 1e6
-        hi += (2.5 * top * pin * 1.25 + 4 * read * cheap + 3 * calls * 800 * pout) / 1e6
-    return lo * repeats, hi * repeats
+        n = times(rs[0].job, repeats)
+        lo += n * (look * pin + 200 * pout) / 1e6
+        hi += n * (2 * look * pin * 1.25 + 2 * 800 * pout) / 1e6
+        lo += n * (top * pin * 1.25 + max(read - top, 0) * cheap + calls * 250 * pout) / 1e6
+        hi += n * (2.5 * top * pin * 1.25 + 4 * read * cheap + 3 * calls * 800 * pout) / 1e6
+    return lo, hi
 
 
 def minutes(lab: "Lab", todo: list[tuple[Job, int]]) -> str:
@@ -126,7 +132,8 @@ def minutes(lab: "Lab", todo: list[tuple[Job, int]]) -> str:
 def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "", side: str = "bench") -> list["Result"]:
     """Stage 2. The same jobs and seeds with the model, nothing learned in play."""
     trial, done = trial or f"bench@{int(time.time())}", lab.restore(trial, jobs)
-    todo = [(j, s) for s in seeds(repeats) for j in jobs]
+    most = max((times(j, repeats) for j in jobs), default=0)
+    todo = [(j, s) for s in seeds(most) for j in jobs if s in seeds(times(j, repeats))]
     out = [r for j, s in todo if (r := done.get((j.name, s, side))) is not None]
     of, had = len(todo), len(out)
     todo = [(j, s) for j, s in todo if (j.name, s, side) not in done]

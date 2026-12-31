@@ -14,7 +14,7 @@ import csv
 import json
 import random
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Callable
@@ -640,6 +640,11 @@ def guests(w: World, split: str) -> Task:
                 lambda: _want(len(by(s.state["saved"])) == len(set(by(s.state["saved"]))), "someone is on the list twice"))
 
 
+def guests_old(w: World, split: str) -> Task:
+    """The guest list as it was first asked for. "Put everyone who comes on the guest list" can also be read as "look up everyone who is on it", and it shows which way a model takes it."""
+    return replace(guests(w, split), goal="Put everyone from guests.csv who comes on the guest list at http://guests.test, each with their town and meal.")
+
+
 def closing(w: World, split: str) -> Task:
     """Many tickets to close, each on a page of its own, among others that have to stay open."""
     rng, topics = w.rng, ["printer", "door", "heating", "phone"]
@@ -892,15 +897,17 @@ def _wrap(text: str, wide: int = 95) -> list[str]:
     return [x for p in text.split("\n\n") for x in [*textwrap.wrap(p, wide), ""]]
 
 
+#: Not part of any trial, and not of "all" either: only done when named.
+ONLY_NAMED = {"guests-old"}
 #: Room for the tools, the instructions and about half of what these have to read.
 TIGHT = 16_000
 
 
 def apart() -> dict[str, list[Job]]:
-    """For each change in prompts.CHANGES, the jobs to try it on."""
+    """For each change in prompts.CHANGES, the jobs to try it on. Under no name: jobs that are only done when asked for."""
     fams = {"look-around": [boxes, visits, rota, plain_sum], "stale-refs": [archive, gate_codes], "follow-leads": [last_bus, parcel, shelf],
             "fill-forms": [card, ferry], "same-answer": [permit, copies, bell], "keep-room": [letters, orders],
             "open-files": [manual, takings, minutes, contract, *([receipt] if ocr.here() else [])], "write-steps": [guests, closing], "helpers": [shops], "look-back": [paint, lease], "make-office": [letters_out, orders_total],
-            "deep-plan": [roster, renames, takings, parcel, permit]}
-    kind = dict.fromkeys((archive, gate_codes, last_bus, parcel, shelf, card, ferry, permit, copies, bell, guests, closing), "browser")
+            "deep-plan": [roster, renames, takings, parcel, permit], "": [guests_old]}
+    kind = dict.fromkeys((archive, gate_codes, last_bus, parcel, shelf, card, ferry, permit, copies, bell, guests, guests_old, closing), "browser")
     return {change: [Job(fn.__name__.replace("_", "-"), APART, kind.get(fn, "files"), fn, about=(fn.__doc__ or "").strip(), rev=REVS.get(fn.__name__.replace("_", "-"), 1), room=TIGHT if change == "keep-room" else 0) for fn in fns] for change, fns in fams.items()}

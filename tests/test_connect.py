@@ -9,9 +9,9 @@ import threading
 import pytest
 
 from aura import connect as c
-from aura import keys
-from aura.config import Config, remove_model, set_role, set_top
-from aura.models import ModelError
+from aura import cli, keys
+from aura.config import Config, build_model, remove_model, set_role, set_top
+from aura.models import ModelError, ResponsesModel, Turn
 
 KEY = "sk-made-up-key-123456"
 
@@ -191,3 +191,74 @@ def test_a_mac_that_keeps_aura_off_the_network_is_named(monkeypatch):
     assert "Local Network" in openai.nothing("http://10.0.0.5:11434", no_way, "Is it on?")
     assert openai.nothing("http://10.0.0.5:11434", OSError("Connection refused"), "Is it on?").endswith("Is it on?")
     assert "Local Network" not in openai.nothing("http://127.0.0.1:11434", no_way, "Is it on?")
+
+
+def test_claude_through_azure(home, server, monkeypatch):
+    """Azure can't list models and takes only its own key. The key and the deployment's name are tried by counting the words of a greeting, which is free."""
+    real = "https://my-place.services.ai.azure.com"
+    for typed in ("", "/anthropic", "/anthropic/v1/messages", "/anthropic/v1/message/", "/anthropic/v1"):
+        assert c.tidy("anthropic", real + typed) == real + "/anthropic" and c.azure(real + typed)
+    assert c.tidy("anthropic", "my-place.services.ai.azure.com/anthropic/v1/message") == real + "/anthropic"
+    assert c.tidy("anthropic", "https://api.anthropic.com/v1/messages") == "https://api.anthropic.com" and not c.azure("https://services.ai.azure.com.example.com/anthropic")
+    assert c.price_of("team-claude-sonnet-5-6-eu", real) == c.PRICES["claude-sonnet-5-6"] and c.price_of("team", real) is None and c.price_of("DeepSeek-V4-Pro", real) is None and c.price_of("DeepSeek-V4-Pro")
+
+    monkeypatch.setattr(c, "azure", lambda url: "127.0.0.1" in url)
+    monkeypatch.setattr(c, "tidy", lambda t, url: server.url + "/anthropic")
+    for v in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"):
+        monkeypatch.setenv(v, "not-for-azure")
+    with pytest.raises(ModelError, match="needs its own key"):
+        c.connect(home, "anthropic", server.url)
+    got = c.connect(home, "anthropic", server.url, KEY)
+    assert not got["listed"] and "deployment" in got["say"] and not server.seen
+    server.pages["/anthropic/v1/messages/count_tokens"] = lambda h, b: 401 if KEY not in h.values() else {"input_tokens": 8} if b["model"] == "sonnet" else 404
+    with pytest.raises(ModelError, match="Azure refused"):
+        c.save(home, "anthropic", server.url, {"name": "sonnet"}, key="sk-wrong-key-000")
+    with pytest.raises(ModelError, match="no deployment called opus"):
+        c.save(home, "anthropic", server.url, {"name": "opus"}, key=KEY)
+    assert not (home / "config.toml").exists()
+    r = c.save(home, "anthropic", server.url, {"name": "sonnet"}, key=KEY, price=[2, 10])
+    d = Config.load(home).models[r["name"]]
+    assert d["azure"] and d["vision"] and d["label"] == "Azure" and d["key_env"] == "AURA_KEY_AZURE" and d["base_url"] == server.url + "/anthropic"
+    assert all("not-for-azure" not in " ".join(h.values()) for _, h, _ in server.seen)
+
+    server.pages["/anthropic/v1/messages"] = 404
+    with pytest.raises(ModelError, match="no deployment"):
+        build_model("sonnet", d).complete("s", [Turn("user", "hi")], [])
+    path, h, body = server.seen[-1]
+    assert body["model"] == "sonnet" and "fallbacks" not in body and KEY in h.values()
+    monkeypatch.setattr(keys, "find", lambda var, home: "")
+    with pytest.raises(ModelError, match="needs a key"):       # never Anthropic's own key or sign-in instead
+        build_model("sonnet", d)
+
+
+def test_a_paid_model_by_its_bare_name_leaves_the_everyday_one_alone(home, server, monkeypatch, capsys):
+    monkeypatch.setitem(c.TYPES["openai"], "url", server.url + "/v1")
+    monkeypatch.setitem(ResponsesModel.__init__.__kwdefaults__, "base_url", server.url + "/v1")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    home.mkdir()
+    (home / "config.toml").write_text('[roles]\nmain = "gem"\n\n[models.gem]\nkind = "chat"\nmodel = "gem"\nbase_url = "http://10.0.0.5:11434/v1"\n', encoding="utf-8")
+    server.pages["/v1/models/gpt-6.2-sol"] = lambda h, b: {"id": "gpt-6.2-sol"} if h.get("Authorization") == f"Bearer {KEY}" else 401
+    typed, asked = ["sk-wrong-key-000", KEY], []
+    monkeypatch.setattr(keys, "ask", lambda what: asked.append(what) or typed.pop(0))
+    monkeypatch.setattr(keys, "find", lambda var, home, box={}: box.get(var, ""))
+    box = keys.find.__defaults__[0]
+    monkeypatch.setattr(keys, "save", lambda var, value, home: box.__setitem__(var, value) or "a box")
+    monkeypatch.setattr(keys, "forget", lambda var, home: box.pop(var, None))
+    assert cli._pick_paid("gpt-6.2-sol") == "gpt-6.2-sol" and asked == ["OpenAI key"] * 2 and "OpenAI refused that key" in capsys.readouterr().out
+    cfg = Config.load(home)
+    d = cfg.models["gpt-6.2-sol"]
+    assert cfg.model_name() == "gem" and (d["kind"], d["price_in"], d["price_out"], d["key_env"], d["vision"]) == ("openai", 2.0, 10.0, "OPENAI_API_KEY", True)
+    assert cli._pick_paid("gpt-6.2-sol") and len(asked) == 2 and all(p == "/v1/models/gpt-6.2-sol" for p, _, _ in server.seen)
+    with pytest.raises(ModelError, match="can't use gpt-6.1-terra"):
+        cli._pick_paid("gpt-6.1-terra")
+    with pytest.raises(ModelError, match="don't know what gpt-99 costs"):
+        cli._pick_paid("gpt-99")
+    with pytest.raises(ModelError, match="who makes it"):
+        cli._pick_paid("something")
+    assert list(Config.load(home).models) == ["gem", "gpt-6.2-sol"]
+
+
+def test_what_openai_newly_keeps_costs_a_quarter_more(server):
+    server.pages["/v1/responses"] = {"status": "completed", "output": [], "usage": {"input_tokens": 1000, "output_tokens": 100, "input_tokens_details": {"cached_tokens": 200, "cache_write_tokens": 600}}}
+    u = ResponsesModel("m", base_url=server.url + "/v1", price=(2.0, 10.0), price_cached=0.1).complete("s", [Turn("user", "hi")], []).usage
+    assert u.written == 600 and abs(u.cost * 1e6 - (200 * 2 + 600 * 2.5 + 200 * .1 + 100 * 10)) < 1e-6

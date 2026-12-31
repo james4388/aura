@@ -11,7 +11,7 @@ from test_browser import chrome_path
 
 from aura.lab import bench, compare
 from aura.lab.blame import admits, blame
-from aura.lab.jobs import built_in
+from aura.lab.jobs import apart, built_in
 from aura.lab.run import Lab
 from aura.lab.standin import StandIn
 from aura.learn.lessons import Knowledge
@@ -552,3 +552,14 @@ def test_a_planner_is_tried_against_one_model_for_all(make):
     assert sides["roster"]["with end"] == sides["roster"]["with n"] and sides["renames"]["without end"] < sides["renames"]["without n"]
     v = a.store.one("SELECT * FROM verdicts WHERE item='deep-plan'")
     assert json.loads(v["data"])["planner"] == "bigger"
+
+
+def test_jobs_named_with_also_come_first_and_the_old_sentence_is_done_three_times(tmp_path, monkeypatch, capsys):
+    from aura import cli
+    monkeypatch.setenv("AURA_HOME", str(tmp_path / "h"))
+    assert cli.main(["lab", "bench", "--standin", "--yes", "--repeats", "1", "--no-mouse", "--family", "ledger", "--also", "manual", "nonsense"]) == 0
+    out = capsys.readouterr().out
+    assert "No job called nonsense" in out and out.index("manual/apart") < out.index("ledger/trial") and "2 kinds of job, 2 runs" in out
+    j = next(j for j in apart()[""] if j.family == "guests-old")
+    assert bench.times(j, 1) == 3 and bench.times("ledger/trial", 1) == 1 and bench.times(j, 0) == 0
+    assert not any(x.family == "guests-old" for name, js in apart().items() if name for x in js)

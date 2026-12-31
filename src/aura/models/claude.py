@@ -20,7 +20,8 @@ class ClaudeModel:
 
     def __init__(self, model: str, *, name: str = "", api_key: str | None = None, base_url: str | None = None,
                  context: int = 1_000_000, max_output: int = 32_000, effort: str = "", vision: bool = True,
-                 price: tuple[float, float] = (0.0, 0.0), price_cached: float | None = None, timeout: float = 600.0) -> None:
+                 price: tuple[float, float] = (0.0, 0.0), price_cached: float | None = None, timeout: float = 600.0,
+                 azure: bool = False) -> None:
         import anthropic
         self._sdk = anthropic
         kw: dict[str, Any] = {"timeout": timeout, "max_retries": 4}
@@ -28,11 +29,32 @@ class ClaudeModel:
             kw["api_key"] = api_key
         if base_url:
             kw["base_url"] = base_url
-        self.client = anthropic.Anthropic(**kw)
+        # Azure takes only its own key. Its client never sends one of Anthropic's there, or this computer's sign-in.
+        self.azure, self.client = azure, (anthropic.AnthropicFoundry if azure else anthropic.Anthropic)(**kw)
         self.name, self.model = name or model, model
         self.context, self.max_output, self.effort, self.vision, self.price = context, max_output, effort, vision, price
         self.price_cached = price[0] * 0.1 if price_cached is None else price_cached
         self.fallback = base_url is None and any(model.startswith(m) for m in _FALLBACK_MODELS)
+
+    def check(self) -> None:
+        """Whether the key works and may use this model. Free: Anthropic says what the model is, Azure only counts the words of a greeting."""
+        a = self._sdk
+        try:
+            if self.azure:
+                self.client.messages.count_tokens(model=self.model, messages=[{"role": "user", "content": "Hello"}])
+            else:
+                self.client.models.retrieve(self.model)
+        except (a.AuthenticationError, TypeError) as e:          # TypeError: it found no key and no sign-in
+            raise ModelError("Azure refused this key" if self.azure else "Anthropic refused this key", "auth") from e
+        except a.NotFoundError as e:
+            raise ModelError(f"there is no deployment called {self.model} at that address. Its name is in the Foundry portal, under Build, Models" if self.azure else f"this key can't use {self.model}", "not_found") from e
+        except a.PermissionDeniedError as e:
+            raise ModelError(f"this key can't use {self.model}: {e.message}", "not_found") from e
+        except a.APIConnectionError as e:
+            raise ModelError(f"couldn't reach {'Azure' if self.azure else 'Anthropic'}; check the internet connection" + (" and the address" if self.azure else ""), "network") from e
+        except a.APIStatusError as e:
+            if not self.azure:
+                raise ModelError(f"Anthropic answered with an error ({e.status_code})", "server") from e
 
     def messages(self, turns: list[Turn]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -86,7 +108,7 @@ class ClaudeModel:
         except a.PermissionDeniedError as e:
             raise ModelError(f"this key can't use {self.model}: {e.message}", "auth") from e
         except a.NotFoundError as e:
-            raise ModelError(f"no model called {self.model}", "not_found") from e
+            raise ModelError(f"no {'deployment' if self.azure else 'model'} called {self.model}", "not_found") from e
         except a.RateLimitError as e:
             raise ModelError("Claude is rate limiting this key; try again in a minute", "rate") from e
         except a.BadRequestError as e:
@@ -116,7 +138,7 @@ class ClaudeModel:
         pin, pout = self.price
         usage.cost = (u.input_tokens * pin + written * pin * 1.25 + cached * self.price_cached + u.output_tokens * pout) / 1e6
         served = str(getattr(msg, "model", "") or "")
-        if served and not served.startswith(self.model):
+        if self.fallback and served and not served.startswith(self.model):
             usage.cost *= 1.25                      # another model stood in for a declined answer, and those can cost a quarter more
         raw = [b for b in msg.to_dict()["content"] if stop == "tools" or b.get("type") != "tool_use"]
         return Reply(text, calls, stop, detail, usage, raw, self.kind, served, None)

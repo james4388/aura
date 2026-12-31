@@ -334,20 +334,35 @@ def _planner(aura: Any, a: argparse.Namespace) -> Any:
     return m
 
 
-def _pick_paid(name: str) -> str:
-    """A model that costs money: make sure it is in the settings, has a key, and answers to it. Nothing here is charged for."""
-    cfg = Config.load()
-    if name not in cfg.models:
-        if name not in PRESETS or not PRESETS[name].get("key_env"):
-            raise ModelError(f"there is no model named {name!r} in your settings", "not_found")
-        add_model(home(), name, PRESETS[name])
-        cfg = Config.load()
-    d = cfg.models[name]
-    var, asked, claude = d.get("key_env", ""), False, d.get("kind") == "claude"
+def _pick_paid(name: str, at: str = "") -> str:
+    """A model that costs money: make sure it is in the settings, has a key, and answers to it. Nothing here is charged for.
+    One that isn't there yet is added, and the model that does the person's everyday work stays what it is."""
+    from .connect import by_name
+    cfg, d = Config.load(), None
+    if at and not name:
+        raise ValueError("Say which model: its name goes before --at.")
+    if name in cfg.models and not at:
+        d = cfg.models[name]
+    elif name in PRESETS and PRESETS[name].get("key_env") and not at:
+        d = PRESETS[name]
+    else:
+        name, d = by_name(cfg, name, at)
+        if name in cfg.models:
+            d = cfg.models[name]
+        elif not d.get("price_out"):
+            if not d.get("azure"):
+                raise ModelError(f"I don't know what {d['model']} costs, so a spending limit couldn't hold. Add it in Aura's Settings, with its prices", "not_found")
+            from .connect import price_of
+            real = input(f"Which Claude model is behind the name {d['model']}? Its price depends on it, for example claude-sonnet-5-6: ").strip()
+            if not (p := price_of(real)):
+                raise ModelError(f"I don't know what {real or 'that'} costs, so a spending limit couldn't hold", "not_found")
+            d["price_in"], d["price_cached"], d["price_out"] = map(float, p)
+    var, who, asked = d.get("key_env", ""), d.get("label") or {"claude": "Anthropic", "openai": "OpenAI"}.get(d.get("kind", ""), name), False
+    signed_in = d.get("kind") == "claude" and not d.get("azure")          # Claude: first see if `ant auth login` was done
     for n in range(4):
-        if var and not keys.find(var, home()) and (n or not claude):      # Claude: first see if `ant auth login` was done
+        if var and not keys.find(var, home()) and (n or not signed_in):
             asked = True
-            key = keys.ask(var)
+            key = keys.ask(f"{who} key")
             if not key:
                 raise ModelError("no key, so nothing was run", "auth")
             try:
@@ -356,27 +371,30 @@ def _pick_paid(name: str) -> str:
                 print(f"Not kept: {e}.")
                 continue
         m = build_model(name, d)
-        if not claude:
-            return name
-        import anthropic
         try:
-            m.client.models.retrieve(d["model"])     # free: it only says whether this key may use this model
+            if hasattr(m, "check"):
+                m.check()
+        except ModelError as e:
+            if e.kind != "auth":
+                raise
             if not keys.find(var, home()):
-                print("Using this computer's Claude Console sign-in (ant auth login).")
-            return name
-        except (anthropic.AuthenticationError, TypeError) as e:      # TypeError: it found no key and no sign-in
-            if not keys.find(var, home()):
-                if isinstance(e, anthropic.AuthenticationError):
+                if not isinstance(e.__cause__, TypeError):
                     print("This computer's Claude Console sign-in was refused.")
                 continue
-            print("Anthropic refused that key.")
+            print(f"{who} refused that key.")
             if not asked and os.environ.get(var):
                 raise ModelError(f"the {var} in your environment was refused", "auth") from None
             keys.forget(var, home())
-        except anthropic.NotFoundError:
-            raise ModelError(f"this key can't use {d['model']}", "not_found") from None
-        except anthropic.APIConnectionError:
-            raise ModelError("couldn't reach Anthropic; check the internet connection", "network") from None
+            continue
+        if var and os.environ.get(var) and not asked:
+            print(f"Using the {who} key in this Terminal's environment ({var}).")
+        elif signed_in and not keys.find(var, home()):
+            print("Using this computer's Claude Console sign-in (ant auth login).")
+        if name not in cfg.models:
+            if not (home() / "config.toml").exists():
+                write_config(home(), Path.home() / "Aura", {}, {})
+            add_model(home(), name, d)
+        return name
     raise ModelError("the key was refused each time, so nothing was run", "auth")
 
 
@@ -434,6 +452,7 @@ def _outside(a: argparse.Namespace, lab: Any, main: Any, watch: Any) -> int:
 def cmd_bench(a: argparse.Namespace) -> int:
     """The tools alone, then a model, on the same jobs."""
     from .lab import bench
+    from .lab.jobs import ONLY_NAMED, apart
     from .lab.mine import records
     from .lab.run import Lab, longer
     from .lab.stats import Tally
@@ -441,7 +460,9 @@ def cmd_bench(a: argparse.Namespace) -> int:
     from .prompts import CHANGES, THINKING, UNPROVEN
     watch = Watch()
     if a.what == "bench" and not a.standin:
-        name = _pick_local(a) if a.at else _pick_paid(a.item[0] if a.item else (Config.load().roles.get("main") or "claude"))
+        from .connect import paid
+        far = bool(a.at) and paid("compatible", a.at if "://" in a.at else "http://" + a.at)
+        name = _pick_local(a) if a.at and not far else _pick_paid(a.item[0] if a.item else "" if a.at else (Config.load().roles.get("main") or "claude"), a.at or "")
         os.environ["AURA_MODEL"] = name
     aura = _aura()
     try:
@@ -454,7 +475,14 @@ def cmd_bench(a: argparse.Namespace) -> int:
             lab.planner = _planner(aura, a)
         if a.outside:
             return _outside(a, lab, aura.model("main"), watch)
-        jobs = [j for j in lab.jobs if (not a.family or j.family in a.family) and (j.split == a.set or j.mine)]
+        jobs = [j for j in lab.jobs if (not a.family or j.family in a.family or "all" in a.family) and (j.split == a.set or j.mine)]
+        extra = {j.family: j for js in apart().values() for j in js if lab._can(j)}
+        named = {*(a.family or []), *(a.also or [])}
+        if (odd := [x for x in named if x != "all" and x not in extra and x not in {j.family for j in lab.jobs}]):
+            print(f"(No job called {', '.join(sorted(odd))} can be done here.)")
+        jobs = [j for f, j in extra.items() if f in named or "all" in named and f not in ONLY_NAMED] + jobs      # first what was asked for by name, should the money or the time run out
+        if a.no_mouse:
+            jobs = [j for j in jobs if j.kind != "desktop"]
         main = aura.model("main")
         notes = bench.Notes(lab, main, a.fresh) if a.what == "bench" else None
         known = {r["item"]: r["status"] for r in lab.store.all("SELECT item, status, data FROM verdicts WHERE kind='change' AND model=?", (lab.model_name,))
@@ -509,17 +537,18 @@ def cmd_bench(a: argparse.Namespace) -> int:
             rep = bench.report(lab, main, by, [], 0)
         else:
             before = {**lab.restore(trial("bench"))}
-            left = lambda j: sum((j.name, s, "bench") not in before for s in bench.seeds(repeats))                 # noqa: E731
+            left = lambda j: sum((j.name, s, "bench") not in before for s in bench.seeds(bench.times(j, repeats)))                 # noqa: E731
             lab.meter.spent = sum(r.cost for r in [*before.values(), *(r for c in changes for r in lab.restore(trial(f"change:{c}")).values())])
             lo, hi = bench.cost(lab, main, {j.name: got[j.name] for j in good}, repeats)
-            share = sum(left(j) for j in good) / max(len(good) * repeats, 1)
+            many = sum(bench.times(j, repeats) for j in good)
+            share = sum(left(j) for j in good) / max(many, 1)
             lo, hi = lo * share, hi * share
             proof = 2 * longer(PROOF_PAIRS, Tally(wins=9)) * len(changes)
             for c in changes:
                 js = lab.fitting(f"change:{c}")[0]
                 more = bench.cost(lab, main, {j.name: by[j.name] for j in js}, proof // len(changes) // len(js))
                 lo, hi = lo + more[0] * 0.4, hi + more[1]
-            print(f"\n{BOLD}2. {lab.model_name}{OFF}: " + (f"{len(good)} kinds of job, {len(good) * repeats} runs" if good else "") + (f"{', then up' if good else 'up'} to {proof} {'more' if good else 'runs'} to see if {'a change' if len(changes) == 1 else 'some changes'} to Aura {'helps' if len(changes) == 1 else 'help'}" if proof else "")
+            print(f"\n{BOLD}2. {lab.model_name}{OFF}: " + (f"{len(good)} kinds of job, {many} runs" if good else "") + (f"{', then up' if good else 'up'} to {proof} {'more' if good else 'runs'} to see if {'a change' if len(changes) == 1 else 'some changes'} to Aura {'helps' if len(changes) == 1 else 'help'}" if proof else "")
                   + "." + (f" All of it would take {t}." if not a.minutes and (t := bench.minutes(lab, [(j, left(j)) for j in good] + [(j, 2 * longer(PROOF_PAIRS, Tally(wins=9)) // len(js)) for c in changes for js in [lab.fitting(f"change:{c}")[0]] for j in js])) else "") + (" It costs nothing per run." if not hi else
                   f" Likely ${lo:.2f} to ${hi:.2f}. It stops by itself before ${lab.limit:.2f}.")
                   + (f" It stops by itself after {a.minutes} minutes, and tells what it has by then." if a.minutes else ""))
@@ -533,7 +562,7 @@ def cmd_bench(a: argparse.Namespace) -> int:
                 lab.until = time.monotonic() + 60 * a.minutes
             with watch.over(lab):
                 runs = bench.model(lab, good, repeats, trial("bench")) if good else []
-            rep = bench.report(lab, main, got or by, runs, len(good) * repeats)
+            rep = bench.report(lab, main, got or by, runs, many)
             if good:
                 print(f"\n{BOLD}Result{' so far' if lab.cut else ''}{OFF}\n{bench.words(rep)}")
             write(rep)
@@ -963,14 +992,16 @@ def main(argv: list[str] | None = None) -> int:
     add("skills", cmd_skills, "Show skills.")
     c = add("lab", cmd_lab, "The test lab: practice, test lessons with and without, score.")
     c.add_argument("what", choices=["jobs", "selftest", "tools", "bench", "compare", "practice", "test", "score", "save"])
-    c.add_argument("item", nargs="*", help="bench: a model's name in your settings. test: lesson numbers, script:NAME or skill:NAME. save: a run")
+    c.add_argument("item", nargs="*", help="bench: a model's name in your settings, or a paid one like gpt-6.2-sol. test: lesson numbers, script:NAME or skill:NAME. save: a run")
     c.add_argument("--limit", type=float, help="Most dollars to spend: default 3 for bench, 5 for the rest")
     c.add_argument("--repeats", type=int, help="How often to do each job")
     c.add_argument("--workers", type=int, default=1, help="Jobs at the same time, default 1")
-    c.add_argument("--family", action="append", help="Only this kind of job")
+    c.add_argument("--family", action="append", help="Only this kind of job. bench: 'all' for every kind there is, also those made for trying changes to Aura")
+    c.add_argument("--also", nargs="*", metavar="JOB", help="bench: besides those, jobs made for trying a change to Aura, by their names")
+    c.add_argument("--no-mouse", action="store_true", help="tools, bench: leave out the jobs that use the mouse")
     c.add_argument("--standin", action="store_true", help="Use the stand-in program instead of a model")
     c.add_argument("--yes", action="store_true", help="Don't ask before spending up to the limit")
-    c.add_argument("--at", help="bench: the address of a model server, on this computer or another one of yours")
+    c.add_argument("--at", help="bench: the address of a model server, on this computer or another one of yours, or of a paid service")
     c.add_argument("--report", help="tools, bench: where to write the whole report")
     c.add_argument("--fresh", action="store_true", help="bench: start over, where it would go on with one that was stopped")
     c.add_argument("--prove", nargs="*", metavar="CHANGE", help="bench: then also do jobs with and without a change to Aura, to see if it helps. With no name: those that aren't settled")

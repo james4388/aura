@@ -139,6 +139,17 @@ class ResponsesModel:
         self.name, self.model = name or model, model
         self.context, self.max_output, self.effort, self.vision, self.price, self.price_cached = context, max_output, effort, vision, price, price_cached
 
+    def check(self) -> None:
+        """Whether the key works and may use this model. Free: it only asks what the model is."""
+        try:
+            r = self.http.client.get(f"{self.http.base}/models/{self.model}", timeout=httpx2.Timeout(20, connect=10.0))
+        except httpx2.TransportError as e:
+            raise ModelError(f"couldn't reach {self.http.base}; check the internet connection", "network") from e
+        if r.status_code == 401:
+            raise ModelError(_error_text(r), "auth")
+        if r.status_code == 404:
+            raise ModelError(f"this key can't use {self.model}", "not_found")
+
     def items(self, turns: list[Turn]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         for t in turns:
@@ -197,14 +208,15 @@ class ResponsesModel:
         if refused and not calls:
             stop = "refusal"
         u = d.get("usage") or {}
-        cached = (u.get("input_tokens_details") or {}).get("cached_tokens", 0) or 0
-        usage = Usage(u.get("input_tokens", 0), u.get("output_tokens", 0), cached)
+        more = u.get("input_tokens_details") or {}
+        usage = Usage(u.get("input_tokens", 0), u.get("output_tokens", 0), more.get("cached_tokens", 0) or 0, written=more.get("cache_write_tokens", 0) or 0)
         usage.cost = _cost(usage, self.price, self.price_cached)
         return Reply("\n".join(texts).strip(), calls, stop, refused, usage, raw, self.kind, str(d.get("model") or ""), again)
 
 
 def _cost(u: Usage, price: tuple[float, float], cached: float | None) -> float:
-    return ((u.input - u.cached) * price[0] + u.cached * (price[0] * 0.1 if cached is None else cached) + u.output * price[1]) / 1e6
+    """Newer OpenAI models take a quarter more for what they newly put in their cache, and say how much that was."""
+    return ((u.input - u.cached + u.written * 0.25) * price[0] + u.cached * (price[0] * 0.1 if cached is None else cached) + u.output * price[1]) / 1e6
 
 
 # ---- chat completions: local servers and everyone else ----------------------------------------

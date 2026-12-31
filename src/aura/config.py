@@ -129,9 +129,11 @@ def build_model(name: str, d: dict[str, Any]) -> Model:
         if k in d:
             kw[k] = d[k]
     about = {k: d[k] for k in ("quantization", "loaded_context", "runner", "thinks") if d.get(k)}
+    if kind == "claude" and d.get("azure") and not key:
+        raise ModelError(f"{name} needs a key. Give it one with: aura key {name}", "auth")
     if kind == "claude":
         # With no key set, Anthropic's SDK looks for its own sign-in (`ant auth login`).
-        return ClaudeModel(d["model"], base_url=d.get("base_url"), **kw)
+        return ClaudeModel(d["model"], base_url=d.get("base_url"), azure=bool(d.get("azure")), **kw)
     if key_env and not key:
         raise ModelError(f"{name} needs a key. Give it one with: aura key {name}", "auth")
     if kind == "openai":
