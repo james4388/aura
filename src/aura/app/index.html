@@ -174,7 +174,7 @@ async function connect(anyway){read();F.busy='look';F.err='';F.unsafe=false;F.fo
  try{const d=await api('connect',{type:f.type,url:f.url,key:f.key,label:f.label,anyway});f.found=d;const best=d.models.find(m=>m.loaded_context)||(d.models.length==1?d.models[0]:null);f.pick=best&&best.tools!==false?best.name:''}catch(e){f.err=e.message;f.unsafe=e.kind=='unsafe'}f.busy='';draw()}
 async function save(){read();const f=F,m=f.typed.trim()?{name:f.typed.trim()}:f.found.models.find(m=>m.name==f.pick);let price;if(f.price!==null){const a=$('f-pin').value,b=$('f-pout').value;if(a===''||b===''){f.err2='Fill in both prices, or 0 if it’s free';draw();return}price=[+a,+b]}
  f.busy='save';f.err2='';draw();const first=!S.setup.ready;
- try{const d=await api('save_model',{type:f.type,url:f.url,key:f.key,label:f.label,model:m,price,main:first});if(!d.price){f.price=[];f.busy='';draw();return}F=null;await refresh();if(first)go('job','')}catch(e){f.err2=e.message;f.busy='';draw()}}
+ try{const d=await api('save_model',{type:f.type,url:f.url,key:f.key,label:f.label,model:m,price,main:first});if(!d.price){f.price=[];f.busy='';draw();return}F=null;if(first){tab='job';cur='';J=null}await refresh()}catch(e){f.err2=e.message;f.busy='';draw()}}
 // ---- settings
 const ROLE={main:['Does the work','cpu','Every step, so a quick one is best'],planner:['Plans and steps in','route','Makes the plan, and helps when the work gets stuck'],checker:['Checks the result','eye','Looks at finished work with fresh eyes'],helper:['Helpers','users','Research, files and commands in the background'],learner:['Learns','graduation-cap','Turns a mistake into a lesson']};
 let R=null,fit=null;                            // roles while they are being changed

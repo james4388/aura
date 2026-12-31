@@ -31,6 +31,8 @@ MAX_PICTURES = 60
 #: So many of the newest results, page copies and pictures stay as they are, if they fit.
 FRESH = 3
 LONG = 1200
+#: So many characters of a thought stay beside the result it was about.
+NOTE = 320
 #: What these brought can be had again by asking again.
 AGAIN = {"read_file": "read_file it again", "list_files": "list_files again", "use_skill": "use_skill opens it again", "desktop_windows": "desktop_windows again"}
 #: Never put away: the person's own answers.
@@ -51,6 +53,7 @@ class Room:
         self.fixed = 0                               # the tools and the instructions, once the server has counted them
         self.ratio = 1.0                             # this conversation's tokens for each one of the rough count
         self.limit = 0                               # what the model turned out to hold, where that is less than its settings say
+        self.noted: dict[str, str] = {}              # by call: what the model thought right after it saw the result
         self._seen: list[tuple[int, int]] = []       # the last few guesses, with what the server counted
 
     def holds(self) -> int:
@@ -92,6 +95,15 @@ class Room:
         self._seen = []
 
 
+def _note(run: "Run", room: Room, turns: list[Turn]) -> None:
+    """Before thoughts go: what the model made of each result stays beside it. Its findings are often written down nowhere else, and it would read the same thing again."""
+    for t, after in zip(turns, turns[1:]):
+        if t.results and after.role == "model" and t.results[-1].call_id not in room.noted and isinstance(after.raw, dict):
+            said = " ".join(" ".join(v for v in after.raw.values() if isinstance(v, str)).split())
+            if said:
+                room.noted[t.results[-1].call_id] = said if len(said) <= NOTE else said[:NOTE].rsplit(" ", 1)[0] + "…"
+
+
 def _pictures(turns: list[Turn]) -> int:
     return sum(len(t.images) + sum(len(r.images) for r in t.results) for t in turns)
 
@@ -99,6 +111,7 @@ def _pictures(turns: list[Turn]) -> int:
 def put_away(run: "Run", room: Room, turns: list[Turn], want: int) -> tuple[list[Turn], dict[str, int]]:
     """The same conversation with what can be had again put away, oldest first, until it is small enough. The record keeps everything."""
     out = list(turns)
+    _note(run, room, turns)
     calls = {c.id: c for t in turns for c in t.calls}
     done: dict[str, int] = {}
     first = [len(out)]                               # the first turn that changed
@@ -116,6 +129,8 @@ def put_away(run: "Run", room: Room, turns: list[Turn], want: int) -> tuple[list
         return found[:-fresh]
 
     def change(n: int, k: int, new: Result, what: str) -> None:
+        if (mine := room.noted.get(new.call_id)) and "Your thought when you saw it" not in new.text:
+            new = replace(new, text=f"{new.text}\n[Your thought when you saw it: {mine}]")
         rs = list(out[n].results)
         rs[k] = new
         swap(n, replace(out[n], results=rs), what)
@@ -135,12 +150,12 @@ def put_away(run: "Run", room: Room, turns: list[Turn], want: int) -> tuple[list
             r = out[n].results[k]
             change(n, k, replace(r, images=[], text=r.text + "\n[The picture is put away to save room. Take a new one if you need it.]"), "pictures")
 
-        for n, k in results(lambda r: tool(r).startswith(("browser_", "desktop_")) and len(r.text) > 400 and "put away" not in r.text[-160:], fresh):
+        for n, k in results(lambda r: tool(r).startswith(("browser_", "desktop_")) and len(r.text) > 400 and not _gone(r.text), fresh):
             if small():
                 break
             r = out[n].results[k]
             change(n, k, replace(r, text=_page_note(r.text)), "pages")
-        for n, k in results(lambda r: len(r.text) > LONG and tool(r) not in THEIRS and not tool(r).startswith(("browser_", "desktop_")) and "put away" not in r.text[-400:], fresh):
+        for n, k in results(lambda r: len(r.text) > LONG and tool(r) not in THEIRS and not tool(r).startswith(("browser_", "desktop_")) and not _gone(r.text), fresh):
             if small():
                 break
             r = out[n].results[k]
@@ -156,6 +171,10 @@ def put_away(run: "Run", room: Room, turns: list[Turn], want: int) -> tuple[list
         if out[n].raw is not None and not isinstance(out[n].raw, dict):
             out[n] = replace(out[n], raw=None)
     return out, done
+
+
+def _gone(text: str) -> bool:
+    return "put away to save room" in text.split("\n[Your thought when you saw it: ")[0].replace("The picture is put away", "")[-400:]
 
 
 def _head(text: str) -> str:

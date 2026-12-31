@@ -2,9 +2,9 @@
 
 from helpers import FakeModel, call, last_results
 
-from aura.context import Room, persons_words
+from aura.context import Room, persons_words, put_away
 from aura.gate import Decision
-from aura.models import Image, ModelError, Reply, Usage
+from aura.models import Call, Image, ModelError, Reply, Result, Turn, Usage
 
 
 def fill(folder, n, size=6000):
@@ -136,3 +136,21 @@ def test_pictures_and_pages(make):
     assert what["pictures"] == 5 and what["pages"] == 5                                     # so little room that only the very newest stays
     assert "Clicked 0." in out[2].results[0].text and "shop.example" in out[2].results[0].text and "row row" not in out[2].results[0].text and not out[2].results[1].images
     assert out[-1].results[1].images and "row row" in out[-1].results[0].text and turns[2].results[1].images
+
+
+def test_what_it_made_of_a_result_stays_when_the_thought_goes(make):
+    """In a real run the same letters were read five times: what it had found in them stood only in its thoughts."""
+    a = make([])
+    run = a.new_run("Add up the letters")
+    run.model.context, run.model.max_output, run.model.keep_thoughts = 16_000, 4000, True
+    turns = [Turn("user", "Add up the letters")]
+    for n in range(9):
+        turns += [Turn("model", "", calls=[Call(f"c{n}", "read_file", {"path": f"{n}.txt"})], raw={"reasoning": f"Letter {n - 1} says {n + 39}. Next one. " + "Hm. " * 300}),
+                  Turn("user", results=[Result(f"c{n}", f"Dear friend, {n}. " * 260)])]
+    room = Room(run)
+    for _ in range(2):                                # a second time adds nothing twice
+        turns, _ = put_away(run, room, turns, 4000)
+    texts = [r.text for t in turns for r in t.results]
+    assert "Letter 0 says 40" in texts[0] and "Letter 3 says 43" in texts[3] and "put away" in texts[3]
+    assert all(t.count("Your thought when you saw it") <= 1 and len(t) < 700 for t in texts[:6]) and "Your thought" not in texts[-1]
+    assert not any(t.raw for t in turns[:-6])
