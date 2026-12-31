@@ -97,7 +97,7 @@ class DeskApp:
         self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000 if sys.platform == "win32" else 0)
 
     def wait(self, desktop: Any) -> None:
-        end = time.monotonic() + 25
+        end = time.monotonic() + 60          # the first PowerShell of the day can take its time
         while time.monotonic() < end:
             if any(w.title == "Practice desk" for w in desktop.windows()):
                 time.sleep(0.3)
