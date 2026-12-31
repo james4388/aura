@@ -265,6 +265,7 @@ class Lab:
             mini = Aura(cfg, person, models={"main": ToolsOnly(job.steps, str(folder.resolve())) if tools_only else self.make_model(job, seed, know),
                                               **({"learner": Metered(self.aura.model("learner"), self.meter)} if learn else {})},
                         desktop=self.aura.desktop if job.kind == "desktop" else None)
+            mini.control = self.aura.control       # one mouse, whoever asks
             self._lend(mini)
             looks: list[dict[str, Any]] = []
             look = mini.check

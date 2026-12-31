@@ -87,6 +87,9 @@ def system_prompt(run: "Run") -> str:
     if run.depth:
         parts.append("You are a helper for another agent. Do only the piece you were given. Your answer goes to that agent: make it complete "
                      "and exact, with the paths of any files you made.")
+    if (run.depth or run.background) and run.aura.desktop is not None:
+        parts.append("You work in the background: you have no mouse, no keyboard and none of the apps on this computer. If a step needs an app, do the rest and say exactly which step is left"
+                     + (", so the job you help with can do it." if run.depth else "."))
     dropped = {v["item"] for v in run.store.all("SELECT item FROM verdicts WHERE kind='skill' AND model=? AND status='dropped'", (run.model.name,))}
     cat = run.skills.catalog(lambda n: run.knowledge.says(f"skill:{n}") is False or n in dropped and not run.knowledge.says(f"skill:{n}"))
     if cat:

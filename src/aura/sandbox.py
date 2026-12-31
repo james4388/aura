@@ -132,7 +132,9 @@ class Sandbox:
                  *(f"(allow file-read* (subpath {q(p)}))" for p in allow_read),
                  *(f"(deny file-read* file-write* (subpath {q(p)}))" for p in _never([*write, *(read or [])])),     # the last rule that fits counts
                  # no driving or opening other apps (they would run outside the wall), no keychain
-                 "(deny appleevent-send)", "(deny lsopen)", "(deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\"))", "(deny mach-lookup (global-name \"com.apple.SecurityServer\"))"]
+                 "(deny appleevent-send)", "(deny lsopen)", "(deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\"))", "(deny mach-lookup (global-name \"com.apple.SecurityServer\"))",
+                 # and no moving the mouse or pressing keys from a script: only the job that has them does that, through its own tools
+                 "(deny mach-lookup (global-name-prefix \"com.apple.windowserver\"))", "(deny iokit-open (iokit-user-client-class \"IOHIDParamUserClient\"))"]
         if not network:
             lines.append("(deny network*)")
         return "\n".join(lines)

@@ -52,6 +52,9 @@ class Store:
             if str(path) != ":memory:":
                 self._db.execute("PRAGMA journal_mode=WAL")
             self._db.executescript(SCHEMA)
+            for col, kind in (("after", "TEXT NOT NULL DEFAULT '[]'"), ("helper", "TEXT NOT NULL DEFAULT ''")):       # what a line waits for, and the helper that does it
+                if col not in {c["name"] for c in self._db.execute("PRAGMA table_info(tasks)")}:
+                    self._db.execute(f"ALTER TABLE tasks ADD COLUMN {col} {kind}")
             for table in ("runs", "lab_runs"):       # added later: everything measured about a run, as JSON
                 if "data" not in {c["name"] for c in self._db.execute(f"PRAGMA table_info({table})")}:
                     self._db.execute(f"ALTER TABLE {table} ADD COLUMN data TEXT NOT NULL DEFAULT '{{}}'")
@@ -74,19 +77,19 @@ class Store:
 
     # -- tasks ------------------------------------------------------------------
 
-    def add_task(self, title: str, parent: int | None = None, run: str | None = None, note: str = "") -> int:
+    def add_task(self, title: str, parent: int | None = None, run: str | None = None, note: str = "", after: Iterable[int] = (), helper: str = "") -> int:
         now = time.time()
-        return self.run("INSERT INTO tasks(parent,run,title,note,created,updated) VALUES(?,?,?,?,?,?)",
-                        (parent, run, title.strip(), note, now, now))
+        return self.run("INSERT INTO tasks(parent,run,title,note,created,updated,after,helper) VALUES(?,?,?,?,?,?,?,?)",
+                        (parent, run, title.strip(), note, now, now, json.dumps(sorted(set(after))), helper))
 
-    def set_task(self, task_id: int, status: str | None = None, note: str | None = None, title: str | None = None) -> bool:
+    def set_task(self, task_id: int, status: str | None = None, note: str | None = None, title: str | None = None, helper: str | None = None) -> bool:
         if status is not None and status not in TASK_STATUS:
             raise ValueError(f"status must be one of {', '.join(TASK_STATUS)}")
         row = self.one("SELECT * FROM tasks WHERE id=?", (task_id,))
         if row is None:
             return False
-        self.run("UPDATE tasks SET status=?, note=?, title=?, updated=? WHERE id=?",
-                 (status or row["status"], row["note"] if note is None else note, title or row["title"], time.time(), task_id))
+        self.run("UPDATE tasks SET status=?, note=?, title=?, helper=?, updated=? WHERE id=?",
+                 (status or row["status"], row["note"] if note is None else note, title or row["title"], row["helper"] if helper is None else helper, time.time(), task_id))
         return True
 
     def tasks(self, run: str | None = None, open_only: bool = False) -> list[dict[str, Any]]:
@@ -116,8 +119,15 @@ class Store:
             self._db.close()
 
 
+def waits_for(row: dict[str, Any], rows: list[dict[str, Any]]) -> list[int]:
+    """The lines this one still waits for."""
+    done = {r["id"] for r in rows if r["status"] == "done"}
+    there = {r["id"] for r in rows}
+    return [n for n in json.loads(row.get("after") or "[]") if n in there and n not in done]
+
+
 def task_lines(rows: list[dict[str, Any]]) -> str:
-    """The task list as text, children under their parent."""
+    """The task list as text, children under their parent, with what each open line still waits for."""
     mark = {"todo": "[ ]", "doing": "[>]", "done": "[x]", "blocked": "[!]"}
     kids: dict[int | None, list[dict[str, Any]]] = {}
     ids = {r["id"] for r in rows}
@@ -127,7 +137,9 @@ def task_lines(rows: list[dict[str, Any]]) -> str:
 
     def walk(parent: int | None, depth: int) -> None:
         for r in kids.get(parent, []):
-            note = f"  ({r['note']})" if r["note"] else ""
+            left = waits_for(r, rows) if r["status"] == "todo" else []
+            said = "; ".join(x for x in (f"waits for {', '.join(f'#{n}' for n in left)}" if left else "", r["note"]) if x)
+            note = f"  ({said})" if said else ""
             out.append(f"{'  ' * depth}{mark[r['status']]} #{r['id']} {r['title']}{note}")
             walk(r["id"], depth + 1)
 

@@ -79,23 +79,14 @@ class Desktop:
         self.again = 0                               # how often a window that seemed gone was there when asked again
         self._mouse: tuple[int, int] | None = None   # where the pointer was after Aura's last step
         self._lock = threading.RLock()
-        self._owner: "Run | None" = None
 
     # -- one driver at a time -----------------------------------------------------------------
 
     def _take(self, run: "Run") -> None:
-        """Get the desktop for this run, and wait while a card is open or the person is using the mouse."""
+        """Make sure this run has the desktop, and wait while a card is open or the person is using the mouse."""
         if (p := self.sys.problem()):
             raise ToolError(p)
-        end = time.monotonic() + 120
-        while True:
-            with self._lock:
-                mine = self._owner
-                if mine is None or mine is run or any(r is mine for r in _above(run)):
-                    self._owner = run
-                    break
-            if time.monotonic() > end or run.stop_event.wait(0.1):
-                raise ToolError("another helper is working the desktop. Do something else first, or wait for it")
+        run.aura.control.check(run)
         while Gate.open_cards and not run.stop_event.wait(0.1):
             pass
         self._person_first(run)
@@ -120,9 +111,7 @@ class Desktop:
 
     def release(self, run_id: str) -> None:
         with self._lock:
-            self.views.pop(run_id, None)
-            if self._owner is not None and self._owner.id == run_id:
-                self._owner = self._owner.parent
+            if self.views.pop(run_id, None) is not None:
                 self._mouse = None
 
     # -- windows --------------------------------------------------------------------------------
@@ -719,14 +708,6 @@ def _beside(n: Node, words: list[Node]) -> str:
         if d < near:
             best, near = " ".join(x.name.split()).rstrip(":*").strip(), d
     return best if near < 400 else ""
-
-
-def _above(run: "Run") -> list["Run"]:
-    out, r = [], run.parent
-    while r is not None:
-        out.append(r)
-        r = r.parent
-    return out
 
 
 def _near(a: tuple[int, int], b: tuple[int, int]) -> bool:

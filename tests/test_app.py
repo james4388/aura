@@ -18,7 +18,8 @@ from aura.tools.base import ToolError
 def app(tmp_path):
     a = App(Config(home=tmp_path / "h", workspace=tmp_path / "w", browser={"enabled": False}, sandbox="none", check=False, learn=False),
             models={"main": FakeModel([call("add_tasks", titles=["Look", "Write"])], call("write_file", path="a.txt", text="hi"),
-                                                 ("save_skill", {"name": "hello", "description": "Say hi", "body": "Write hi."}), "Wrote a.txt.")}, desktop=None)
+                                                 ("save_skill", {"name": "hello", "description": "Say hi", "body": "Write hi."}),
+                                                 [call("set_task", id=1, status="done"), call("set_task", id=2, status="done")], "Wrote a.txt.")}, desktop=None)
     srv = start(a)
     yield a, f"http://127.0.0.1:{srv.server_port}"
     a.window.drop_all()

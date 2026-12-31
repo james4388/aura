@@ -12,7 +12,7 @@ from urllib.parse import urljoin, urlsplit
 
 from ..gate import SKILL
 from ..store import TASK_STATUS, task_lines
-from .base import Tool, ToolError, clip, i, s
+from .base import Tool, ToolError, b, clip, i, s
 
 if TYPE_CHECKING:
     from ..loop import Run
@@ -21,8 +21,18 @@ if TYPE_CHECKING:
 # ---- the task list ------------------------------------------------------------------------------
 
 
-def add_tasks(run: "Run", titles: list[str], parent: int = 0) -> str:
-    ids = [run.store.add_task(str(t), parent or None, run.root_id) for t in titles if str(t).strip()]
+def add_tasks(run: "Run", titles: list[str], together: bool = False, after: list[int] | None = None, parent: int = 0) -> str:
+    rows = run.store.tasks(run.root_id)
+    there = {t["id"] for t in rows}
+    if (odd := [n for n in after or [] if n not in there] + ([parent] if parent and parent not in there else [])):
+        raise ToolError(f"there is no task {', '.join(f'#{n}' for n in odd)} yet. Yours: {', '.join(f'#{x}' for x in sorted(there)) or 'none'}")
+    before = list(after) if after is not None else run.root.last_added if not parent else []
+    ids: list[int] = []
+    for t in titles:
+        if str(t).strip():
+            ids.append(run.store.add_task(str(t), parent or None, run.root_id, after=before if together or not ids else ids[-1:]))
+    if ids and not parent:
+        run.root.last_added = ids if together else ids[-1:]
     return "Added " + ", ".join(f"#{x}" for x in ids) + "\n" + task_lines(run.store.tasks(run.root_id))
 
 
@@ -177,8 +187,10 @@ def wait_agents(run: "Run", names: list[str] | None = None, seconds: int = 600) 
 
 
 TASK_TOOLS = [
-    Tool("add_tasks", "Put steps on the task list the person sees. Use it for work with three or more steps.",
-         {"titles": {"type": "array", "items": {"type": "string"}, "description": "Short titles, in order"}, "parent": i("Id of the task they belong under")},
+    Tool("add_tasks", "Put steps on the task list the person sees. Use it for work with three or more steps. Each step waits for the one before it. "
+         "Steps that don't depend on each other go in one call with together=true; what you add next waits for all of them.",
+         {"titles": {"type": "array", "items": {"type": "string"}, "description": "Short titles, in order"}, "together": b("These can be done at the same time"),
+          "after": {"type": "array", "items": {"type": "integer"}, "description": "Task numbers they wait for, if not the ones added last. [] for none"}, "parent": i("Id of the task they belong under")},
          add_tasks, ["titles"], reads=True),
     Tool("set_task", "Mark a task as you start and finish it.",
          {"id": i("Task number"), "status": s("New status", enum=list(TASK_STATUS)), "note": s("A few words on what came of it")}, set_task, ["id"], reads=True),
@@ -199,9 +211,10 @@ SKILL_TOOLS = [
 ]
 AGENT_TOOLS = [
     Tool("start_agents", "Start helpers that work at the same time as you, each with its own folder and browser tab. Use them for "
-         "separate pieces of work that don't depend on each other. They know nothing but what you write.",
+         "separate pieces of work that don't depend on each other. They know nothing but what you write. They can't use the mouse or the apps on this computer, so keep such steps for yourself.",
          {"jobs": {"type": "array", "description": "One entry per helper", "items": {
-             "type": "object", "properties": {"name": s("Short name"), "task": s("Everything it needs to know, and what to bring back")},
+             "type": "object", "properties": {"name": s("Short name"), "task": s("Everything it needs to know, and what to bring back"),
+                                              "step": i("The task number it does. If that step waits for others, the helper starts when they are done and is given what they found")},
              "required": ["name", "task"]}}}, start_agents, ["jobs"]),
     Tool("wait_agents", "Wait for helpers to finish and read their reports.",
          {"names": {"type": "array", "items": {"type": "string"}, "description": "Which ones, default all"}, "seconds": i("How long to wait, default 600")},

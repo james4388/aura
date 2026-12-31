@@ -27,7 +27,7 @@ from .learn.lessons import Knowledge
 from .models import Call, Image, Model, ModelError, Reply, Result, Turn, Usage, rough_tokens, thinking
 from .measure import facts
 from .prompts import CHANGES, HANDOVER, UNPROVEN, system_prompt
-from .store import task_lines
+from .store import task_lines, waits_for
 from .tools.base import SKIP, Out, Tool, ToolError, clip, fix_args
 from .trace import Trace, new_id
 
@@ -80,9 +80,10 @@ def folder_note(folder: Path, most: int = 40) -> str:
 
 class Run:
     def __init__(self, aura: "Aura", goal: str, *, run_id: str = "", parent: "Run | None" = None, name: str = "",
-                 model: Model | None = None, folder: Path | None = None, knowledge: Knowledge | None = None) -> None:
+                 model: Model | None = None, folder: Path | None = None, knowledge: Knowledge | None = None, background: bool = False) -> None:
         self.aura, self.cfg, self.store, self.skills = aura, aura.cfg, aura.store, aura.skills
         self.goal, self.parent, self.name = goal.strip(), parent, name
+        self.background = background or bool(parent and parent.background)      # works without the mouse, the keyboard and the apps
         self.knowledge = knowledge or (parent.knowledge if parent else Knowledge())
         self.lessons_shown: list[int] = []
         self.id = run_id or new_id()
@@ -112,6 +113,10 @@ class Run:
         self.acted = False
         self.tags: set[str] = set()
         self.children: dict[str, tuple[Run, threading.Thread, list[Outcome]]] = {}
+        self.last_added: list[int] = []        # the task lines that were added last: the next ones wait for them
+        self.line = 0                          # the task line this helper does
+        self.holding = False                   # it has not begun, because its line waits for others
+        self._reminded = False
         self.outcome: Outcome | None = None
         self.model_error = ""          # why the model's server ended this run, if it did
         self.used_script = ""          # the saved script this run replayed, if any
@@ -183,28 +188,80 @@ class Run:
     # ---- sub-agents ------------------------------------------------------------------------------
 
     def start_children(self, jobs: list[dict[str, Any]]) -> str:
+        """Start helpers. Each does one line of the task list, and a line that waits for others keeps its helper waiting too."""
         if len(self.children) + len(jobs) > 12:
             raise ToolError("that is too many helpers for one job (12 at most)")
-        names = []
-        for j in jobs:
-            name = re.sub(r"[^A-Za-z0-9_-]+", "-", str(j.get("name", ""))).strip("-")[:30] or f"helper{len(self.children) + 1}"
-            task = str(j.get("task", "")).strip()
+        lines = {t["id"]: t for t in self.store.tasks(self.root_id)}
+        ready: list[tuple[str, str, int]] = []
+        for j in jobs:                               # all of them are checked before any starts
+            name = re.sub(r"[^A-Za-z0-9_-]+", "-", str(j.get("name", ""))).strip("-")[:30] or f"helper{len(self.children) + len(ready) + 1}"
+            task, line = str(j.get("task", "")).strip(), int(j.get("step") or 0)
             if not task:
                 raise ToolError("every helper needs a task")
-            if name in self.children:
+            old = self.children.get(name)
+            if any(name == n for n, _, _ in ready) or old is not None and (old[1].is_alive() or old[2] and old[2][0].status == "done"):
                 raise ToolError(f"there is already a helper called {name}")
+            if line and line not in lines:
+                raise ToolError(f"there is no task #{line}. Yours: {', '.join(f'#{n}' for n in lines) or 'none yet'}")
+            if line and any(c.line == line and t.is_alive() for c, t, _ in self.children.values()) or line and any(line == x for _, _, x in ready):
+                raise ToolError(f"another helper is already doing #{line}")
+            ready.append((name, task, line))
+        for name, task, line in ready:
             child = Run(self.aura, task, parent=self, name=name, folder=self.cfg.workspace / "helpers" / self.root_id / name)
+            child.line = line or self.store.add_task(clip(name.replace("-", " "), 80), self.line or None, self.root_id, helper=name)       # the person sees every helper in the list
+            waits = waits_for(lines[line], list(lines.values())) if line else []
+            child.holding = bool(waits)
+            self.store.set_task(child.line, "todo" if waits else "doing", helper=name)
             box: list[Outcome] = []
             t = threading.Thread(target=self._run_child, args=(child, box), name=f"aura-{name}", daemon=True)
             self.children[name] = (child, t, box)
-            self.trace.add("helper", name=name, run=child.id, task=task)
+            self.trace.add("helper", name=name, run=child.id, task=task, line=child.line, waits=waits)
             t.start()
-            names.append(name)
-        return f"Started: {', '.join(names)}. Carry on with your own part, then call wait_agents."
+        held = [n for n, _, _ in ready if self.children[n][0].holding]
+        return f"Started: {', '.join(n for n, _, _ in ready)}." + (f" ({', '.join(held)} will begin when the steps before are done.)" if held else "") + " Carry on with your own part, then call wait_agents."
 
     def _run_child(self, child: "Run", box: list[Outcome]) -> None:
-        with self.aura.helper_slots:
-            box.append(child.execute())
+        """One helper from start to end. However it ends, only its own line shows it, and the other helpers go on."""
+        lost = self._wait_for_line(child) if child.holding else ""
+        child.holding = False
+        if lost:
+            box.append(Outcome(child.id, "not started", lost))
+        else:
+            with self.aura.helper_slots:
+                self.store.set_task(child.line, "doing")
+                box.append(child.execute())
+        o = box[0]
+        said = " ".join(o.answer.split())
+        self.store.set_task(child.line, "done" if o.status == "done" else "blocked", clip(said, 140) if o.status == "done" else clip(f"{o.status}: {said}", 140))
+        self.trace.add("helper_done", name=child.name, line=child.line, status=o.status)
+
+    def _wait_for_line(self, child: "Run") -> str:
+        """Wait until the lines before this helper's are done, then give it what the helpers on them found. Says why when that can't happen any more."""
+        while True:
+            rows = self.store.tasks(self.root_id)
+            mine = next(r for r in rows if r["id"] == child.line)
+            by = {r["id"]: r for r in rows}
+            left = waits_for(mine, rows)
+            if not left:
+                found = [f"#{n} {by[n]['title']}: " + next((b[0].answer for c, _, b in self.children.values() if c.line == n and b), by[n]["note"] or "done") for n in json.loads(mine["after"]) if n in by]
+                child.goal += "\n\nWhat the steps before this one found:\n" + "\n\n".join(found)
+                return ""
+            if (bad := [n for n in left if by[n]["status"] == "blocked"]):
+                return f"it waited for {', '.join(f'#{n} {by[n]["title"]}' for n in bad)}, which didn't work out"
+            if child.stop_event.wait(0.1):
+                return "stopped before it began"
+
+    def _stuck_helpers(self) -> dict[str, list[int]]:
+        """Helpers that wait for a line no helper is working on, with those lines: they wait for this run itself."""
+        rows = {r["id"]: r for r in self.store.tasks(self.root_id)}
+        alive = {c.line: (n, c) for n, (c, t, _) in self.children.items() if t.is_alive()}
+        moving = {line for line, (_, c) in alive.items() if not c.holding}
+        while True:
+            more = {line for line, (_, c) in alive.items() if line not in moving and all(x in moving for x in waits_for(rows[line], list(rows.values())))}
+            if not more:
+                break
+            moving |= more
+        return {n: [x for x in waits_for(rows[line], list(rows.values())) if x not in alive] for line, (n, c) in alive.items() if line not in moving}
 
     def wait_children(self, names: list[str], seconds: int) -> str:
         want = names or list(self.children)
@@ -212,18 +269,22 @@ class Run:
         if unknown:
             raise ToolError(f"no helper called {', '.join(unknown)}. Yours: {', '.join(self.children) or 'none'}")
         end = time.monotonic() + min(max(seconds, 1), 3600)
-        while any(self.children[n][1].is_alive() for n in want) and time.monotonic() < end and not self.stop_event.is_set():
+        while (busy := [n for n in want if self.children[n][1].is_alive()]) and time.monotonic() < end and not self.stop_event.is_set():
             time.sleep(0.05)
-            if not self.inbox.empty():
+            if not self.inbox.empty() or all(n in (stuck := self._stuck_helpers()) for n in busy):
                 break
+        stuck = self._stuck_helpers()
         out = []
         for n in want:
             child, t, box = self.children[n]
             if box:
-                out.append(f"## {n}: {box[0].status}\nFolder: {child.folder}\n{box[0].answer}")
+                out.append(f"## {n} (#{child.line}): {box[0].status}\nFolder: {child.folder}\n{box[0].answer}")
+            elif n in stuck:
+                out.append(f"## {n} (#{child.line}): not started. It waits for {', '.join(f'#{x}' for x in stuck[n]) or 'other helpers that wait'}, which no helper is doing: do that yourself and mark it done with set_task")
             else:
-                out.append(f"## {n}: still working ({child.steps} steps so far)")
-        return "\n\n".join(out) or "You have no helpers."
+                out.append(f"## {n} (#{child.line}): still working ({child.steps} steps so far)")
+        failed = [n for n in want if self.children[n][2] and self.children[n][2][0].status != "done"]
+        return ("\n\n".join(out) or "You have no helpers.") + (f"\n\n{', '.join(failed)} didn't get there; what the others found still counts. Do that part yourself, or start a helper with the same name again." if failed else "")
 
     # ---- the loop ---------------------------------------------------------------------------------
 
@@ -263,7 +324,7 @@ class Run:
         resumed = bool(self.turns)
         if not resumed:
             self.store.start_run(self.id, self.goal, self.model.name, self.parent.id if self.parent else None, [])
-            self.trace.add("start", goal=self.goal, model=self.model.name, folder=str(self.folder), parent=self.parent.id if self.parent else None)
+            self.trace.add("start", goal=self.goal, model=self.model.name, folder=str(self.folder), parent=self.parent.id if self.parent else None, background=self.background)
         self._system = system_prompt(self)
         if not resumed:
             self._remember_start()
@@ -310,6 +371,10 @@ class Run:
             busy = [n for n, (_, t, _) in self.children.items() if t.is_alive()]
             if busy:
                 self._add(Turn("user", f"These helpers are still working: {', '.join(busy)}. Wait for them with wait_agents, then finish."))
+                continue
+            if not self.parent and not self._reminded and (open_ := [t for t in self.store.tasks(self.root_id) if t["status"] in ("todo", "doing")]):
+                self._reminded = True
+                self._add(Turn("user", "Your task list still has open lines:\n" + task_lines(open_) + "\n\nDo what is left of them. If one is done, or isn't needed any more, mark it with set_task. Then report again."))
                 continue
             if self.cfg.check and self.acted and not self.parent and checks < 3:
                 verdict = self.aura.check(self, reply.text)
@@ -513,6 +578,8 @@ class Run:
                 row["fault"] = "wrong arguments"
                 raise ToolError(wrong)
             row["args"] = args
+            if tool.name.startswith("desktop_"):
+                self.aura.control.take(self)
             if tool.risk is not None:
                 summary, risks, details = tool.risk(self, args)
                 if risks:
@@ -603,6 +670,7 @@ class Run:
         self.turns = self.trace.turns()
         rows = self.trace.rows()
         self.steps = sum(1 for r in rows if r["kind"] == "think")
+        self.background = next((bool(r.get("background")) for r in rows if r["kind"] == "start"), False)
         self.refs.next = 1 + max((int(n) for t in self.turns for r in t.results for n in re.findall(r"\[e(\d+)\]", r.text)), default=0)      # don't use a number again
         for r in rows:
             if r["kind"] in ("think", "model_call") and r.get("usage"):

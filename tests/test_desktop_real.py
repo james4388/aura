@@ -55,3 +55,32 @@ def test_the_systems_own_text_editor(desktop, make):
     for x in t:
         print(x.text, "\n----")
     assert "Second line: é ü ệ 😀" in t[-2].text and t[-1].images
+
+
+MOVER = """
+import ctypes, ctypes.util, time
+q = ctypes.CDLL(ctypes.util.find_library("ApplicationServices"))
+class P(ctypes.Structure): _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+q.CGEventCreateMouseEvent.restype = ctypes.c_void_p
+q.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, P, ctypes.c_uint32]
+q.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+e = q.CGEventCreateMouseEvent(None, 5, P(333, 222), 0)
+if e: q.CGEventPost(0, e)
+q.CGWarpMouseCursorPosition.argtypes = [P]
+q.CGWarpMouseCursorPosition(P(333, 222))
+time.sleep(0.3)
+print("tried")
+"""
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the Mac's own wall")
+def test_a_script_behind_the_wall_cant_move_the_mouse(desktop, make):
+    import subprocess
+    desktop.sys.ax._mouse(5, 500, 500)
+    a = make(sandbox="auto")
+    assert a.new_run("x").sandbox.kind == "seatbelt"
+    t = go(a, call("run_python", code=MOVER))
+    print(t[-1].text)
+    assert desktop.sys.pointer() == (500, 500)
+    subprocess.run([sys.executable, "-c", MOVER], check=True, timeout=30)      # the same script without the wall does move it
+    assert desktop.sys.pointer() == (333, 222)

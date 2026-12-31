@@ -83,7 +83,7 @@ class Window:
 def slim(row: dict[str, Any]) -> dict[str, Any]:
     """A trace row without what the page doesn't show."""
     keep = {k: v for k, v in row.items() if k in ("n", "t", "kind", "text", "calls", "tool", "args", "ok", "result", "status", "answer", "steps", "goal", "name", "task", "lessons",
-                                                   "ids", "by", "error", "question", "denied", "note", "usage", "problems", "run")}
+                                                   "ids", "by", "error", "question", "denied", "note", "usage", "problems", "run", "state", "holder")}
     if "result" in keep:
         keep["result"] = keep["result"][:1500]
     if "args" in keep:
@@ -114,7 +114,7 @@ class App:
             model = self.aura.cfg.model_name() if not self.aura._models else self.aura.model().name
         except ModelError as e:
             model = f"none ({e})"
-        return {"model": model, "live": list(self.live), "cards": list(self.window.cards.values()), "at": at,
+        return {"model": model, "live": list(self.live), "control": self.aura.control.state(), "background": [r.id for r in self.live.values() if r.background], "cards": list(self.window.cards.values()), "at": at,
                 "runs": st.all("SELECT id,goal,status,outcome,steps,cost,started FROM runs WHERE parent IS NULL ORDER BY started DESC LIMIT 40"),
                 "tasks": st.all("SELECT * FROM tasks ORDER BY id DESC LIMIT 100"), "lessons": [
                     {k: x[k] for k in ("id", "situation", "advice", "status", "why")} for x in self.aura.lessons.all(model) if x["status"] != "dropped"]}
@@ -126,7 +126,7 @@ class App:
             if not goal:
                 return {"error": "Say what to do first."}
             self.aura.model("main")                  # a missing model or key shows at once
-            return {"run": self.start(self.aura.new_run(goal))}
+            return {"run": self.start(self.aura.new_run(goal, background=bool(d.get("background"))))}
         if what == "say":
             if run:
                 run.say(str(d["text"]))
@@ -137,6 +137,11 @@ class App:
                 run.stop()
                 for c in list(self.window.cards.values()):
                     self.window.answer(c["id"], {"ok": False, "note": "the person stopped the job", "text": ""})
+            return {}
+        if what == "control":                        # the person gives the mouse to this job
+            if not run:
+                return {"error": "That job isn't working now."}
+            self.aura.control.give(run)
             return {}
         if what == "answer":
             return {"ok": self.window.answer(str(d["id"]), d)}

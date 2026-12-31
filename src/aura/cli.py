@@ -111,6 +111,8 @@ def show(run: str, r: dict[str, Any]) -> None:
             print(f"{DIM}  Something to remember, not proven yet: when {x['when']}: {x['do']}{OFF}")
     elif k == "script_made":
         print(f"{DIM}  Saved the steps as a script: {r['name']}{OFF}")
+    elif k == "control" and r["state"] != "has":
+        print(f"{DIM}  " + (f"Waiting for the mouse and your apps. This job has them: {r['holder']}" if r["state"] == "waits" else f"Handed the mouse and your apps to: {r['holder']}") + OFF)
     elif k == "helper":
         print(f"  + helper {r['name']}: {_short({'t': r['task']})}")
 
@@ -542,7 +544,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     print(f"{DIM}With {aura.cfg.model_name()}. Ctrl+C to tell it something or stop it.{OFF}")
     try:
         goal = " ".join(a.goal) or sys.stdin.read()
-        return _go(aura, p, aura.new_run(goal, **({"folder": Path(a.folder).resolve()} if a.folder else {})))
+        return _go(aura, p, aura.new_run(goal, background=a.background, **({"folder": Path(a.folder).resolve()} if a.folder else {})))
     finally:
         aura.close()
 
@@ -806,6 +808,7 @@ def main(argv: list[str] | None = None) -> int:
     c = add("run", cmd_run, "Do one job.")
     c.add_argument("goal", nargs="*")
     c.add_argument("--folder", help="Work in this folder instead of the workspace")
+    c.add_argument("--background", action="store_true", help="Leave the mouse, the keyboard and your apps alone. Only one job at a time can use them")
     c.add_argument("--model", help="Do it with this model from your settings. A part of its name will do")
     c.add_argument("--at", help="The address of the model server it is on, if this computer has no settings for it yet")
     c = add("use", cmd_use, "Pick which of your models does the work from now on, or list them.")

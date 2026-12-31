@@ -11,13 +11,14 @@ from .gate import Away, Person
 from .learn.lessons import Lessons
 from .learn.reconcile import learn_from
 from .learn.scripts import Scripts
+from .control import Control
 from .loop import MAX_DEPTH, MAX_HELPERS, Outcome, Run
 from .models import Model, ModelError
 from .sandbox import Sandbox
 from .skills import Skills
-from .store import Store
+from .store import Store, task_lines
 from .tools import files, plain, shell
-from .tools.base import Tool
+from .tools.base import Tool, clip
 
 
 class Aura:
@@ -34,6 +35,7 @@ class Aura:
         self.skills = Skills([self.cfg.home / "skills", self.cfg.workspace / "skills", *self.cfg.skill_folders])
         self.lessons = Lessons(self.store, self.cfg.unproven)
         self.scripts = Scripts(self.store)
+        self.control = Control(self.cfg.home)
         self.helper_slots = threading.Semaphore(MAX_HELPERS)
         self.runs: dict[str, Run] = {}
         self._models = dict(models or {})
@@ -91,7 +93,7 @@ class Aura:
             tools += plain.AGENT_TOOLS
         if self.cfg.browser.get("enabled", True):
             tools += [t for t in browse.TOOLS if t.name != "browser_fill" or "fill-forms" not in run.without]
-        if self.desktop is not None:
+        if not run.depth and not run.background and self.desktop is not None:       # one job drives this computer; helpers and background jobs never do
             tools += desk.TOOLS
         tools += self.addons()
         if run.depth == 0:
@@ -115,6 +117,10 @@ class Aura:
         run = Run(self, row["goal"], run_id=run_id)
         run.load()
         if say:
+            if (tasks := self.store.tasks(run_id)):              # one list for the whole session: what is asked now joins it
+                run.last_added = []
+                self.store.add_task(clip(" ".join(say.split()), 120), None, run_id, helper="")
+                say += "\n\n(Your task list. The last line is this new request.)\n" + task_lines(self.store.tasks(run_id))
             run.say(say)
             from .models import Turn
             run._add(Turn("user", run._messages()))
@@ -128,6 +134,7 @@ class Aura:
             self._browser.close_tabs(run.id)
         if self._desktop not in (None, "auto"):
             self._desktop.release(run.id)
+        self.control.release(run)
 
     def close(self) -> None:
         for r in list(self.runs.values()):

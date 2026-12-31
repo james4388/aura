@@ -59,11 +59,11 @@ textarea{flex:1;resize:none;min-height:44px;max-height:200px}
 </style>
 <aside><h1>Aura</h1><div class="model" id="model"></div><button class="new" id="new">New job</button><h2>Jobs</h2><div id="jobs"></div></aside>
 <main><div id="log" aria-live="polite"></div><div id="cards"></div>
-<form id="form"><div><textarea id="text" rows="1" placeholder="What should I do?" aria-label="What should Aura do"></textarea><button class="main" id="go">Start</button><button type="button" id="stop" hidden>Stop</button></div></form></main>
+<form id="form"><div><textarea id="text" rows="1" placeholder="What should I do?" aria-label="What should Aura do"></textarea><button class="main" id="go">Start</button><button type="button" id="give" hidden>Give it the mouse</button><button type="button" id="stop" hidden>Stop</button></div></form></main>
 <aside class="right"><h2>Tasks</h2><div id="tasks"></div><h2>What it learned</h2><div id="lessons"></div></aside>
 <script>
 const key=location.hash.slice(1),$=id=>document.getElementById(id);
-let S={runs:[],live:[],cards:[],tasks:[],lessons:[]},cur='',at=0,rows=[],asked=0,shown=0; // asked, shown: an older answer that comes late must not replace a newer one
+let S={control:{holder:'',waiting:[]},background:[],runs:[],live:[],cards:[],tasks:[],lessons:[]},cur='',at=0,rows=[],asked=0,shown=0; // asked, shown: an older answer that comes late must not replace a newer one
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
 const btn=(text,fn,cls)=>{const b=el('button',cls,text);b.type='button';b.onclick=fn;return b};
 async function api(path,body){const r=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{'X-Aura':key},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok||d.error)throw Error(d.error||'That did not work');return d}
@@ -80,6 +80,7 @@ function draw(r){
     case'question':return el('div','small','Asked: '+r.question+(r.answer?'. You said: '+r.answer:'. No answer.'));
     case'lessons':return el('div','small','Using '+r.ids.length+(r.ids.length>1?' lessons':' lesson')+' from earlier jobs.');
     case'learned':return (r.lessons||[]).length?el('div','small','Something to remember, not proven yet: '+r.lessons.map(l=>'when '+l.when+', '+l.do).join(' ')):null;
+    case'control':return r.state==='has'?null:el('div','small',r.state==='waits'?'Waiting for the mouse and your apps. This job has them: '+r.holder:'The mouse and your apps went to: '+r.holder);
     case'helper':return el('div','small','Started a helper, '+r.name+': '+r.task);
     case'check':return (r.problems||[]).length?el('div','small','A second look found: '+r.problems.join('; ')):null;
     case'error':return el('div','small','Problem: '+String(r.error).split('\n').filter(Boolean).pop());
@@ -95,13 +96,14 @@ function drawLog(){const l=$('log');l.replaceChildren();
   for(const r of rows){const e=draw(r);if(e)l.append(e)}
   if(S.live.includes(cur))l.append(el('div','small','Working…'));else{const v=verdictRow();if(v)l.append(v)}
   bottom()}
+const working=id=>S.control.holder===id?'working, has the mouse and your apps':S.control.waiting.includes(id)?'waiting for the mouse':S.background.includes(id)?'working in the background':'working';
 function drawSide(){
   $('model').textContent='Model: '+S.model;
-  $('jobs').replaceChildren(...S.runs.map(r=>{const b=btn('',()=>open(r.id),'job'+(r.id===cur?' on':''));b.append(el('b','',r.goal),el('span','',S.live.includes(r.id)?'working':r.outcome==='ok'?'right':r.outcome==='bad'?'wrong':r.status));return b}));
+  $('jobs').replaceChildren(...S.runs.map(r=>{const b=btn('',()=>open(r.id),'job'+(r.id===cur?' on':''));b.append(el('b','',r.goal),el('span','',S.live.includes(r.id)?working(r.id):r.outcome==='ok'?'right':r.outcome==='bad'?'wrong':r.status));return b}));
   const t=S.tasks.filter(t=>!cur||t.run===cur).reverse();
   $('tasks').replaceChildren(...(t.length?t.map(t=>{const d=el('div','task '+t.status);d.append(el('span','dot'),el('span','',t.title));if(t.note)d.title=t.note;return d}):[el('div','task small','Longer jobs show their steps here.')]));
   $('lessons').replaceChildren(...(S.lessons.length?S.lessons.slice(-12).reverse().map(x=>{const d=el('div','lesson','When '+x.situation+': '+x.advice+' ');d.append(el('i','',{kept:'Proven.',unclear:'Not enough evidence.',new:'Not tested yet.'}[x.status]||''));return d}):[el('div','task small','Nothing yet.')]));
-  const live=S.live.includes(cur);$('stop').hidden=!live;$('go').textContent=live?'Tell it':cur?'Go on':'Start';$('text').placeholder=live?'Add something while it works':cur?'Add to this job':'What should I do?';
+  const live=S.live.includes(cur);$('stop').hidden=!live;$('give').hidden=!live||!S.control.waiting.includes(cur);$('go').textContent=live?'Tell it':cur?'Go on':'Start';$('text').placeholder=live?'Add something while it works':cur?'Add to this job':'What should I do?';
   document.title='Aura · '+(S.cards.length?'needs you':S.live.length?'working':'ready')}
 function drawCards(){$('cards').replaceChildren(...S.cards.map(c=>{const d=el('div','card');d.append(el('b','',c.type==='approve'?c.summary+'?':c.summary));
   if(c.type==='approve'){d.append(el('p','','This '+c.why+'.'));if((c.details||'').trim())d.append(el('pre','',c.details))}
@@ -113,11 +115,12 @@ function drawCards(){$('cards').replaceChildren(...S.cards.map(c=>{const d=el('d
 async function refresh(){const typed=$('cards').querySelector('input:focus');const n=++asked,s=await api('state');if(n<shown)return;shown=n;S=s;drawSide();if(!typed)drawCards();if(!S.live.includes(cur))drawLog()}
 async function open(id){if(cur!==id){cur=id;rows=[]}if(id){const got=(await api('run?id='+encodeURIComponent(id))).rows;if(cur!==id)return;const have=new Set(got.map(r=>r.n));rows=[...got,...rows.filter(r=>!have.has(r.n))]}drawSide();drawLog()}
 $('new').onclick=()=>{open('');$('text').focus()};
+$('give').onclick=()=>api('control',{run:cur}).then(refresh,say);
 $('stop').onclick=()=>api('stop',{run:cur}).catch(say);
 $('text').oninput=e=>{e.target.style.height='auto';e.target.style.height=Math.min(200,e.target.scrollHeight)+'px'};
 $('text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('form').requestSubmit()}};
 $('form').onsubmit=async e=>{e.preventDefault();const t=$('text').value.trim();if(!t)return;try{const d=await api(cur?'say':'run',cur?{run:cur,text:t}:{goal:t});$('text').value='';$('text').style.height='auto';if(d.run!==cur){cur=d.run;rows=[]}await open(cur);await refresh()}catch(x){say(x)}};
-async function listen(){for(;;){try{const ev=await api('events?since='+at);let side=false,mine=false;for(const e of ev){at=e.n;if(e.kind==='row'){if(e.run===cur&&!rows.some(r=>r.n===e.row.n)){rows.push(e.row);mine=true}if(['start','end','tool','learned'].includes(e.row.kind))side=true}else side=true}
+async function listen(){for(;;){try{const ev=await api('events?since='+at);let side=false,mine=false;for(const e of ev){at=e.n;if(e.kind==='row'){if(e.run===cur&&!rows.some(r=>r.n===e.row.n)){rows.push(e.row);mine=true}if(['start','end','tool','learned','control'].includes(e.row.kind))side=true}else side=true}
   if(mine)drawLog();if(side)await refresh()}catch(e){await new Promise(r=>setTimeout(r,1500))}}}
 (async()=>{if(!key){$('log').append(el('div','empty','Open the address that Aura printed when it started.'));return}try{await refresh();at=S.at;drawLog();listen()}catch(e){say(e)}})();
 </script>

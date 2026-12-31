@@ -147,7 +147,7 @@ class Browser:
 
     def open_tab(self, run: "Run") -> "Page":
         with self._lock:
-            t = self.cdp.call("Target.createTarget", {"url": "about:blank"})["targetId"]
+            t = self.cdp.call("Target.createTarget", {"url": "about:blank", "background": bool(run.depth or run.background)})["targetId"]       # a helper's tab never comes to the front
             page = Page(self, t, run)
             self.pages.setdefault(run.id, []).append(page)
             return page
