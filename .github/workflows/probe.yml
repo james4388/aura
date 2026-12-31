@@ -10,6 +10,6 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
       - run: |
-          say -o talk.aiff "$(python3 -c "print('The quick brown fox jumps over the lazy dog near the river bank, and then it goes home to sleep. On Thursday we meet at half past nine to talk about the boiler and the ladder. ' * 12)")"
+          say -o talk.aiff "$(python3 -c "print('The quick brown fox jumps over the lazy dog near the river bank, and then it goes home to sleep. On Thursday we meet at half past nine to talk about the boiler and the ladder. ' * 4)")"
           uv run --frozen python probe.py
         env: { AURA_HOME: "/tmp/aura-home" }

@@ -1,17 +1,21 @@
-import json, os, subprocess, sys, tempfile, time
+import subprocess, sys, time
 from pathlib import Path
 from aura import hearing
 from aura.config import Config
-from aura.sandbox import Sandbox
 cfg = Config(home=Path("/tmp/aura-home"), workspace=Path("/tmp/ws")); cfg.workspace.mkdir(exist_ok=True)
-t = time.time(); hearing.fetch(cfg); print("fetch", round(time.time() - t, 1))
-p = Path("talk.aiff").resolve(); m = hearing.model(cfg)
-sb = Sandbox(cfg.workspace)
-for wall in (True, False, True):
-    s = os.path.realpath(tempfile.mkdtemp())
-    argv = [sys.executable, "-I", str(hearing.HEAR), json.dumps({"path": str(p), "do": "hear", "start": 0, "end": 300, "model": str(m), "language": ""})]
-    if wall:
-        argv = sb.wrap(argv, Path(s), False, s, write=[], read=[p, hearing.HEAR, m])
-    t = time.time(); r = subprocess.run(argv, capture_output=True, cwd=s)
-    print("wall", wall, sb.kind, round(time.time() - t, 1), "s", len(r.stdout), r.stdout[:150])
-    print("\n".join(x for x in r.stderr.decode(errors="replace").splitlines() if any(w in x.lower() for w in ("metal", "time", "backend", "threads")))[:2500])
+hearing.fetch(cfg); m = hearing.model(cfg)
+code = """
+import sys, time, av, numpy as np
+from pywhispercpp.model import Model
+gpu, n, flash = sys.argv[1] == "1", int(sys.argv[2]), sys.argv[3] == "1"
+turn = av.AudioResampler(format="flt", layout="mono", rate=16000)
+w = np.concatenate([x.to_ndarray().reshape(-1) for f in av.open("talk.aiff").decode(audio=0) for x in turn.resample(f)]).astype(np.float32)
+t = time.time(); m = Model(sys.argv[4], redirect_whispercpp_logs_to=None, print_progress=False, context_params={"use_gpu": gpu, "flash_attn": flash}, n_threads=n)
+t1 = time.time(); got = m.transcribe(w, language="auto"); print("GPU", gpu, "threads", n, "flash", flash, "sound", round(len(w) / 16000, 1), "s: load", round(t1 - t, 1), "listen", round(time.time() - t1, 1), str(got[0].text)[:60], flush=True)
+"""
+for gpu, n, flash in (("0", "3", "0"), ("0", "3", "1"), ("1", "2", "1")):
+    try:
+        r = subprocess.run([sys.executable, "-c", code, gpu, n, flash, str(m)], capture_output=True, text=True, timeout=150)
+        print(r.stdout[-300:], [x for x in r.stderr.splitlines() if "backend" in x.lower() or "metal" in x.lower() and "picking" in x.lower()][:6], r.returncode, r.stderr[-300:] if r.returncode else "", flush=True)
+    except subprocess.TimeoutExpired:
+        print("over 150 s", gpu, n, flash, flush=True)
