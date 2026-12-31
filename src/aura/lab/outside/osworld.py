@@ -122,10 +122,10 @@ def sound(cfg: "Config", say: Any) -> dict[str, tuple[float, float]]:
     """Each task's score with nothing done, and with OSWorld's own answer put in its place: what the comparing code is worth here."""
     out = {}
     for j in jobs(cfg):
-        got = []
+        got, said = [], ""
         for answer in (False, True):
             with tempfile.TemporaryDirectory(prefix="aura-osworld-") as t:
-                task = j.build(World(Path(t), random.Random(0)), "outside")
+                j.build(World(Path(t), random.Random(0)), "outside")
                 d = _task(cfg, j)
                 e = d["evaluator"]
                 for r, x in zip(_all(e["result"]), _all(e.get("expected") or [])) if answer else []:
@@ -133,10 +133,13 @@ def sound(cfg: "Config", say: Any) -> dict[str, tuple[float, float]]:
                         for p, u in zip(_all(r["path"]), _all(x["path"])):
                             _place(Path(t), p).parent.mkdir(parents=True, exist_ok=True)
                             shutil.copyfile(get(cfg, u), _place(Path(t), p))
-                wrong = task.check("")
-                got.append(1.0 if not wrong else float(re.search(r"gives it ([\d.e-]+)", wrong)[1]))        # type: ignore[index]
+                try:
+                    score, said = compare(cfg, d, Path(t))
+                except RuntimeError as x:
+                    score, said = 0.0, str(x)
+                got.append(score)
         out[j.name.split("/")[0]] = (got[0], got[1])
-        say(f"  {j.name.split('/')[0]:<28} nothing done {got[0]:g}, their answer {got[1]:g}")
+        say(f"  {j.name.split('/')[0]:<28} nothing done {got[0]:g}, their answer {got[1]:g}" + (f"  ({' '.join(said.split())[-300:]})" if got[1] < 1 else ""))
     return out
 
 
