@@ -5,7 +5,7 @@ import subprocess
 import time
 
 import pytest
-from helpers import call
+from helpers import FakePerson, call
 from test_browser import _rows, chrome_path, go, ref, site  # noqa: F401
 
 from aura.browser import chrome as C
@@ -103,3 +103,15 @@ def test_it_is_off_until_the_person_switches_it_on(tmp_path):
     assert not Config.load(tmp_path).own_chrome
     set_top(tmp_path, "own_chrome", True)
     assert Config.load(tmp_path).own_chrome
+
+
+def test_letting_a_program_in_is_for_the_person():
+    from aura.gate import OPENS_BROWSER, SIGN_IN, Gate, Theirs, button_risks
+    says = "Allow remote debugging? An external app wants full control over this Chrome session"
+    assert button_risks("Allow", says, modal=True, app="Google Chrome") == {OPENS_BROWSER}
+    assert button_risks("Allow remote debugging for this browser instance", role="checkbox") == {OPENS_BROWSER}
+    assert not button_risks("Cancel", says, modal=True)
+    with pytest.raises(Theirs):
+        Gate(FakePerson()).check("r", "app_click", "click Allow", {OPENS_BROWSER})
+    assert button_risks("Allow", "Allow Notes to use the camera?", modal=True) == {SIGN_IN} == button_risks("Always allow")
+    assert not button_risks("Allow all", "We use cookies") and not button_risks("Allowance") and not button_risks("Learn about remote debugging", role="link")

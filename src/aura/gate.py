@@ -23,18 +23,18 @@ from typing import Iterator, Protocol
 
 MONEY, SEND, DELETE, SIGN_IN, TERMS = "money", "send", "delete", "sign_in", "terms"
 INSTALL, SETTINGS = "install", "settings"
-HAND_IN, STATEMENT, CODE_ACTS = "hand_in", "statement", "code_acts"
+HAND_IN, STATEMENT, CODE_ACTS, OPENS_BROWSER = "hand_in", "statement", "code_acts", "opens_browser"
 READ_OUTSIDE, WRITE_OUTSIDE, COMMAND, NETWORK = "read_outside", "write_outside", "command", "network"
 PAGE_CODE, BLIND, ADDON, SKILL = "page_code", "blind_click", "add_on", "skill"
 
 #: These always need the person, every time. No setting changes that.
-ALWAYS_ASK = frozenset({MONEY, SEND, DELETE, SIGN_IN, TERMS, INSTALL, SETTINGS, HAND_IN, STATEMENT, CODE_ACTS})
+ALWAYS_ASK = frozenset({MONEY, SEND, DELETE, SIGN_IN, TERMS, INSTALL, SETTINGS, HAND_IN, STATEMENT, CODE_ACTS, OPENS_BROWSER})
 
 WORDS = {
     MONEY: "spends money", SEND: "sends or posts something as you", DELETE: "deletes, overwrites or cancels something",
     SIGN_IN: "signs in, opens an account or grants access", TERMS: "accepts terms for you",
     HAND_IN: "hands in a form as you", STATEMENT: "states something as true, or signs, in your name",
-    CODE_ACTS: "runs its own code in the page that can press or send things",
+    CODE_ACTS: "runs its own code in the page that can press or send things", OPENS_BROWSER: "opens your whole browser to a program",
     INSTALL: "installs or removes software", SETTINGS: "changes settings",
     READ_OUTSIDE: "reads outside the folders you gave me", WRITE_OUTSIDE: "writes outside the folders you gave me",
     COMMAND: "runs a command with no sandbox around it", NETWORK: "lets a command use the internet",
@@ -84,6 +84,8 @@ _LAST_HEAD = re.compile(r"\b(review|summary|final step|last step|declaration|sub
 _STATES = re.compile(r"\b(i|we) (do |also |hereby |solemnly |further |both )*(certify|declare|attest|swear|affirm|warrant|confirm that|acknowledge that|represent that)\b|\bunder penalt(y|ies)\b|\bje (certifie|déclare|soussigné)|\bich (versichere|erkläre|bestätige)|"
                      r"\b(certifico|declaro)\b|tôi (cam đoan|xác nhận|cam kết)|誓約|宣誓", _I)
 _SIGNS = re.compile(r"^(e-?|electronically |digitally )?sign(?!\W*(in|out|up|on|off)\b)\b|^(certify|attest)\b|\bsign (and|&) \w+|\b(and|&) sign$|\b(your|my|electronic|e-?|digital) ?signature\b|^signature\b|\btype your (full |legal )?name (to|as) (sign|your)", _I)
+#: A program or a site asks for something of the person's: the camera, the network, a folder. Not the cookies of a page.
+_ALLOW = re.compile(r"^(always |yes, )?(allow|grant|permit)\b|^cho phép|^許可|^허용|^permitir|^autoriser|^erlauben|^zulassen", _I)
 _NOT_A_BUTTON = ("textbox", "text_field", "searchbox", "combobox", "document", "slider", "heading", "image", "tree_item", "list_item", "row", "cell")
 #: Code for a page that doesn't only read it.
 _CODE_ACTS = re.compile(r"\bsubmit\b|requestSubmit|\bclick\b|dispatchEvent|\bfetch\b|XMLHttpRequest|sendBeacon|WebSocket|\.open\(|\blocation\b\s*(=|\.(assign|replace|href\s*=))|\beval\b|\bFunction\b|\]\s*\(", _I)
@@ -158,6 +160,11 @@ def button_risks(name: str, around: str = "", *, role: str = "button", app: str 
             risks.add(DELETE)
     if role in ("checkbox", "radio", "slider", "combobox", "button") and _SETTINGS_APPS.search(app) and role != "link":
         risks.add(SETTINGS)
+    if role not in _NOT_A_BUTTON and role != "link":
+        if re.search(r"\bremote debugging\b", name if role == "checkbox" else f"{name} {around}", _I) and (_ALLOW.search(name) or not name):
+            return {OPENS_BROWSER}                     # Chrome's own question about letting Aura in is never Aura's to answer
+        if _ALLOW.search(name) and not re.search(r"\bcookies?\b", f"{name} {around}", _I):
+            risks.add(SIGN_IN)
     return risks | _hands_in(name, around, page, role, modal)
 
 
@@ -283,6 +290,8 @@ class Gate:
         if STATEMENT in risks:
             raise Theirs("This states something as true, or signs, in the person's name, so only they can do it. Get everything else ready, then use hand_over: say what it states, "
                          "and ask them to tick it, sign or press the button themselves, together with handing it in")
+        if OPENS_BROWSER in risks:
+            raise Theirs("This lets a program into the person's whole browser. Only they press that, in their own Chrome; wait for them, or go on without it")
         open_risks = []
         for r in sorted(risks):
             rule = self.policy.get(r, "ask")
