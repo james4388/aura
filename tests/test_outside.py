@@ -73,3 +73,34 @@ def test_only_the_very_file_is_used(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="isn't the file"):
         fetch.fetch("https://example.org/x.whl", "0" * 64, tmp_path / "x", ("a/",))
     assert not (tmp_path / "x").exists()
+
+
+def test_office_tasks_get_their_files_and_are_scored(tmp_path, monkeypatch):
+    """With made-up files: the real ones are fetched only when a person runs the benchmark."""
+    import json
+
+    import openpyxl
+
+    from aura.config import Config
+    from aura.lab.jobs import World
+    from aura.lab.outside import osworld
+    code, cfg = tmp_path / "code", Config(home=tmp_path / "h", workspace=tmp_path / "w")
+    (code / "evaluation_examples/examples/libreoffice_calc").mkdir(parents=True)
+    task = {"instruction": "Add up the rows.", "config": [{"type": "download", "parameters": {"files": [{"url": "u/book.xlsx", "path": "/home/user/Desktop/book.xlsx"}]}}, {"type": "open", "parameters": {}}],
+            "evaluator": {"func": "compare_table", "result": {"type": "vm_file", "path": "/home/user/Desktop/book.xlsx", "dest": "book.xlsx"}, "expected": {"type": "cloud_file", "path": "u/gold.xlsx", "dest": "gold.xlsx"}}}
+    (code / "evaluation_examples/examples/libreoffice_calc/abcdef12-0.json").write_text(json.dumps(task))
+    book = tmp_path / "book.xlsx"
+    openpyxl.Workbook().save(book)
+    monkeypatch.setattr(osworld, "files", lambda cfg: code)
+    monkeypatch.setattr(osworld, "get", lambda cfg, url: book)
+    monkeypatch.setattr(osworld, "TASKS", {"calc": "abcdef12"})
+    monkeypatch.setattr(osworld, "ALL", 1)
+    seen = []
+    monkeypatch.setattr(osworld, "compare", lambda cfg, d, folder: (seen.append(folder), (0.5, "half of it"))[1])
+    job, = osworld.jobs(cfg)
+    folder = tmp_path / "job"
+    folder.mkdir()
+    t = job.build(World(folder, None), "outside")
+    assert t.goal.startswith("Add up the rows.\n\nThe file this is about is Desktop/book.xlsx") and (folder / "Desktop/book.xlsx").exists()
+    assert t.check("") == "OSWorld's code gives it 0.5 of 1: half of it" and seen == [folder]
+    assert osworld.sound(cfg, lambda s: None) == {"osworld-calc-abcdef12": (0.5, 0.5)}

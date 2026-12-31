@@ -202,27 +202,35 @@ def at_once(mod: Any, n: int = 3) -> dict[str, float]:
     return {"at_once": n, "alone_s": round(t, 1), "together_s": round(took, 1), "times_as_fast": round((sum(w for _, w in all_of) / max(took, 0.01)) / (max(wrote, 1) / max(t, 0.01)), 1)}
 
 
-def outside(lab: "Lab", runs: list["Result"], of: int) -> str:
+def outside(lab: "Lab", runs: list["Result"], of: int, which: str = "miniwob") -> str:
     """A public benchmark's score, beside public ones and beside what Aura did before on this computer. For the person's eyes only."""
-    from .outside import miniwob
+    from .outside import miniwob, osworld
     n, ok = len(runs), sum(r.ok for r in runs)
     if not n:
         return "Nothing was finished, so there is no score."
     lo, hi = interval(ok, n)
-    out = [f"MiniWoB++: right in {ok} of {n}, {100 * ok / n:.0f}%. " + (f"Only {n} of the {of} were done, picked by chance, so" if n < of else "Going by chance alone,")
+    out = [f"{'MiniWoB++' if which == 'miniwob' else 'OSWorld, office files'}: right in {ok} of {n}, {100 * ok / n:.0f}%. " + (f"Only {n} of the {of} were done, picked by chance, so" if n < of else "Going by chance alone,")
            + f" it could be anything from {100 * lo:.0f}% to {100 * hi:.0f}%."]
     if (left := [r for r in runs if not r.ok and r.job.split("/")[0].removeprefix("miniwob-") in miniwob.PASSWORDS]):
         out.append(f"{len(left)} of the misses want a password typed, which Aura leaves to you.")
     here = [(100 * ok / n, "this run")]
     past: dict[str, list[int]] = {}
-    for r in lab.store.all("SELECT trial, ok, data FROM lab_runs WHERE side='outside' AND model=? ORDER BY id", (lab.model_name,)):
+    for r in lab.store.all("SELECT trial, ok, data FROM lab_runs WHERE side='outside' AND job LIKE ? AND model=? ORDER BY id", (which + "-%", lab.model_name)):
         d = json.loads(r["data"] or "{}")
         if not d.get("void"):
             past.setdefault(d.get("commit") or d.get("code") or "?", []).append(r["ok"])
     now = next((r.data.get("commit") or r.data.get("code") for r in runs), "")
     here += [(100 * sum(v) / len(v), f"Aura {k} before, {len(v)} tasks") for k, v in past.items() if k != now]
-    out.append("Beside public scores, percent of all 125 tasks in five variants. Those were given the task in words beforehand, here Aura reads it on the page:")
-    for p, who in sorted([*here, *((v, k) for k, v in miniwob.PUBLIC.items())], reverse=True):
+    if which == "miniwob":
+        public = miniwob.PUBLIC
+        out.append("Beside public scores, percent of all 125 tasks in five variants. Those were given the task in words beforehand, here Aura reads it on the page:")
+    else:
+        kinds = {k: [r.ok for r in runs if r.job.startswith(f"osworld-{k}-")] for k in osworld.KINDS}
+        out.append("By kind: " + ", ".join(f"{osworld.KINDS[k][0]} {sum(v)} of {len(v)}" for k, v in kinds.items() if v) + ".")
+        public = {k: 100 * sum(v) / sum(n for _, n in osworld.KINDS.values()) for k, v in osworld.PUBLIC.items()}
+        out.append(f"Beside public scores, percent of all {sum(n for _, n in osworld.KINDS.values())} office tasks. Those had the file open in LibreOffice and worked mostly with the mouse; here Aura changes the file itself, "
+                   f"in the {osworld.ALL} tasks where only the file counts. So this is a rough comparison:")
+    for p, who in sorted([*here, *((v, k) for k, v in public.items())], reverse=True):
         out.append(f"  {'>' if (p, who) in here else ' '} {p:5.1f}  {who}")
     return "\n".join(out)
 

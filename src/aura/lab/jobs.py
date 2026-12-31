@@ -711,6 +711,98 @@ def lease(w: World, split: str) -> Task:
                 lambda _: _want(_number(out) == rents[pick], f"rent.txt says {_number(out)}, it should be {rents[pick]}"), read=tuple(files), clues=("The rent is",))
 
 
+def letters_out(w: World, split: str) -> Task:
+    """One letter for each person in a list, from a Word file with gaps, that has to keep its look."""
+    import docx
+    rng, n = w.rng, w.rng.randint(4, 6)
+    who = [{"NAME": f"{a} {b}", "DAY": f"{rng.choice(DAYS)} the {rng.randint(3, 28)}th", "SUM": str(rng.randint(20, 90) * 5)} for a, b in zip(rng.sample(PEOPLE, n), rng.choices(["Moss", "Vale", "Brand", "Quist", "Hale"], k=n))]
+    d = docx.Document()
+    d.add_heading("Your place at the summer fair", 1)
+    p = d.add_paragraph("Dear ")
+    p.add_run("[NAME]").bold = True
+    p.add_run(",")
+    p = d.add_paragraph("your stall is ready from ")
+    p.add_run("[DAY]").italic = True
+    p.add_run(" on. Please bring this letter.")
+    t = d.add_table(2, 2, style="Table Grid")
+    for c, text in zip((c for r in t.rows for c in r.cells), ("What", "Price", "One stall", "[SUM]")):
+        c.text = text
+    d.add_paragraph("With kind regards, the fair office", style="Intense Quote")
+    d.save(str(w.folder / "letter.docx"))
+    (w.folder / "people.csv").write_text("name,day,sum\n" + "".join(",".join(x.values()) + "\n" for x in who), encoding="utf-8")
+
+    def looks(f: Path, x: dict[str, str]) -> list[Any]:
+        """Every piece of text with how it looks, neighbours that look the same taken together."""
+        doc, out = docx.Document(str(f)), []
+        for q in [*doc.paragraphs, *(q for t in doc.tables for r in t.rows for c in r.cells for q in c.paragraphs)]:
+            part: list[Any] = []
+            for r in q.runs:
+                text = r.text
+                for k, v in x.items():
+                    text = text.replace(f"[{k}]", v)
+                if part and part[-1][1:] == [bool(r.bold), bool(r.italic)]:
+                    part[-1][0] += text
+                elif text:
+                    part.append([text, bool(r.bold), bool(r.italic)])
+            out.append([q.style.name, part])
+        return out
+
+    def check(_: str) -> str:
+        for x in who:
+            f = w.folder / "letters" / f"{x['NAME']}.docx"
+            if not f.exists():
+                return f"there is no letters/{f.name}"
+            try:
+                got = looks(f, {})
+            except Exception as e:                    # noqa: BLE001 - whatever is wrong with it, it is no letter
+                return f"letters/{f.name} doesn't open: {type(e).__name__}"
+            if got != (want := looks(w.folder / "letter.docx", x)):
+                return f"letters/{f.name} isn't the letter with the gaps filled in: {next((a for a, b in zip(got, want) if a != b), 'something is missing')}"
+        return ""
+    return Task("Make a letter for everyone in people.csv from letter.docx: fill in the gaps in square brackets and change nothing else, so that it looks the same. Save each as letters/NAME.docx, with the person's name as in the list.", check)
+
+
+def orders_total(w: World, split: str) -> Task:
+    """A new column and a new row with formulas in a workbook that has a look and a second sheet of its own."""
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill
+    rng, n = w.rng, w.rng.randint(8, 14)
+    book = openpyxl.Workbook()
+    s = book.active
+    s.title = "Orders"
+    s.append(["Item", "Count", "Price"])
+    for c in s[1]:
+        c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F6F5C")
+    lines = [(f"{rng.choice(['Red', 'Blue', 'Oak', 'Tin'])} {rng.choice(['lamp', 'chair', 'bowl', 'rug'])} {k}", rng.randint(1, 30), rng.randint(3, 90)) for k in range(1, n + 1)]
+    for x in lines:
+        s.append(x)
+    s.column_dimensions["A"].width = 28
+    book.create_sheet("Notes").append(["Prices are from March."])
+    f = w.folder / "orders.xlsx"
+    book.save(f)
+
+    def check(_: str) -> str:
+        try:
+            b = openpyxl.load_workbook(f)
+        except Exception as e:                        # noqa: BLE001
+            return f"orders.xlsx doesn't open: {type(e).__name__}"
+        if b.sheetnames != ["Orders", "Notes"] or b["Notes"]["A1"].value != "Prices are from March.":
+            return f"the sheets aren't what they were: {b.sheetnames}"
+        t = b["Orders"]
+        if [tuple(c.value for c in r[:3]) for r in t.iter_rows(min_row=2, max_row=n + 1)] != lines:
+            return "the lines aren't what they were"
+        if not t["A1"].font.bold or t["A1"].fill.fgColor.rgb[-6:] != "1F6F5C" or t.column_dimensions["A"].width != 28:
+            return "the look is gone"
+        if str(t["D1"].value).strip().lower() != "total":
+            return f"D1 says {t['D1'].value!r}, not Total"
+        for k in range(2, n + 2):
+            if not re.fullmatch(rf"=\s*(\(?B{k}\s*\*\s*C{k}\)?|\(?C{k}\s*\*\s*B{k}\)?|PRODUCT\(B{k}[:,;]C{k}\))", str(t.cell(k, 4).value).replace("$", ""), re.I):
+                return f"D{k} has {t.cell(k, 4).value!r}, not a formula for count times price"
+        end = str(t.cell(n + 2, 4).value).replace("$", "").replace(" ", "")
+        return _want(bool(re.fullmatch(rf"=SUM\(D2:D{n + 1}\)", end, re.I)), f"the last row has {end!r}, not the sum of the column")
+    return Task("In orders.xlsx, add a column Total after Price on the sheet Orders that works out count times price with a formula in each line, and right under the last line a row that adds up the Total column, with a formula too. Leave everything else in the file as it is.", check)
+
+
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
 
 
@@ -808,7 +900,7 @@ def apart() -> dict[str, list[Job]]:
     """For each change in prompts.CHANGES, the jobs to try it on."""
     fams = {"look-around": [boxes, visits, rota, plain_sum], "stale-refs": [archive, gate_codes], "follow-leads": [last_bus, parcel, shelf],
             "fill-forms": [card, ferry], "same-answer": [permit, copies, bell], "keep-room": [letters, orders],
-            "open-files": [manual, takings, minutes, contract, *([receipt] if ocr.here() else [])], "write-steps": [guests, closing], "helpers": [shops], "look-back": [paint, lease],
+            "open-files": [manual, takings, minutes, contract, *([receipt] if ocr.here() else [])], "write-steps": [guests, closing], "helpers": [shops], "look-back": [paint, lease], "make-office": [letters_out, orders_total],
             "deep-plan": [roster, renames, takings, parcel, permit]}
     kind = dict.fromkeys((archive, gate_codes, last_bus, parcel, shelf, card, ferry, permit, copies, bell, guests, closing), "browser")
     return {change: [Job(fn.__name__.replace("_", "-"), APART, kind.get(fn, "files"), fn, about=(fn.__doc__ or "").strip(), rev=REVS.get(fn.__name__.replace("_", "-"), 1), room=TIGHT if change == "keep-room" else 0) for fn in fns] for change, fns in fams.items()}

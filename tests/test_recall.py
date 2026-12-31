@@ -27,7 +27,7 @@ def test_documents_are_found_by_what_they_said_and_not_by_their_name(make):
     for n, say in enumerate(["Dogs are welcome in the yard.", "The boiler is serviced in March.", "Nothing here."]):
         (r.folder / f"scan{n}.docx").write_bytes(papers.docx([f"# Paper {n}", say]))
         files.read_file(r, f"scan{n}.docx")
-    (r.folder / "note.txt").write_text("Đường đi Huế, gặp Łukasz lúc chín giờ")
+    (r.folder / "note.txt").write_text("Đường đi Huế, gặp Łukasz lúc chín giờ", encoding="utf-8")
     files.read_file(r, "note.txt")
     find = lambda w: [os.path.basename(h["ref"]) for h in a.recall.find(w)]
     assert find("when is the boiler serviced") == ["scan1.docx"] and find("dog")[0] == "scan0.docx"

@@ -388,13 +388,21 @@ def _outside(a: argparse.Namespace, lab: Any, main: Any, watch: Any) -> int:
     """A public benchmark in Aura's own lab. The score is for the person; nothing is learned from it and nothing of it goes anywhere."""
     from .lab import bench
     from .lab.mine import records
-    from .lab.outside import miniwob
+    from .lab.outside import miniwob, osworld
+    it, title, what = {"miniwob": (miniwob, "MiniWoB++", "small web tasks, in Aura's own browser"), "osworld": (osworld, "OSWorld's office tasks", "Excel, PowerPoint and Word tasks, on copies in a folder of their own")}[a.outside]
     try:
-        jobs = miniwob.jobs(lab.cfg)
+        if a.what == "tools":
+            if it is miniwob:
+                print("MiniWoB++ keeps its score itself, so there is nothing to try without a model.")
+                return 2
+            got = osworld.sound(lab.cfg, print)
+            print(f"\n{len(got)} tasks. With nothing done {sum(x >= 1 for x, _ in got.values())} count as right, with OSWorld's own answers {sum(y >= 1 for _, y in got.values())}.")
+            return 0
+        jobs = it.jobs(lab.cfg)
     except RuntimeError as e:
         print(str(e).capitalize())
         return 1
-    jobs = [j for j in jobs if not a.family or j.about in a.family]
+    jobs = [j for j in jobs if not a.family or j.about in a.family or j.family.removeprefix(f"{a.outside}-").startswith(tuple(a.family))]
     notes, repeats = bench.Notes(lab, main, a.fresh), a.repeats or 1
     if describe(main)["provider"] not in ("this computer", "own network") and not a.standin:
         if not (getattr(main, "price", None) or (0,))[0]:
@@ -405,13 +413,15 @@ def _outside(a: argparse.Namespace, lab: Any, main: Any, watch: Any) -> int:
             return 1
     if a.minutes:
         lab.until = time.monotonic() + 60 * a.minutes
-    print(f"\n{BOLD}MiniWoB++{OFF} with {lab.model_name}: {len(jobs) * repeats} small web tasks, in Aura's own browser. Your mouse stays free." + (f" It stops by itself after {a.minutes} minutes." if a.minutes else ""))
+    if it is osworld:
+        print("The task files (about 40 MB) and the Python packages of OSWorld's comparing code (about 500 MB) are fetched once and kept away from Aura's own.")
+    print(f"\n{BOLD}{title}{OFF} with {lab.model_name}: {len(jobs) * repeats} {what}. Your mouse stays free." + (f" It stops by itself after {a.minutes} minutes." if a.minutes else ""))
     with watch.over(lab):
-        runs = bench.model(lab, jobs, repeats, notes.trial("miniwob"), "outside")
-    print(f"\n{bench.outside(lab, runs, len(jobs) * repeats)}")
+        runs = bench.model(lab, jobs, repeats, notes.trial(a.outside), "outside")
+    print(f"\n{bench.outside(lab, runs, len(jobs) * repeats, a.outside)}")
     if a.report:
         rep = bench.report(lab, main, {}, runs, len(jobs) * repeats)
-        Path(a.report).write_text(bench.dump({**rep, "what": "MiniWoB++ in Aura's lab", "changes": {}}), encoding="utf-8")
+        Path(a.report).write_text(bench.dump({**rep, "what": f"{title} in Aura's lab", "changes": {}}), encoding="utf-8")
         f = Path(a.report).with_suffix(".zip")
         print(f"\nThe report and the record of {records(lab, f, Path(a.report))} runs, with no names, folders or addresses of yours: {f}")
     if lab.cut or lab.stopping:
@@ -961,7 +971,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--fresh", action="store_true", help="bench: start over, where it would go on with one that was stopped")
     c.add_argument("--prove", nargs="*", metavar="CHANGE", help="bench: then also do jobs with and without a change to Aura, to see if it helps. With no name: those that aren't settled")
     c.add_argument("--planner", metavar="MODEL", help="bench --prove deep-plan: the bigger model that plans, by its name in your settings or on the server at --at")
-    c.add_argument("--outside", choices=["miniwob"], help="bench: a public benchmark instead of Aura's own jobs, fetched from its makers the first time")
+    c.add_argument("--outside", choices=["miniwob", "osworld"], help="bench: a public benchmark instead of Aura's own jobs, fetched from its makers the first time")
     c.add_argument("--minutes", type=int, default=0, help="bench: start nothing new once so many minutes have passed. The same command goes on from there")
     c.add_argument("--csv", help="compare: write every run to this file")
     c.add_argument("--json", help="compare: write the table and every run to this file")

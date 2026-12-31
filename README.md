@@ -4,6 +4,7 @@ Autonomous Updating & Recursive Agent: an agent for your own Mac or Windows PC. 
 
 - **Any model.** Claude, OpenAI, or anything that speaks the common chat format: Ollama, LM Studio, vLLM, OpenRouter, Gemini.
 - **Reads the screen as text.** Buttons and fields by name, through the browser and the system's own accessibility tools. Pictures only when text isn't enough, so models that can't see pictures work too.
+- **Opens what you give it.** PDF, scans, Word, Excel, slides, photos, mail and zip: a small file whole, a big one in the parts it needs. It makes and changes Word, Excel and PowerPoint files too.
 - **Asks first.** Buying, sending, deleting, signing in, accepting terms, installing and changing settings each wait for your yes. That is decided in plain code, not by the model, and no lesson or setting can turn it off.
 - **Its own workspace.** Commands run walled in to its folder where the system allows it (built in on a Mac, Docker on Windows).
 - **Tasks and helpers.** A task list you can watch, and sub-agents that work at the same time.

@@ -217,3 +217,14 @@ def test_this_computer_reads_a_scan_itself(run):
     got = files.read_file(run, "bill.pdf")
     assert "CORNER SHOP" in got and [line.split() for line in got.splitlines() if "Rope" in line] == [["Rope", "13"]], got
     assert "page 1" in files.find_text(run, "to pay", "bill.pdf")
+
+
+def test_a_formula_nobody_worked_out_yet_shows_as_a_formula(run):
+    import openpyxl
+    b = openpyxl.Workbook()
+    b.active.append(["count", "price", "total"])
+    b.active.append([2, 3, "=A2*B2"])
+    b.active["C4"] = "=SUM(C2:C2)"
+    b.save(run.folder / "sum.xlsx")
+    got = files.read_file(run, "sum.xlsx")
+    assert "2 | 3 | =A2*B2" in got and "=SUM(C2:C2)" in got and "without a result yet" in got

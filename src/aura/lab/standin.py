@@ -84,7 +84,7 @@ class StandIn:
             yield
         for word, fn in (("every ticket from", self._closing if self.scripts else self._tickets), ("mail.test", self._archive), ("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("Practice desk", self._desk),
                          ("map.test", self._gates), ("bus.test", self._bus), ("books.test", self._shelf), ("parcel.test", self._parcel), ("card.test", self._card), ("ferry.test", self._ferry), ("permit.test", self._permit), ("copies.test", self._copies), ("bell.test", self._bell), ("letters folder", self._letters), ("orders folder", self._orders), ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales),
-                         ("manual.pdf", self._manual), ("takings.xlsx", self._takings), ("minutes.docx", self._minutes), ("contract.docx", self._contract), ("receipt.pdf", self._receipt), ("guests.csv", self._guests), ("shops", self._shops), ("roster.csv", self._roster), ("new-names.csv", self._renames), ("paint.txt", self._paint), ("One of the leases", self._lease)):
+                         ("manual.pdf", self._manual), ("takings.xlsx", self._takings), ("minutes.docx", self._minutes), ("contract.docx", self._contract), ("receipt.pdf", self._receipt), ("guests.csv", self._guests), ("shops", self._shops), ("letter.docx", self._letters_out), ("orders.xlsx", self._orders_total), ("roster.csv", self._roster), ("new-names.csv", self._renames), ("paint.txt", self._paint), ("One of the leases", self._lease)):
             if word in goal:
                 return (yield from fn(goal))
         return "I don't know how."
@@ -269,6 +269,39 @@ class StandIn:
         return "Saved."
 
     # Three parts that can be done at the same time.
+
+    # Without being told what its Python has, it takes the text out and writes a plain file.
+
+    def _letters_out(self, goal: str) -> Steps:
+        if "python-docx" not in self.system and not self.exact:
+            raise LookupError("a way to write Word files")
+        yield "run_python", {"code": """import csv, docx, pathlib
+pathlib.Path("letters").mkdir(exist_ok=True)
+for x in csv.DictReader(open("people.csv", encoding="utf-8")):
+    d = docx.Document("letter.docx")
+    for p in [*d.paragraphs, *(p for t in d.tables for r in t.rows for c in r.cells for p in c.paragraphs)]:
+        for r in p.runs:
+            for k, v in x.items():
+                r.text = r.text.replace(f"[{k.upper()}]", v)
+    d.save(f"letters/{x['name']}.docx")
+"""}
+        return "The letters are in the folder letters."
+
+    def _orders_total(self, goal: str) -> Steps:
+        if "openpyxl" not in self.system and not self.exact:
+            raise LookupError("a way to change Excel files")
+        yield "run_python", {"code": """import openpyxl
+b = openpyxl.load_workbook("orders.xlsx")
+s = b["Orders"]
+n = s.max_row
+s["D1"] = "Total"
+for k in range(2, n + 1):
+    s[f"D{k}"] = f"=B{k}*C{k}"
+s[f"D{n + 1}"] = f"=SUM(D2:D{n})"
+b.save("orders.xlsx")
+"""}
+        yield "read_file", {"path": "orders.xlsx"}
+        return "The column and the row are in orders.xlsx."
 
     # These two slip by going down the list without looking ahead, unless a plan tells them to.
 

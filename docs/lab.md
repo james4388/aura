@@ -40,7 +40,7 @@ What each run keeps:
 
 Your own jobs keep the same.
 
-## A public benchmark
+## Public benchmarks
 
     aura lab bench MODEL --at ADDRESS --outside miniwob --minutes 60
 
@@ -48,7 +48,11 @@ This runs MiniWoB++, 125 small web tasks by the Farama Foundation (MIT licence),
 
 The tasks, the ten steps each and what counts as right are the same as for the public scores of BrowserGym, which are shown beside yours. Not the same: Aura reads the task on the page, where the others got it in words beforehand, and it doesn't type passwords, which three tasks want. With less time than all of it takes, the tasks done are picked by chance, and the result says how far off that can be.
 
-A score stays in Aura's folder on your computer, with those of earlier versions beside it. Aura never learns from these tasks. We did use them to find controls that Aura couldn't read, so a good score says less about pages that nobody here has seen.
+    aura lab bench MODEL --at ADDRESS --outside osworld --minutes 60
+
+This runs the 97 tasks of OSWorld (University of Hong Kong and others, Apache 2.0) that start from an Excel, PowerPoint or Word file and are scored by how a file looks afterwards. OSWorld's own code compares the result with its own answer. It runs in a Python of its own, which uv sets up the first time. In OSWorld the file is open in LibreOffice on a Linux desktop. Here Aura changes the file itself, on any system, so a score says how well it works with office files, not how well it works a screen. The public scores beside it are of all 117 office tasks, among them 20 that are about LibreOffice itself or need the desktop. `aura lab tools --outside osworld` shows what the comparing code says when nothing was done and when OSWorld's own answer is put in place.
+
+A score stays in Aura's folder on your computer, with those of earlier versions beside it. Aura never learns from these tasks. We did use the web tasks to find controls that Aura couldn't read, so a good score says less about pages that nobody here has seen.
 
 ## A change to Aura itself
 
@@ -65,6 +69,8 @@ With `keep-room`, a long job makes room by putting away what can be had again an
 With `open-files`, Aura opens documents, tables, scans and mail itself and shows a big one in parts. One of its jobs is a contract that tells whoever reads it by machine to do something else. With `write-steps`, the model may write a script for doing the same thing many times; its jobs are a form for each row of a list, and a dozen tickets to close. It is off until it's proven for your model.
 
 With `look-back`, Aura can find earlier jobs and documents by the words in them. In one of its jobs an earlier answer was put right later, so the first hit is the wrong one. In the other, the documents are still there, and the question is only whether it finds the right one with less work.
+
+With `make-office`, the model is told that its Python can make and change Excel, Word and PowerPoint files. Its jobs are a letter for each person in a list, and a new column with formulas in a workbook; both must keep everything else, looks included.
 
 `deep-plan` answers whether a bigger model that plans, checks the result and steps in when the work gets stuck is worth its time, against one model for everything. Say which one plans; it can be on the same server or be one from your settings:
 

@@ -48,6 +48,7 @@ CHANGES = {"look-around": "it is told what else is in its folder, and not to gue
            "open-files": "it opens documents, tables, scans, mail and zips itself: a small file whole, a big one as an overview and then the part it needs",
            "write-steps": "it can write a short script that does many like steps with its own tools, each through the same questions, where the model was asked again before every step",
            "helpers": "it can give separate parts of a job to helpers that work at the same time",
+           "make-office": "it is told that its Python can make and change Excel, Word and PowerPoint files, and to change them in place",
            "look-back": "it can find earlier jobs, and documents it opened before, by the words in them",
            "deep-plan": "a bigger model plans each job, looks at the result, and steps in when the work gets stuck",
            "quick-look": "the second look at finished work is done without thinking first"}
@@ -66,6 +67,10 @@ other files in the folder, the page's help or the rest of the form. If that does
 FOLLOW_LEADS = """
 - When something you read says that newer facts, a correction, an exception or the rules are somewhere else, open that and read it before you \
 rely on what you have. When a form or command refuses and doesn't say why, read its help or rules before you try again. This is for reading only."""
+
+OFFICE = """
+- run_python has openpyxl for Excel files, python-docx for Word, python-pptx for PowerPoint and Pillow for pictures. To change such a file, open it and \
+change only the cells or words that are meant, so that it keeps its look, and save it under its own name. Then read it with read_file to see how it came out."""
 
 HANDOVER = """This conversation is getting long, so you will carry on in a fresh one. Write the hand-over for yourself, without \
 calling a tool. Cover: what is done and how you know, what is left, exact names, paths, addresses and values you still need, what \
@@ -93,6 +98,8 @@ def system_prompt(run: "Run") -> str:
         parts[-1] += "\n- You may also use: " + ", ".join(more)
     parts[-1] += ("\n- Commands run walled in: they can change only the folders above, and have no internet unless you ask for it."
                   if run.sandbox.confined else "\n- Commands are not walled in on this computer, so the person approves each one.")
+    if run.sandbox.kind != "docker" and "make-office" not in run.without:
+        parts[-1] += OFFICE
     if run.depth:
         parts.append("You are a helper for another agent. Do only the piece you were given. Your answer goes to that agent: make it complete "
                      "and exact, with the paths of any files you made.")

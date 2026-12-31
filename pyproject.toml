@@ -25,6 +25,9 @@ dependencies = [
   "pyobjc-framework-WebKit>=10; sys_platform == 'darwin'",             # the bubble
   "pyobjc-framework-ScreenCaptureKit>=10; sys_platform == 'darwin'",   # pictures of the screen without the bubble
   "pywebview>=6.2,<7; sys_platform == 'win32'",
+  "openpyxl>=3.1",
+  "python-docx>=1.2",
+  "python-pptx>=1.0.2",
 ]
 
 [project.scripts]

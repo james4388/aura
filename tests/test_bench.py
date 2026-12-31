@@ -321,7 +321,7 @@ def test_a_big_folder_is_cut_to_what_changed_last(tmp_path):
     assert t.startswith("sub/\nf21.txt") and "f59.txt" in t and "f20.txt" not in t and "21 more" in t and "hidden" not in t
 
 
-@pytest.mark.parametrize("change", ["look-around", "keep-room", "open-files", "helpers", "look-back", "deep-plan", pytest.param("stale-refs", marks=WEB), pytest.param("follow-leads", marks=WEB), pytest.param("fill-forms", marks=WEB), pytest.param("same-answer", marks=WEB), pytest.param("write-steps", marks=WEB)])
+@pytest.mark.parametrize("change", ["look-around", "keep-room", "open-files", "helpers", "look-back", "make-office", "deep-plan", pytest.param("stale-refs", marks=WEB), pytest.param("follow-leads", marks=WEB), pytest.param("fill-forms", marks=WEB), pytest.param("same-answer", marks=WEB), pytest.param("write-steps", marks=WEB)])
 def test_the_tools_alone_do_the_jobs_kept_apart(make, change):
     lab = Lab(make(browser={"path": chrome_path()}), limit=0, planner=StandIn(0))
     jobs, _ = lab.fitting(f"change:{change}")

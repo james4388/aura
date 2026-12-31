@@ -672,10 +672,16 @@ def sheets(name: str, raw: bytes) -> Iterator[tuple[str, list[list[Any]], bool]]
             raise Cant("it is locked with a password. Ask the person for a copy without one") from None
         except pc.CalamineError as e:
             raise Cant(f"the workbook can't be opened ({str(e)[:200]})") from None
+        waiting = unworked(raw)
         for m in book.sheets_metadata:
             if str(m.typ).endswith("WorkSheet"):
                 more = {} if name.lower().endswith("ods") else {"load_merged_cells": False}
-                yield m.name, book.get_sheet_by_name(m.name, **more).to_python(skip_empty_area=False), not str(m.visible).endswith("Visible")
+                rows = book.get_sheet_by_name(m.name, **more).to_python(skip_empty_area=False)
+                for r, c, formula in waiting.get(m.name, []):
+                    rows += [[] for _ in range(r - len(rows))]
+                    rows[r - 1] += [""] * (c - len(rows[r - 1]))
+                    rows[r - 1][c - 1] = rows[r - 1][c - 1] or formula
+                yield m.name, rows, not str(m.visible).endswith("Visible")
         return
     text = words(raw)
     try:
@@ -684,6 +690,22 @@ def sheets(name: str, raw: bytes) -> Iterator[tuple[str, list[list[Any]], bool]]
         by = ","
     csv.field_size_limit(10_000_000)
     yield re.sub(r"\.\w+$", "", name), [[value(x) for x in r] for r in csv.reader(io.StringIO(text, newline=""), delimiter=by)], False
+
+
+def unworked(raw: bytes) -> dict[str, list[tuple[int, int, str]]]:
+    """Formulas that nobody has worked out yet: a script wrote them, and no spreadsheet program has opened the file since."""
+    if raw[:2] != b"PK" or len(raw) > 20_000_000:
+        return {}
+    try:
+        z = zipfile.ZipFile(io.BytesIO(raw))
+        bare = re.compile(rb"</f>\s*(<v\s*/>|<v>\s*</v>)?\s*</c>")
+        if not any(n.startswith("xl/worksheets/") and n.endswith(".xml") and bare.search(take(z, n)) for n in z.namelist()):
+            return {}
+        import openpyxl
+        book, known = openpyxl.load_workbook(io.BytesIO(raw), read_only=True), openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+        return {s.title: [(c.row, c.column, c.value) for row, was in zip(s.iter_rows(), known[s.title].iter_rows()) for c, w in zip(row, was) if isinstance(c.value, str) and c.value.startswith("=") and w.value is None] for s in book.worksheets}
+    except Exception:                                # noqa: BLE001 - the values that are there can still be read
+        return {}
 
 
 def value(x: str) -> Any:
@@ -769,7 +791,8 @@ def tables(name: str, raw: bytes) -> dict[str, Any]:
         out.append({"table": f"t{k}", "name": title, "rows": len(data), "header": at + 1, "columns": [[c, k_, tidy(str(rows[at][n]))[:60] if at >= 0 and n < len(rows[at]) else ""] for n, (c, k_) in enumerate(zip(cols, kinds))],
                     "above": [_row(r) for r in rows[:max(at, 0)] if any(c not in (None, "") for c in r)][:10], "first": [[at + 2 + n, _row(r[:wide])] for n, r in enumerate(data[:5 if len(data) > 12 else 12])],
                     "last": [[len(rows) - n, _row(rows[len(rows) - n - 1][:wide])] for n in (1, 0) if len(data) > 12], "sums": sums[:20], "hidden": hidden, "chars": sum(len(str(c)) + 1 for r in rows for c in r if c is not None)})
-    return {"unit": "sheet", "parts": [], "contents": [], "tables": out, "notes": ["It has macros. They are not run"] if name.lower().endswith("xlsm") else []}
+    return {"unit": "sheet", "parts": [], "contents": [], "tables": out, "notes": (["It has macros. They are not run"] if name.lower().endswith("xlsm") else [])
+            + (["Cells that start with = are formulas without a result yet. A spreadsheet program works them out when it opens the file"] if unworked(raw) else [])}
 
 
 def _row(r: list[Any]) -> str:

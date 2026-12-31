@@ -262,7 +262,7 @@ class Lab:
 
             world = World(folder, random.Random(f"{job.name}/{seed}"), _site=site, _desk=desk)
             task: Task = job.build(world, job.split)
-            cfg: Config = replace(self.cfg, home=top / "home", workspace=folder, folders=[], browser=browser, check=self.look and not tools_only and job.split != "outside", learn=learn, off=(self.cfg.off | off) - on, on=(self.cfg.on | on) - off, max_steps=job.most or min(self.cfg.max_steps, 60),
+            cfg: Config = replace(self.cfg, home=top / "home", workspace=folder, folders=[], browser=browser, check=self.look and not tools_only and (job.split != "outside" or job.kind == "files"), learn=learn, off=(self.cfg.off | off) - on, on=(self.cfg.on | on) - off, max_steps=job.most or min(self.cfg.max_steps, 60),
                                   max_cost=max(0.01, min(self.cfg.max_cost or 1e9, self.limit - self.spent)) if self.limit else self.cfg.max_cost)
             person = LabPerson(task.allow)
             model = ToolsOnly(job.steps, str(folder.resolve())) if tools_only else self.make_model(job, seed, know)

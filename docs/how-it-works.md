@@ -32,6 +32,8 @@ How much the model gets goes by what it can hold (`tools/document.py`): about a 
 
 What was opened stays in memory while Aura runs, so looking again costs no time. A file dropped on the bubble may be read where it is, without a question. A page in a browser can't tell where a file is, so there a copy goes into "Given to Aura" in Aura's folder.
 
+To make or change such a file, the model writes a script: its Python has openpyxl, python-docx and python-pptx, which come with Aura. A formula written that way has no result until a spreadsheet program opens the file, so Aura shows it as a formula and says so. When commands run in Docker, the image's own Python is used, and it has none of these.
+
 ## Finding things from before
 
 When a job ends, Aura keeps what was asked, what you said and what came of it. When it opens a document, it keeps the text: each page or section by itself, scans too once their words have been read. All of it goes into a word index in Aura's own database on your computer (`recall.py`, SQLite's FTS5). The model looks in it with `look_back`, you with the box above the list of jobs or with `aura find`.
