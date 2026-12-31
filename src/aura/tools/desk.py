@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..gate import BLIND, READ_OUTSIDE, button_risks, inside
-from .base import Out, Tool, ToolError, b, i, s
+from .base import Out, Tool, ToolError, b, fields_of, i, s
 from .files import resolve
 
 if TYPE_CHECKING:
@@ -66,6 +66,11 @@ def desktop_type(run: "Run", ref: str, text: str, enter: bool = False, append: b
     return Out(said, target=target)
 
 
+def desktop_fill(run: "Run", fields: list[dict[str, Any]], click: str = "") -> Out:
+    said, target = _d(run).fill(run, fields_of(fields), click)
+    return Out(said, target=target)
+
+
 def desktop_press(run: "Run", keys: str) -> str:
     return _d(run).press(run, keys)
 
@@ -113,6 +118,11 @@ TOOLS = [
          group="ui", risk=lambda run, a: _d(run).click_risk(run, a["ref"])),
     Tool("desktop_type", "Replace the text in a box or a document.", {"ref": REF, "text": s("What to type"), "enter": b("Press Enter after"), "append": b("Add at the end instead")},
          desktop_type, ["ref", "text"], group="ui", risk=lambda run, a: _d(run).type_risk(run, a["ref"], a["text"], a.get("enter", False), a.get("append", False))),
+    Tool("desktop_fill", "Fill in several boxes and lists of one window in one step, and then click its button if you want. Quicker than one box at a time.",
+         {"fields": {"type": "array", "description": "The boxes, in order", "items": {"type": "object", "properties": {"ref": REF, "text": s("What to type, or the words of the choice in a list")},
+                                                                                     "required": ["ref", "text"], "additionalProperties": False}},
+          "click": s("The ref of the button to click after that. Leave it out to look first")},
+         desktop_fill, ["fields"], group="ui", risk=lambda run, a: _d(run).fill_risk(run, fields_of(a["fields"]), a.get("click", ""))),
     Tool("desktop_press", "Press a key or a shortcut in the window you are in, like Enter, Escape, Ctrl+S or Cmd+S. Shortcuts are often the shortest way.", {"keys": s("Keys")},
          desktop_press, ["keys"], group="ui", risk=lambda run, a: _d(run).press_risk(run, a["keys"])),
     Tool("desktop_scroll", "Scroll a window, or the list a ref is in.", {"ref": s("A ref inside it"), "up": b("Up instead of down"), "screens": i("How many screens, default 1")},

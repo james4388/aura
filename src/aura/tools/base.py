@@ -127,6 +127,35 @@ def short_title(text: str) -> str:
     return line if 3 <= len(line) <= 70 and len(line.split()) <= 10 and "://" not in line else ""
 
 
+def _number(x: str) -> float | None:
+    x = re.sub(r"[\s'’$€£¥₫%]+|\b[A-Z]{3}\b", "", x)
+    if re.fullmatch(r"[-+]?\d{1,3}(\.\d{3})*,\d{1,2}|[-+]?\d+,\d{1,2}|[-+]?\d{1,3}(\.\d{3}){2,}", x):
+        x = x.replace(".", "").replace(",", ".")     # 1.200,50
+    elif re.fullmatch(r"[-+]?\d{1,3}(,\d{3})+(\.\d+)?", x):
+        x = x.replace(",", "")
+    return float(x) if re.fullmatch(r"[-+]?(\d+(\.\d*)?|\.\d+)", x) else None
+
+
+def alike(now: str, text: str) -> bool:
+    """Is that what was typed? A page or program may write it a little differently, like 1,000 for 1000. It has to stay the same number, though."""
+    if (n := _number(text)) is not None and (m := _number(now)) is not None:
+        return abs(n - m) < 1e-9
+    bare = lambda x: re.sub(r"[\W_]+", "", x).casefold()                                                       # noqa: E731
+    return bare(now) == bare(text) if bare(text) else now.strip() == text.strip()
+
+
+def fields_of(fields: Any) -> list[tuple[str, str]]:
+    """The boxes of a form to fill in: which, and with what."""
+    out = []
+    for f in fields:
+        if not isinstance(f, dict) or not isinstance(f.get("ref"), str) or isinstance(f.get("text"), (dict, list, type(None))):
+            raise ToolError('each of the fields needs a ref and a text, like {"ref": "e12", "text": "Ann"}')
+        out.append((f["ref"], str(f["text"])))
+    if not out:
+        raise ToolError("fields is empty: give a ref and a text for each box")
+    return out
+
+
 def clip(text: str, limit: int = 12_000, *, saved: str = "") -> str:
     """Keep the start and the end, and say what was left out."""
     if len(text) <= limit:

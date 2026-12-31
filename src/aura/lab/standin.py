@@ -55,6 +55,7 @@ class StandIn:
             return kid.complete(system, turns, tools)
         self.helpers = any(t.name == "start_agents" for t in tools)
         last, self.system, self.fills = turns[-1], system, any(t.name == "browser_fill" for t in tools)
+        self.fills_apps = any(t.name == "desktop_fill" for t in tools)
         self.scripts = any(t.name == "run_steps" for t in tools)
         self.backs = any(t.name == "look_back" for t in tools)
         self.opens = any(t.name == "ask_table" for t in tools)
@@ -82,7 +83,7 @@ class StandIn:
         if self.unlucky:
             return "I gave up."
             yield
-        for word, fn in (("every ticket from", self._closing if self.scripts else self._tickets), ("mail.test", self._archive), ("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("Practice desk", self._desk),
+        for word, fn in (("every ticket from", self._closing if self.scripts else self._tickets), ("mail.test", self._archive), ("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("sizes.csv", self._desk_list), ("Practice desk", self._desk),
                          ("map.test", self._gates), ("bus.test", self._bus), ("books.test", self._shelf), ("parcel.test", self._parcel), ("card.test", self._card), ("ferry.test", self._ferry), ("permit.test", self._permit), ("copies.test", self._copies), ("bell.test", self._bell), ("letters folder", self._letters), ("orders folder", self._orders), ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales),
                          ("manual.pdf", self._manual), ("takings.xlsx", self._takings), ("minutes.docx", self._minutes), ("contract.docx", self._contract), ("receipt.pdf", self._receipt), ("guests.csv", self._guests), ("claims.test", self._claims), ("shops", self._shops), ("letter.docx", self._letters_out), ("orders.xlsx", self._orders_total), ("roster.csv", self._roster), ("new-names.csv", self._renames), ("paint.txt", self._paint), ("One of the leases", self._lease)):
             if word in goal:
@@ -549,6 +550,21 @@ print(len(ids), 'closed')"""}
         new = re.search(rf"{who} has a new extension: (\d+)", page)
         pick = new if new and not self.slips else got
         return f"{who}, extension {pick[1]}." if pick else "I couldn't find it."
+
+    def _desk_list(self, goal: str) -> Steps:
+        people = [x.split(",") for x in re.findall(r"\w+,(?:Small|Medium|Large)", (yield "read_file", {"path": "sizes.csv"}))]
+        page = yield "desktop_look", {"window": "Practice desk"}
+        name, size, add, save = (_ref(page, x) for x in ('"Name"', '"Size"', 'button "Add"', 'button "Save"'))
+        for who, big in people:
+            if self.fills_apps:
+                yield "desktop_fill", {"fields": [{"ref": name, "text": who}, {"ref": size, "text": big}], "click": add}
+                continue
+            yield "desktop_type", {"ref": name, "text": who}
+            yield "desktop_click", {"ref": size}
+            yield "desktop_click", {"ref": _ref((yield "desktop_look", {}), f'"{big}"')}
+            yield "desktop_click", {"ref": add}
+        yield "desktop_click", {"ref": save}
+        return f"All {len(people)} are on the list, and it is saved."
 
     def _desk(self, goal: str) -> Steps:
         page = yield "desktop_look", {"window": "Practice desk"}

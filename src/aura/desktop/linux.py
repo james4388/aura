@@ -114,6 +114,10 @@ class Linux(System):
                 kind = re.sub(r"\W+", "", k.get_role_name())
                 seen[kind] = seen.get(kind, -1) + 1
                 node.children.append(read(k, f"{node_id}/{kind}{seen[kind]}", role))
+            if node.value and "\ufffc" in node.value:            # a browser puts what is in a box into a part of its own
+                node.value = " ".join(t for x in node.children if (t := x.value or x.name)) or None
+            if role is Role.COMBOBOX and (on := [x.name for x in node.walk() if x is not node and x.state.selected]):
+                node.value = on[0]
             return node
 
         root = read(top, "w", None)

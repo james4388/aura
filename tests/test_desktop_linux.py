@@ -161,6 +161,20 @@ def test_practice_jobs_on_the_desktop(screen, make, monkeypatch):
         assert r.ok, (j.name, r)
 
 
+def test_a_form_for_each_person_with_and_without_filling_it_in_at_once(screen, make, monkeypatch):
+    from aura.lab.run import Lab
+    from aura.lab.standin import StandIn
+    screen._mouse = None
+    monkeypatch.setenv("DISPLAY", screen.display)
+    lab = Lab(make(desktop=screen), lambda j, s, k: StandIn(f"{j.name}/{s}", 0, 0), model_name="stand-in", standin=True, limit=0, workers=1)
+    job = lab.fitting("change:together")[0][0]
+    assert lab.tools_alone(job, 1).ok
+    from aura.learn.lessons import Knowledge
+    at_once, one_by_one = (lab.once(job, 1, Knowledge("none"), off=off) for off in (frozenset(), frozenset({"together"})))
+    print(at_once, one_by_one, sep="\n")
+    assert at_once.ok and one_by_one.ok and at_once.steps * 2 < one_by_one.steps and at_once.seconds < one_by_one.seconds
+
+
 def test_never_works_its_own_window(desk, make):
     from aura.desktop.model import WindowInfo
     from aura.tools.base import ToolError
@@ -187,3 +201,13 @@ desktop_click(find("Save"))"""))
     print("\n----\n".join(x.text for x in t))
     assert [(r["name"], r["size"]) for r in state()["on_disk"]] == [("Ann", "Small"), ("Bob", "Large"), ("Cy", "Medium"), ("Di", "Small"), ("Eva", "Large")]
     assert not t[-1].ok and "did not approve" in t[-1].text and len(state()["records"]) == 5
+
+
+def test_a_form_with_a_list_in_one_step(desk, make):
+    d, state = desk
+    form = lambda t, name, size: call("desktop_fill", fields=[{"ref": ref(t[0].text, '"Name"'), "text": name}, {"ref": ref(t[0].text, '"Size"'), "text": size}], click=ref(t[0].text, 'button "Add"'))          # noqa: E731
+    t = go(make(desktop=d), call("desktop_look"), lambda t: form(t, "Cy", "Medium"), lambda t: form(t, "Di", "Small"), lambda t: form(t, "Eva", "Enormous"), lambda t: form(t, "Eva", "Large"),
+           lambda t: call("desktop_click", ref=ref(t[0].text, '"Save"')))
+    print("\n----\n".join(x.text for x in t))
+    assert [x.ok for x in t] == [True, True, True, False, True, True] and '"Medium"' in t[3].text and "Nothing was clicked" in t[3].text
+    assert [(r["name"], r["size"]) for r in state()["on_disk"]] == [("Ann", "Small"), ("Bob", "Large"), ("Cy", "Medium"), ("Di", "Small"), ("Eva", "Large")]

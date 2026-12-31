@@ -8,11 +8,12 @@ from test_browser import ref
 
 from aura.desktop.hands import Desktop
 from aura.desktop.mac import Mac
-from aura.tools.base import ToolError
+from aura.tools.base import ToolError, alike
 from aura.desktop.model import Action, Role
 from aura.desktop.system import parse_keys
 from aura.desktop.windows import RawElement as R
 from aura.desktop.windows import RawWindow, Windows, key_events
+from aura.models import Call
 
 
 class Hands:
@@ -124,6 +125,13 @@ def test_risks_on_the_desktop(win, make):
     assert d.click_risk(r, ref(d.look(r), '"Dark mode"'))[1] == {"settings"}
 
 
+def test_what_counts_as_the_same_value():
+    for now, text in (("1,200.00", "1200"), ("$1,200.50", "1200.5"), ("1.200,50", "1200.50"), ("(555) 010-0000", "5550100000"), ("USD 12.00", "12"), ("Ann  Lee", "ann lee"), ("", " "), ("45 %", "45")):
+        assert alike(now, text), (now, text)
+    for now, text in (("5", "-5"), ("15", "1.5"), ("120000", "1200.00"), ("", "12"), ("Ann", "Anna"), ("12.5", "125")):
+        assert not alike(now, text), (now, text)
+
+
 def test_typing_as_text():
     assert key_events("é\n") == [(0, 0xE9, 4), (0, 0xE9, 6), (0x0D, 0, 0), (0x0D, 0, 2)]
     assert len(key_events("😀")) == 4
@@ -228,13 +236,13 @@ def test_a_drop_down_is_never_selected_all(make):
     b.typed = lambda text: b.size.update(AXValue="Travel") if text == "Travel" else None
     said, _ = d.type(r, ref(t, '"Kind"'), "Travel")
     assert '"Kind" now reads "Travel"' in said and not [x for x in b.did if x[0] == "press"]
-    with pytest.raises(ToolError, match='is a drop-down and reads "Travel" now, not "Hotel"'):
+    with pytest.raises(ToolError, match='is a drop-down that reads "Travel" now and has no choice called "Hotel"'):
         d.type(r, ref(t, '"Kind"'), "Hotel")
     b.set = lambda e, k, v: b.focus(b.page)          # it doesn't take the keyboard: then nothing is typed at all
     n = len(b.did)
-    with pytest.raises(ToolError, match="is a drop-down, not a box"):
+    with pytest.raises(ToolError, match="is a drop-down"):
         d.type(r, ref(t, '"Kind"'), "Meals")
-    assert b.did[n:] == []
+    assert not [x for x in b.did[n:] if x[0] == "type" or x[1] == "cmd"]
 
 
 def test_nothing_is_typed_when_another_part_of_the_page_has_the_keyboard(make):
@@ -324,3 +332,68 @@ def test_letting_go_of_windows_objects_late_is_harmless():
             "    b._pool.shutdown(wait=True)\n    del d, b, ring\n    time.sleep(0.2)\n    gc.collect()\nprint('still here')")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=100)
     assert r.returncode == 0 and "still here" in r.stdout, (r.returncode, r.stderr[-1500:])
+
+
+def call(name, _n=[0], **args):  # noqa: B006
+    _n[0] += 1
+    return Call(f"c{_n[0]}", name, args)
+
+
+def test_a_whole_form_in_one_step(win, make, person):
+    """Each box is read again before and after; a wrong one stops it before anything is pressed, and the button asks as it does alone."""
+    from aura.tools.base import ToolError
+    b, h, d = win
+    pane = b.root.children[0].children
+    val, inv = frozenset({"value"}), frozenset({"invoke"})
+    more = {n: R(EDIT, n, n.lower(), rect=(100, 200 + k * 30, 300, 220 + k * 30), patterns=val, value="", live=n) for k, n in enumerate(("City", "Amount"))}
+    pane[3:3] = [*more.values(), R(BTN, "Send order", rect=(10, 460, 60, 480), patterns=inv, live="send")]
+    reads, tree = [], b.tree
+    b.tree = lambda *a: (reads.append(a[0]), tree(*a))[1]
+
+    def perform(live, action, value):
+        b.done.append((live, action.value, value))
+        if action is Action.SET_VALUE:
+            (b.edit if live == "edit" else more[live]).value = "1,200.00" if value == "1200.00" else value
+    b.perform = perform
+    a = make(desktop=d)
+    r = a.new_run("x")
+    t = d.look(r)
+    form = [{"ref": ref(t, f'"{n}"'), "text": v} for n, v in (("Customer", "Ann"), ("City", "Oslo"), ("Amount", "1200.00"))]
+    reads.clear()
+    got = r._one(call("desktop_fill", fields=form))
+    print(got.text)
+    assert got.ok and '"Customer" now reads "Ann"; "City" now reads "Oslo"; "Amount" now reads "1,200.00".' in got.text and "not quite" not in got.text
+    assert reads.count(7) <= 6, reads.count(7)       # one to judge it, one after each box, two to see that the window is still
+    got = r._one(call("desktop_fill", fields=form, click=ref(t, '"Send order"')))
+    assert got.ok and b.done[-1][0] == "send" and len(person.cards) == 1 and "City: Oslo" in person.cards[0].details, (got, person.cards)
+    b.done.clear()
+    pin = r._one(call("desktop_fill", fields=[form[0], {"ref": ref(t, '"PIN"'), "text": "1"}], click=ref(t, '"Send order"')))
+    assert not pin.ok and "password" in pin.text and not b.done      # nothing at all, not even the first box
+    more["City"].enabled = False
+    off = r._one(call("desktop_fill", fields=form, click=ref(t, '"Send order"')))
+    assert not off.ok and not b.done
+    more["City"].enabled = True
+
+    def picky(live, action, value):                  # what goes into the first box takes the second one away
+        perform(live, action, value)
+        if live == "edit" and more["City"] in pane:
+            pane.remove(more["City"])
+    b.perform = picky
+    half = r._one(call("desktop_fill", fields=form, click=ref(t, '"Send order"')))
+    print(half.text)
+    assert not half.ok and 'Before that, "Customer" now reads "Ann"' in half.text and "Nothing was clicked" in half.text and all(x[0] != "send" for x in b.done)
+
+
+def test_the_next_step_waits_when_a_window_opened(win, make):
+    b, h, d = win
+    r = make(desktop=d).new_run("x")
+    t = d.look(r)
+    tops = b.top_windows
+
+    def perform(live, action, value):
+        b.done.append(live)
+        b.top_windows = lambda: [RawWindow(11, "Really?", r"C:\Program Files\Orders\orders.exe", (0, 0, 800, 600), focused=True, pid=3), *(x for x in tops() if x.title != "Orders"),
+                                 RawWindow(7, "Orders", r"C:\Program Files\Orders\orders.exe", (0, 0, 800, 600), pid=3)]
+    b.perform = perform
+    turn = r._act([call("desktop_click", ref=ref(t, '"OK" (Enter')), call("desktop_press", keys="Enter")])
+    assert [x.ok for x in turn.results] == [True, False] and "a new window opened" in turn.results[1].text and not [x for x in h.did if x[0] == "press"]
