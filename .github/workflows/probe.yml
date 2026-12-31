@@ -1,0 +1,17 @@
+name: Probe
+on:
+  push:
+    branches: ["probe/chrome"]
+permissions:
+  contents: read
+jobs:
+  chrome:
+    runs-on: macos-15-intel
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --frozen python -u probe.py
+      - if: ${{ !cancelled() }}
+        run: for f in /tmp/p*.png; do sips -Z 1400 -s format jpeg $f --out $f.jpg >/dev/null; echo "PICTURE $(basename $f) $(base64 -i $f.jpg | tr -d '\n')"; done
