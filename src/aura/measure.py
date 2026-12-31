@@ -79,7 +79,9 @@ def describe(model: Any) -> dict[str, Any]:
     """The model and its settings, as far as they can change a result."""
     m = getattr(model, "inner", model)
     base = str(getattr(getattr(m, "http", None), "base", "") or "")
-    where = "Anthropic" if getattr(m, "kind", "") == "claude" else near(base) or re.sub(r"^https?://", "", base).split("/")[0].rsplit(":", 1)[0]
+    where = "Anthropic" if getattr(m, "kind", "") == "claude" and not getattr(m, "azure", False) else near(base) or re.sub(r"^https?://", "", base).split("/")[0].rsplit(":", 1)[0]
+    if getattr(m, "azure", False) or where.endswith(".azure.com"):
+        where = "Azure"                              # the rest of that address is the person's own
     out = {"model": getattr(m, "model", "") or getattr(m, "name", ""), "provider": where, "api": getattr(m, "kind", ""), "effort": getattr(m, "effort", "") or "default",
            "max_output": getattr(m, "max_output", 0), "context": getattr(m, "context", 0), "vision": bool(getattr(m, "vision", False)), "tool_mode": getattr(m, "tool_mode", "native")}
     if getattr(m, "extra", None):

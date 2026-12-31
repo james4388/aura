@@ -11,6 +11,7 @@ import pytest
 from aura import connect as c
 from aura import cli, keys
 from aura.config import Config, build_model, remove_model, set_role, set_top
+from aura.measure import describe
 from aura.models import ModelError, ResponsesModel, Turn
 
 KEY = "sk-made-up-key-123456"
@@ -224,6 +225,7 @@ def test_claude_through_azure(home, server, monkeypatch):
     server.pages["/anthropic/v1/messages"] = 404
     with pytest.raises(ModelError, match="no deployment"):
         build_model("sonnet", d).complete("s", [Turn("user", "hi")], [])
+    assert describe(build_model("sonnet", d))["provider"] == describe(ResponsesModel("m", base_url=real + "/openai/v1"))["provider"] == "Azure"
     path, h, body = server.seen[-1]
     assert body["model"] == "sonnet" and "fallbacks" not in body and KEY in h.values()
     monkeypatch.setattr(keys, "find", lambda var, home: "")
