@@ -63,6 +63,7 @@ class Browser:
     def __init__(self, cfg: "Config") -> None:
         self.cfg = cfg
         self.set = cfg.browser
+        self.show: Any = None                        # the bubble, which shows where a press is going to land
         self._lock = threading.RLock()
         self._cdp: CDP | None = None
         self._proc: subprocess.Popen | None = None
@@ -473,6 +474,12 @@ class Page:
             raise ToolError(f"couldn't open {url}: {r['errorText'].replace('net::', '')}")
         self.lines = []
         self.settle(20)
+        self.shown()
+
+    def shown(self) -> None:
+        """Have the bubble put its outline round this window."""
+        if self.browser.show:
+            self.browser.show(self)
 
     def _mouse(self, kind: str, x: float, y: float, **kw: Any) -> None:
         self.input("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, **kw})
@@ -488,6 +495,8 @@ class Page:
             time.sleep(0.2)                          # something may still be moving out of the way
         if "x" not in s:
             raise ToolError(f"{ref} can't be clicked: {s['why']}")
+        if self.browser.show:
+            self.browser.show(self, s["x"], s["y"])
         self._mouse("mouseMoved", s["x"], s["y"])
         for n in range(1, times + 1):
             self._mouse("mousePressed", s["x"], s["y"], button=button, clickCount=n)

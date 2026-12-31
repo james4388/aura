@@ -52,6 +52,11 @@ class Trace:
             self._listener(self.run_id, json.loads(line))
         return row
 
+    def tell(self, kind: str, **data: Any) -> None:
+        """Something for whoever is watching right now. It isn't part of the record."""
+        if self._listener:
+            self._listener(self.run_id, json.loads(redact(json.dumps({"n": self.count, "t": round(time.time(), 3), "kind": kind, **data}, ensure_ascii=False, default=str))))
+
     def save_image(self, im: Image) -> str:
         name = f"shot-{uuid.uuid4().hex[:8]}.{'jpg' if 'jpeg' in im.mime else 'png'}"
         (self.folder / name).write_bytes(im.data)

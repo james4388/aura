@@ -1,5 +1,5 @@
 # Tries Aura on a real Windows PC and a real Mac. Runs only when asked, or for a branch named try/...
-# (try/windows... and try/mac... run only that one).
+# (try/windows... and try/mac... run only that one; a name ending in bubble only tries the bubble).
 name: Try on Windows and Mac
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    if: ${{ !startsWith(github.ref_name, 'try/mac') }}
+    if: ${{ !startsWith(github.ref_name, 'try/mac') && !endsWith(github.ref_name, 'bubble') }}
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -27,7 +27,7 @@ jobs:
           Get-Content -Raw aura-report-windows.json
           if ((Get-Content -Raw aura-report-windows.json | ConvertFrom-Json).failed) { exit 1 }
   mac:
-    if: ${{ !startsWith(github.ref_name, 'try/windows') }}
+    if: ${{ !startsWith(github.ref_name, 'try/windows') && !endsWith(github.ref_name, 'bubble') }}
     runs-on: macos-latest
     timeout-minutes: 12
     steps:
@@ -44,7 +44,24 @@ jobs:
         run: |
           yes y | bash scripts/try-model-mac.sh --standin --yes --repeats 1 --prove --minutes 3
           ls aura-bench-*.json
+  bubble:                                # the bubble over a real desktop, with pictures of the screen
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(startsWith(github.ref_name, 'try/windows') && '["windows-latest"]' || startsWith(github.ref_name, 'try/mac') && '["macos-latest"]' || '["windows-latest", "macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --frozen pytest -q -s --tb=short tests/test_bubble_real.py
+        env: { AURA_TRY_DESKTOP: "1", AURA_TRY_PICTURES: "bubble-pictures" }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "bubble-${{ matrix.os }}", path: bubble-pictures, retention-days: 3 }
   tests:
+    if: ${{ !endsWith(github.ref_name, 'bubble') }}
     strategy:
       fail-fast: false
       matrix:

@@ -99,6 +99,7 @@ class Run:
         self.folder = (folder or self.cfg.workspace).resolve()
         self.folder.mkdir(parents=True, exist_ok=True)
         self.stop_event = threading.Event()
+        self.paused = threading.Event()        # the person asked for a break; helpers go by the main job's
         self.inbox: "queue.Queue[str]" = queue.Queue()
         self.turns: list[Turn] = []
         self.usage = Usage()
@@ -180,6 +181,15 @@ class Run:
         self.stop_event.set()
         for child, _, _ in self.children.values():
             child.stop()
+
+    def pause(self, on: bool = True) -> None:
+        """Take a break before the next step, or go on. A step that has begun is finished first."""
+        (self.paused.set if on else self.paused.clear)()
+        self.trace.tell("paused", on=on)
+
+    def _break(self) -> None:
+        while self.root.paused.is_set() and not self.stop_event.wait(0.1):
+            pass
 
     def say(self, text: str) -> None:
         """A message from the person while the run is going."""
@@ -334,6 +344,7 @@ class Run:
             self._add(Turn("user", self._opening()))
         checks, cut, empty = 0, 0, 0
         while True:
+            self._break()
             if self.stop_event.is_set():
                 return "stopped", STOPPED
             if self.steps >= self.cfg.max_steps:
@@ -542,6 +553,7 @@ class Run:
         else:
             broken = ""
             for c in calls:
+                self._break()
                 tool = self.tools.get(c.name)
                 if broken and tool is not None and tool.group == "ui":
                     results[c.id] = Result(c.id, f"Skipped, because {broken} just before it failed. Look again first.", False)
@@ -578,6 +590,7 @@ class Run:
                 row["fault"] = "wrong arguments"
                 raise ToolError(wrong)
             row["args"] = args
+            self.trace.tell("now", tool=tool.name, args=args)
             if tool.name.startswith("desktop_"):
                 self.aura.control.take(self)
             if tool.risk is not None:

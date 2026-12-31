@@ -17,6 +17,9 @@ dependencies = [
   "pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'",  # reads Mac apps
   "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
   "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",
+  "pyobjc-framework-WebKit>=10; sys_platform == 'darwin'",             # the bubble
+  "pyobjc-framework-ScreenCaptureKit>=10; sys_platform == 'darwin'",   # pictures of the screen without the bubble
+  "pywebview>=6.2,<7; sys_platform == 'win32'",
 ]
 
 [project.scripts]
@@ -31,6 +34,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "aura.browser" = ["*.js"]
 "aura.app" = ["*.html"]
+"aura.bubble" = ["*.html"]
 "aura.desktop" = ["data/*.json"]
 "aura.lab.practice_app" = ["*.ps1"]
 
