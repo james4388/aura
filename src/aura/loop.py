@@ -265,13 +265,15 @@ class Run:
         """Helpers that wait for a line no helper is working on, with those lines: they wait for this run itself."""
         rows = {r["id"]: r for r in self.store.tasks(self.root_id)}
         alive = {c.line: (n, c) for n, (c, t, _) in self.children.items() if t.is_alive()}
-        moving = {line for line, (_, c) in alive.items() if not c.holding}
+        left = {line: waits_for(rows[line], list(rows.values())) for line in alive}
+        # one at work moves by itself, and so does one that waited for a line that didn't work out: it is about to say so
+        moving = {line for line, (_, c) in alive.items() if not c.holding or any(rows[x]["status"] == "blocked" for x in left[line])}
         while True:
-            more = {line for line, (_, c) in alive.items() if line not in moving and all(x in moving for x in waits_for(rows[line], list(rows.values())))}
+            more = {line for line in alive if line not in moving and all(x in moving for x in left[line])}
             if not more:
                 break
             moving |= more
-        return {n: [x for x in waits_for(rows[line], list(rows.values())) if x not in alive] for line, (n, c) in alive.items() if line not in moving}
+        return {n: [x for x in left[line] if x not in alive] for line, (n, _) in alive.items() if line not in moving}
 
     def wait_children(self, names: list[str], seconds: int) -> str:
         want = names or list(self.children)

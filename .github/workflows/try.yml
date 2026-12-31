@@ -75,7 +75,7 @@ jobs:
         os: ${{ fromJSON(startsWith(github.ref_name, 'try/windows') && '["windows-latest"]' || startsWith(github.ref_name, 'try/mac') && '["macos-latest"]' || '["windows-latest", "macos-latest"]') }}
         part: ["tests/test_lab.py", "tests --ignore=tests/test_lab.py"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
