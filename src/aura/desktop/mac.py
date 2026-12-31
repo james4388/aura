@@ -450,6 +450,7 @@ class AXBackend:
                 continue
             for down in (True, False):
                 e = Q.CGEventCreateKeyboardEvent(None, 0, down)
+                Q.CGEventSetFlags(e, 0)              # a letter, whatever was held a moment ago
                 Q.CGEventKeyboardSetUnicodeString(e, len(ch.encode("utf-16-le")) // 2, ch)
                 Q.CGEventPost(Q.kCGHIDEventTap, e)
             time.sleep(0.006)
@@ -459,11 +460,19 @@ class AXBackend:
         code = CODES.get(key, LETTERS.get(key))
         if code is None:
             return self.type(key)
+        held = {"cmd": (55, Q.kCGEventFlagMaskCommand), "ctrl": (59, Q.kCGEventFlagMaskControl), "alt": (58, Q.kCGEventFlagMaskAlternate), "shift": (56, Q.kCGEventFlagMaskShift)}
         flags = 0
-        for m in mods:
-            flags |= {"cmd": Q.kCGEventFlagMaskCommand, "ctrl": Q.kCGEventFlagMaskControl, "alt": Q.kCGEventFlagMaskAlternate, "shift": Q.kCGEventFlagMaskShift}[m]
-        for down in (True, False):
+
+        def send(code: int, down: bool) -> None:
             e = Q.CGEventCreateKeyboardEvent(None, code, down)
             Q.CGEventSetFlags(e, flags)
             Q.CGEventPost(Q.kCGHIDEventTap, e)
+        for m in mods:                               # held down and let go like a person does: otherwise macOS takes Cmd for still held, and the next letters for shortcuts
+            flags |= held[m][1]
+            send(held[m][0], True)
+        for down in (True, False):
+            send(code, down)
             time.sleep(0.02)
+        for m in reversed(mods):
+            flags &= ~held[m][1]
+            send(held[m][0], False)
