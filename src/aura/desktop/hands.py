@@ -755,7 +755,7 @@ class Desktop:
                 return f'Typed into the drop-down "{s.name}". Look whether it took the choice.', None
         return self._pick(run, w, s, text, same)
 
-    def _pick(self, run: "Run", w: WindowInfo, s: Seen, text: str, same: Any) -> tuple[str, Node | None]:
+    def _pick(self, run: "Run", w: WindowInfo, s: Seen, text: str, same: Any, again: bool = False) -> tuple[str, Node | None]:
         """Open the list and take the choice by its words, as a person does."""
         root = self._controls(w.window_id)
         n, before = root.find(s.node), {x.node_id for x in root.walk()}
@@ -775,11 +775,17 @@ class Desktop:
             has = ", ".join(dict.fromkeys(f'"{clip(k.name, 40)}"' for _, k in items[:15]))
             raise ToolError(f'"{s.name}" is a drop-down' + (f' that reads "{clip(n.value, 100)}" now' if n.value else "") + f' and has no choice called "{clip(text, 100)}"' + (f". It has: {has}" if has else " that I can read. Click it with desktop_click and then click the choice you want"))
         x, k = hit
+        if again:
+            time.sleep(0.4)
         self._click(run, x, k, Seen(x.window_id, k.node_id, k.role, k.name))
         read = self.settle(w, 2)
         root = read[1][-1][1] if read else self._controls(w.window_id)
         now = root.find(s.node)
         if now is not None and now.value is not None and not same(now.value) and not same(now.name):
+            if not again and now.value == n.value:       # a list that was still opening can miss the press: the same choice once more changes nothing else
+                self.sys.press([], "escape")
+                time.sleep(0.2)
+                return self._pick(run, w, s, text, same, True)
             raise ToolError(f'"{s.name}" is a drop-down and reads "{clip(now.value, 100)}" now. Click it with desktop_click and then click the choice you want')
         return f'Chose "{k.name}" in "{s.name}".', root
 
