@@ -83,9 +83,14 @@ class Check:
         sb = Sandbox(self.cfg.workspace, self.cfg.sandbox, self.cfg.docker_image)
         if sb.kind == "docker":                      # trying it would download an image
             return "commands run walled in by Docker (found, not tried here)"
-        r = sb.run([sys.executable, "-c", "print(6*7)"], cwd=self.cfg.workspace)
-        if "42" not in r.output:
-            raise RuntimeError(f"a command didn't run ({sb.kind}): {r.output[:300]}")
+        with tempfile.TemporaryDirectory(prefix="aura-check-", dir=self.cfg.home.resolve().parent) as d:      # a folder that isn't the workspace, as with --folder
+            for place in (self.cfg.workspace, Path(d)):
+                (place / "aura-check.py").write_text("open('aura-check.txt', 'w').write('x'); print(6*7)")
+                r = sb.run([sys.executable, "-I", str(place / "aura-check.py")], cwd=place, write=[self.cfg.workspace, place])
+                for f in ("aura-check.py", "aura-check.txt"):
+                    (place / f).unlink(missing_ok=True)
+                if "42" not in r.output:
+                    raise RuntimeError(f"a command didn't run in {'the workspace' if place == self.cfg.workspace else 'another folder'} ({sb.kind}): {r.output[:300]}")
         return f"commands run {'walled in' if sb.confined else 'with no wall, so each one asks you'} ({sb.kind})"
 
     def screen(self, desktop: Any) -> str:

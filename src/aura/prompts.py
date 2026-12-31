@@ -80,9 +80,9 @@ def instructions(off: frozenset[str] = frozenset()) -> str:
 
 def system_prompt(run: "Run") -> str:
     parts = [instructions(run.without), f"This computer\n- {os_name()}. Your folder is {run.folder}. Paths you give are taken from there."]
-    if run.cfg.folders:
-        parts[-1] += "\n- You may also use: " + ", ".join(map(str, run.cfg.folders))
-    parts[-1] += ("\n- Commands run walled in: they can change only the workspace, and have no internet unless you ask for it."
+    if (more := [str(p) for p in run.may_write() if p not in (run.folder, *run.folder.parents)]):
+        parts[-1] += "\n- You may also use: " + ", ".join(more)
+    parts[-1] += ("\n- Commands run walled in: they can change only the folders above, and have no internet unless you ask for it."
                   if run.sandbox.confined else "\n- Commands are not walled in on this computer, so the person approves each one.")
     if run.depth:
         parts.append("You are a helper for another agent. Do only the piece you were given. Your answer goes to that agent: make it complete "

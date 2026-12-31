@@ -135,10 +135,10 @@ class Run:
     # ---- what tools use ------------------------------------------------------------------------
 
     def may_read(self) -> list[Path]:
-        return [self.cfg.workspace, self.folder, *self.cfg.folders, *self.skills.folders]
+        return [*self.may_write(), *self.skills.folders]
 
     def may_write(self) -> list[Path]:
-        return [self.cfg.workspace, self.folder, *self.cfg.folders]
+        return list(dict.fromkeys([self.cfg.workspace, self.folder, self.root.folder, *self.cfg.folders]))       # a helper may work where the job it helps with does
 
     def backup(self, p: Path) -> None:
         """Keep the old version of a file the first time this run changes it."""

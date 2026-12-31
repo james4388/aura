@@ -64,6 +64,69 @@ def test_the_sandbox_runs_this_python_from_inside_the_home_folder(tmp_path, monk
     assert r.code == 0 and "42" in r.output, r.output
 
 
+@pytest.fixture
+def at_home(tmp_path, monkeypatch):
+    """A made-up home folder that holds everything, as on a real computer: what isn't opened there is hidden."""
+    h = (tmp_path / "me").resolve()
+    for d in ("Aura", "Downloads", "Private", ".ssh", ".aura"):
+        (h / d).mkdir(parents=True)
+    (h / "Private" / "diary.txt").write_text("dear diary")
+    (h / ".ssh" / "id").write_text("the key")
+    (h / "Downloads" / "a.txt").write_text("hello")
+    monkeypatch.setenv("HOME", str(h))
+    if not (sb := Sandbox(h / "Aura", "auto", "")).confined or sb.kind == "docker":
+        pytest.skip("no sandbox on this machine")
+    return h
+
+
+def test_commands_work_in_the_folder_a_job_was_given(at_home, make):
+    """The first job in a folder of the person's own: every Python step ended with code 2, because only the workspace was opened."""
+    from helpers import call, last_results
+    seen = []
+
+    def look(turns):
+        seen.extend(last_results(turns))
+        return "end"
+    down = at_home / "Downloads"
+    a = make([call("run_python", code="import os\nprint(os.listdir('.'))\nopen('py.txt', 'w').write('x')"), call("run_command", command="cat a.txt; echo y > sh.txt"),
+              call("run_command", command=f"ls {at_home}/Private | head"), call("run_command", command=f"cat {at_home}/Private/diary.txt"), call("run_command", command=f"echo z > {at_home}/Private/new.txt"),
+              ("new_sandbox", {"name": "try", "copy": "a.txt"}), call("run_python", code="open('b.txt', 'w').write(open('a.txt').read() + '!'); print(open('b.txt').read())", sandbox="try"),
+              call("run_command", command=f"echo z > {down}/a.txt; cat {down}/a.txt", sandbox="try")], look, sandbox="auto")
+    a.cfg.workspace = a.sandbox.workspace = at_home / "Aura"
+    a.do("go", folder=down)
+    py, sh, ls, cat, new, _, inbox, out = seen
+    assert py.ok and "a.txt" in py.text and (down / "py.txt").exists() and sh.ok and "hello" in sh.text and (down / "sh.txt").exists(), (py, sh)
+    assert "dear diary" not in cat.text and "diary.txt" not in ls.text and not (at_home / "Private" / "new.txt").exists()
+    assert "refused" in ls.text or "No such file" in ls.text, ls              # hidden in one way or the other
+    assert inbox.ok and "hello!" in inbox.text and (down / "a.txt").read_text() == "hello" and "hello" in out.text        # a sandbox may look at the real files, not change them
+
+
+def test_a_helper_may_work_in_its_jobs_folder(at_home, make):
+    from aura.loop import Run
+    a = make("x")
+    top = a.new_run("job", folder=at_home / "Downloads")
+    kid = Run(a, "piece", parent=top, folder=a.cfg.workspace / "helpers" / "k")
+    assert at_home / "Downloads" in kid.may_write() and at_home / "Private" not in kid.may_read()
+    from aura.prompts import system_prompt
+    assert str(at_home / "Downloads") in system_prompt(kid)
+
+
+def test_keys_stay_hidden_when_the_whole_home_folder_is_given(at_home):
+    sb = Sandbox(at_home / "Aura", "auto", "")
+    r = sb.run("cat Private/diary.txt; cat .ssh/id; echo x > .aura/config.toml", cwd=at_home, write=[at_home])
+    assert "dear diary" in r.output and "the key" not in r.output and not (at_home / ".aura" / "config.toml").exists()
+
+
+def test_a_script_that_cannot_be_read_is_auras_fault(tmp_path, make):
+    from helpers import call, last_results
+    from aura.sandbox import Ran
+    seen = []
+    a = make(call("run_python", code="print(1)"), lambda t: seen.extend(last_results(t)) or "end", sandbox="none")
+    a.sandbox.run = lambda argv, *x, **k: Ran(2, f"python: can't open file '{argv[-1]}': [Errno 1] Operation not permitted", 0.1)
+    a.do("go")
+    assert not seen[0].ok and "Aura's own fault" in seen[0].text
+
+
 def test_settings_round_trip(tmp_path, monkeypatch):
     write_config(tmp_path, tmp_path / "w s", {"mine": PRESETS["ollama"]}, {"main": "mine"})
     save_key(tmp_path, "SOME_KEY", "abc")

@@ -1,6 +1,6 @@
 """Where commands run.
 
-``confined`` means the operating system itself keeps the command to its folder,
+``confined`` means the operating system itself keeps the command to the folders it was given,
 hides the rest of the home folder and cuts the internet unless allowed:
 
 * macOS: Seatbelt (``sandbox-exec``), built in
@@ -51,6 +51,17 @@ def _tool_folders() -> list[str]:
         for p in (Path(f), Path(f).resolve()):
             if p.is_dir() and any(h in p.parents for h in (home, home.resolve())) and str(p) not in out:
                 out.append(str(p))
+    return out
+
+
+def _never(folders: list[Path]) -> list[str]:
+    """Places with keys in them, which stay shut even when a folder above them was given. Not when the person gave the place itself."""
+    home = Path.home()
+    out = []
+    for p in (Path(os.environ.get("AURA_HOME") or home / ".aura"), home / ".ssh", home / ".gnupg", home / ".aws", home / "Library" / "Keychains"):
+        p = p.expanduser().resolve()
+        if p.is_dir() and any(f in p.parents for f in folders) and not any(f == p or p in f.parents for f in folders):
+            out.append(str(p))
     return out
 
 
@@ -108,26 +119,30 @@ class Sandbox:
 
     # -- building the command line ------------------------------------------------
 
-    def seatbelt_profile(self, network: bool, scratch: str) -> str:
+    def seatbelt_profile(self, network: bool, scratch: str, write: list[Path] | None = None, read: list[Path] | None = None) -> str:
         home = str(Path.home().resolve())
-        allow_read = [str(self.workspace), scratch, *_tool_folders()]
-        allow_write = [str(self.workspace), scratch, "/dev"]
+        write = [self.workspace] if write is None else write
+        allow_read = [*map(str, [*write, *(read or [])]), scratch, *_tool_folders()]
+        allow_write = [*map(str, write), scratch, "/dev"]
         q = lambda p: '"' + p.replace("\\", "\\\\").replace('"', '\\"') + '"'       # noqa: E731
         lines = ["(version 1)", "(allow default)",
                  "(deny file-write*)", *(f"(allow file-write* (subpath {q(p)}))" for p in allow_write),
                  f"(deny file-read* (subpath {q(home)}))",
                  f"(allow file-read-metadata (subpath {q(home)}))",
                  *(f"(allow file-read* (subpath {q(p)}))" for p in allow_read),
+                 *(f"(deny file-read* file-write* (subpath {q(p)}))" for p in _never([*write, *(read or [])])),     # the last rule that fits counts
                  # no driving or opening other apps (they would run outside the wall), no keychain
                  "(deny appleevent-send)", "(deny lsopen)", "(deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\"))", "(deny mach-lookup (global-name \"com.apple.SecurityServer\"))"]
         if not network:
             lines.append("(deny network*)")
         return "\n".join(lines)
 
-    def wrap(self, argv: list[str], cwd: Path, network: bool, scratch: str) -> list[str]:
-        k, ws = self.kind, str(self.workspace)
+    def wrap(self, argv: list[str], cwd: Path, network: bool, scratch: str, write: list[Path] | None = None, read: list[Path] | None = None) -> list[str]:
+        k = self.kind
+        write = [self.workspace] if write is None else write
+        read = [p for p in read or [] if p not in write]
         if k == "seatbelt":
-            return [self._seatbelt, "-p", self.seatbelt_profile(network, scratch), *argv]
+            return [self._seatbelt, "-p", self.seatbelt_profile(network, scratch, write, read), *argv]
         if k == "bwrap":
             home = str(Path.home())
             cmd = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]
@@ -135,7 +150,11 @@ class Sandbox:
                 cmd += ["--tmpfs", home]
             for tools in _tool_folders():
                 cmd += ["--ro-bind", tools, tools]
-            cmd += ["--bind", ws, ws, "--bind", scratch, scratch, "--unshare-pid", "--unshare-ipc", "--die-with-parent",
+            for p, how in sorted([(p, "--ro-bind") for p in read] + [(p, "--bind") for p in write], key=lambda x: len(x[0].parts)):     # a folder inside another one comes after it
+                cmd += [how, str(p), str(p)]
+            for shut in _never([*write, *read]):
+                cmd += ["--tmpfs", shut]
+            cmd += ["--bind", scratch, scratch, "--unshare-pid", "--unshare-ipc", "--die-with-parent",
                     "--new-session", "--chdir", str(cwd)]
             if not network:
                 cmd.append("--unshare-net")
@@ -143,8 +162,10 @@ class Sandbox:
                 cmd += ["--ro-bind", "/run/systemd/resolve", "/run/systemd/resolve"]
             return cmd + ["--", *argv]
         if k == "docker":
-            rel = cwd.relative_to(self.workspace).as_posix()
-            cmd = ["docker", "run", "--rm", "-i", "-v", f"{ws}:/work", "-w", f"/work/{rel}".rstrip("/."),
+            base = next((p for p in write if p == cwd or p in cwd.parents), cwd)
+            cmd = ["docker", "run", "--rm", "-i", "-v", f"{base}:/work", "-w", f"/work/{cwd.relative_to(base).as_posix()}".rstrip("/."),
+                   *(x for p in _never([base]) for x in ("--tmpfs", "/work/" + Path(p).relative_to(base).as_posix())),
+                   *(x for p, ro in [*((p, "") for p in write if p != base), *((p, ":ro") for p in read)] if os.name == "posix" for x in ("-v", f"{p}:{p}{ro}")),
                    "--memory", "2g", "--pids-limit", "256", "--security-opt", "no-new-privileges", "--cap-drop", "ALL"]
             if not network:
                 cmd += ["--network", "none"]
@@ -162,7 +183,9 @@ class Sandbox:
     # -- running --------------------------------------------------------------------
 
     def run(self, command: str | list[str], cwd: Path | None = None, *, timeout: float = 120, network: bool = False,
-            stop: threading.Event | None = None, limit: int = 200_000) -> Ran:
+            stop: threading.Event | None = None, limit: int = 200_000, write: list[Path] | None = None, read: list[Path] | None = None) -> Ran:
+        """``write`` is every folder the command may change (the workspace when left out), and ``read`` those it may only look in."""
+        write, read = ([p.resolve() for p in x if p.exists()] if x is not None else None for x in (write, read))
         cwd = (cwd or self.workspace).resolve()
         argv = [*self.shell(), command] if isinstance(command, str) else command
         scratch = tempfile.mkdtemp(prefix="aura-")
@@ -173,7 +196,7 @@ class Sandbox:
             kw: dict = {"start_new_session": True} if os.name == "posix" else {
                 "creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)}
             try:
-                p = subprocess.Popen(self.wrap(argv, cwd, network, os.path.realpath(scratch)), cwd=str(cwd), env=env,
+                p = subprocess.Popen(self.wrap(argv, cwd, network, os.path.realpath(scratch), write, read), cwd=str(cwd), env=env,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
             except OSError as e:
                 return Ran(127, f"couldn't start: {e}", 0.0)

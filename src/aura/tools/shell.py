@@ -14,6 +14,7 @@ from .base import Tool, ToolError, b, clip, i, rel, s
 if TYPE_CHECKING:
     from ..loop import Run
 
+_REFUSED = re.compile(r"Operation not permitted|Permission denied|Read-only file system")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_\-]{0,30}")
 
 
@@ -39,8 +40,14 @@ def _risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
         cmd + ("\n\n(with internet)" if net else "")
 
 
+def _run(run: "Run", argv: str | list[str], place: Path, seconds: int, internet: bool, sandbox: str) -> Any:
+    """In a throwaway sandbox only that folder can change; otherwise every folder this run was given."""
+    mine = run.may_write()
+    return run.sandbox.run(argv, place, timeout=min(seconds, 1800), network=internet, stop=run.stop_event, write=[place] if sandbox else mine, read=mine if sandbox else None)
+
+
 def run_command(run: "Run", command: str, seconds: int = 120, internet: bool = False, sandbox: str = "") -> str:
-    return _finish(run, run.sandbox.run(command, _place(run, sandbox), timeout=min(seconds, 1800), network=internet, stop=run.stop_event), seconds)
+    return _finish(run, _run(run, command, _place(run, sandbox), seconds, internet, sandbox), seconds)
 
 
 def run_python(run: "Run", code: str, seconds: int = 120, internet: bool = False, sandbox: str = "") -> str:
@@ -50,7 +57,11 @@ def run_python(run: "Run", code: str, seconds: int = 120, internet: bool = False
     try:
         py = "python" if run.sandbox.kind == "docker" else sys.executable
         name = script.name if run.sandbox.kind == "docker" else str(script)
-        return _finish(run, run.sandbox.run([py, "-I", name], place, timeout=min(seconds, 1800), network=internet, stop=run.stop_event), seconds)
+        r = _run(run, [py, "-I", name], place, seconds, internet, sandbox)
+        if r.code == 2 and "can't open file" in r.output and script.name in r.output:
+            raise RuntimeError(f"Python wasn't allowed to read the script that Aura put in {place}. Nothing in it ran, and changing it won't help. This is Aura's own fault: "
+                               f"work with the other tools, and say so in your report. ({clip(r.output.strip(), 300)})")
+        return _finish(run, r, seconds)
     finally:
         script.unlink(missing_ok=True)
 
@@ -63,6 +74,8 @@ def _finish(run: "Run", r: Any, seconds: int) -> str:
         f.write_text(text, encoding="utf-8")
         saved = rel(f, run.folder)
     text = clip(text, saved=saved)
+    if run.sandbox.confined and _REFUSED.search(text):          # "ls x | head" ends well even when ls was refused
+        text = f"(Some of this was refused. Commands may only use {', '.join(map(str, run.may_write()))}, and change nothing else. What was refused is missing below.)\n{text}"
     if r.timed_out:
         raise ToolError(f"stopped after {r.seconds:.0f} s (the limit was {seconds}).\n{text}")
     if r.code:
@@ -90,7 +103,7 @@ def new_sandbox(run: "Run", name: str, copy: str = "") -> str:
     else:
         box.mkdir(parents=True)
     how = {"none": "a separate folder only: commands in it are not walled in on this computer"}.get(
-        run.sandbox.kind, "walled in: no internet unless you ask, nothing outside the workspace can change")
+        run.sandbox.kind, "walled in: no internet unless you ask, nothing outside it can change")
     return f"Sandbox {name!r} is ready at {box} ({how}). Run things in it with sandbox={name!r}."
 
 
