@@ -11,10 +11,12 @@ import json
 import re
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 from ..learn.lessons import Knowledge
 from ..measure import code, describe, machine
+from ..models import Turn, rough_tokens
 from .jobs import Job
 from .stats import interval
 
@@ -119,13 +121,13 @@ def minutes(lab: "Lab", todo: list[tuple[Job, int]]) -> str:
     return f"about {max(1, round(m))} to {max(2, round(m * 1.5))} minutes, going by its last {len(rows)} runs"
 
 
-def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "") -> list["Result"]:
+def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "", side: str = "bench") -> list["Result"]:
     """Stage 2. The same jobs and seeds with the model, nothing learned in play."""
-    trial, done = trial or f"bench@{int(time.time())}", lab.restore(trial)
+    trial, done = trial or f"bench@{int(time.time())}", lab.restore(trial, jobs)
     todo = [(j, s) for s in seeds(repeats) for j in jobs]
-    out = [r for j, s in todo if (r := done.get((j.name, s, "bench"))) is not None]
+    out = [r for j, s in todo if (r := done.get((j.name, s, side))) is not None]
     of, had = len(todo), len(out)
-    todo = [(j, s) for j, s in todo if (j.name, s, "bench") not in done]
+    todo = [(j, s) for j, s in todo if (j.name, s, side) not in done]
     if had:
         lab.say(f"  ({had} of {of} were done before, {sum(r.ok for r in out)} of them right.)")
     todo.sort(key=lambda x: x[0].kind != "desktop")          # these need the mouse, so they go first and the person gets it back
@@ -138,7 +140,7 @@ def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "") -> list["R
         if lab._broke_limit() or lost >= 2 or lab.stopping or not lab.time_for(mean()):
             return None
         r = lab.once(j, s, Knowledge("none"), note=f"{had + n + 1} of {of}, {j.name}")
-        lab._record(trial, "", "bench", r)
+        lab._record(trial, "", side, r)
         return r
 
     for n, ((j, s), r) in enumerate(zip(todo, lab._spread(one, enumerate(todo), lab.workers))):
@@ -154,7 +156,7 @@ def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "") -> list["R
             continue
         out.append(r)
         lab.left = mean() * (len(todo) - n - 1) / max(lab.workers, 1)
-        lab.say(f"  {j.name:<22} {'right' if r.ok else 'WRONG'}, {r.steps} steps (tools alone {r.data.get('tools_steps', '?')}), {r.seconds:.0f} s" + (f", ${r.cost:.3f}" if r.cost else "")
+        lab.say(f"  {j.name:<22} {'right' if r.ok else 'WRONG'}, {r.steps} steps{f" (tools alone {r.data['tools_steps']})" if r.data.get('tools_steps') else ''}, {r.seconds:.0f} s" + (f", ${r.cost:.3f}" if r.cost else "")
                 + (", after the second look sent it back" if r.ok and not r.data.get("first_ok", True) else "")
                 + ("" if r.ok else f"\n    {r.broke or r.detail}\n    fault: {r.blame}. {r.evidence[0] if r.evidence else ''}"))
     lab.left = 0.0
@@ -181,6 +183,46 @@ def report(lab: "Lab", mod: Any, stage1: dict[str, list["Result"]], stage2: list
             "faults": dict(Counter(r.blame for r in stage2 if not r.ok)),
             "runs": [{"job": r.job, "seed": r.seed, "ok": r.ok, "wrong": (r.broke or r.detail)[:300], "fault": r.blame, "evidence": r.evidence, "place": r.place, "seconds": round(r.seconds, 1),
                       **{k: r.data.get(k) for k in KEEP}} for r in stage2]}
+
+
+def at_once(mod: Any, n: int = 3) -> dict[str, float]:
+    """Does the model's server answer several at the same time, or one after another? Helpers save time only when it does."""
+    def one(k: int) -> tuple[float, int]:
+        t0 = time.monotonic()
+        r = mod.complete("Answer in plain text.", [Turn("user", f"Write the numbers from {k * 100 + 1} to {k * 100 + 60} as words, one on each line.")], [])
+        return time.monotonic() - t0, r.usage.output or rough_tokens(r.text, [])
+    one(1)                                           # the first answer may wait for the model to be loaded
+    t, wrote = one(2)
+    t0 = time.monotonic()
+    with ThreadPoolExecutor(n) as pool:
+        all_of = list(pool.map(one, range(3, 3 + n)))
+    took = time.monotonic() - t0
+    return {"at_once": n, "alone_s": round(t, 1), "together_s": round(took, 1), "times_as_fast": round((sum(w for _, w in all_of) / max(took, 0.01)) / (max(wrote, 1) / max(t, 0.01)), 1)}
+
+
+def outside(lab: "Lab", runs: list["Result"], of: int) -> str:
+    """A public benchmark's score, beside public ones and beside what Aura did before on this computer. For the person's eyes only."""
+    from .outside import miniwob
+    n, ok = len(runs), sum(r.ok for r in runs)
+    if not n:
+        return "Nothing was finished, so there is no score."
+    lo, hi = interval(ok, n)
+    out = [f"MiniWoB++: right in {ok} of {n}, {100 * ok / n:.0f}%. " + (f"Only {n} of the {of} were done, picked by chance, so" if n < of else "Going by chance alone,")
+           + f" it could be anything from {100 * lo:.0f}% to {100 * hi:.0f}%."]
+    if (left := [r for r in runs if not r.ok and r.job.split("/")[0].removeprefix("miniwob-") in miniwob.PASSWORDS]):
+        out.append(f"{len(left)} of the misses want a password typed, which Aura leaves to you.")
+    here = [(100 * ok / n, "this run")]
+    past: dict[str, list[int]] = {}
+    for r in lab.store.all("SELECT trial, ok, data FROM lab_runs WHERE side='outside' AND model=? ORDER BY id", (lab.model_name,)):
+        d = json.loads(r["data"] or "{}")
+        if not d.get("void"):
+            past.setdefault(d.get("commit") or d.get("code") or "?", []).append(r["ok"])
+    now = next((r.data.get("commit") or r.data.get("code") for r in runs), "")
+    here += [(100 * sum(v) / len(v), f"Aura {k} before, {len(v)} tasks") for k, v in past.items() if k != now]
+    out.append("Beside public scores, percent of all 125 tasks in five variants. Those were given the task in words beforehand, here Aura reads it on the page:")
+    for p, who in sorted([*here, *((v, k) for k, v in miniwob.PUBLIC.items())], reverse=True):
+        out.append(f"  {'>' if (p, who) in here else ' '} {p:5.1f}  {who}")
+    return "\n".join(out)
 
 
 def words(rep: dict[str, Any]) -> str:

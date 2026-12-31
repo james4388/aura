@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import difflib
+import io
 import json
 import os
 import re
@@ -23,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx2
+import PIL.Image
 
 from ..models import Image
 from ..tools.base import ToolError, clip
@@ -213,10 +215,12 @@ class Page:
         self.title = ""
         self.loaded: float | None = None             # when this page was loaded: a page that is sent again has the same address and another time
         self.url = ""
+        self.shot: tuple[float, float, float] | None = None      # where the last picture was taken from, to find a spot in it again
         self.typed = False
         self.sent = False                            # a form was sent since the model last looked
         self.answers: set[str] = set()               # what came back each time one was
         self._world = 0
+        self._heard: tuple[int, set[int]] = (0, set())
         self._loading: dict[str, float] = {}         # what is being fetched, and since when
         self._leaving = 0.0                          # since when this page is on its way to another
         c = browser._cdp
@@ -411,6 +415,7 @@ class Page:
 
     def _view(self, size: int) -> dict[str, Any]:
         refs = self.run.refs
+        self._hear()
         v = self.js("view", size, refs.next)
         refs.next = max(refs.next, v.get("next") or 1)
         self.controls = {}
@@ -421,6 +426,27 @@ class Page:
         for ref in self.controls:
             refs.where[ref] = self.title
         return v
+
+    def _hear(self) -> None:
+        """Tell page.js what the page's code listens to for clicks. A + that is only a piece of text to anyone who reads the page is a button because of that."""
+        try:
+            world = self._ready()
+            doc = self.cmd("Runtime.evaluate", {"expression": "document", "contextId": world})["result"].get("objectId")
+            got = self.cmd("DOMDebugger.getEventListeners", {"objectId": doc, "depth": -1, "pierce": True}, timeout=5)["listeners"] if doc else []
+            if self._heard[0] != world:
+                self._heard = (world, set())
+            new = list(dict.fromkeys(x["backendNodeId"] for x in got if x["type"] in ("click", "mousedown", "pointerdown", "dblclick") and x.get("backendNodeId") and x["backendNodeId"] not in self._heard[1]))[:400]
+            ids = []
+            for n in new:
+                self._heard[1].add(n)
+                try:
+                    ids.append(self.cmd("DOM.resolveNode", {"backendNodeId": n, "executionContextId": world})["object"]["objectId"])
+                except (CDPError, KeyError):
+                    pass
+            if ids:
+                self.cmd("Runtime.callFunctionOn", {"functionDeclaration": "function(...els){__aura.hears(...els)}", "executionContextId": world, "arguments": [{"objectId": i} for i in ids]})
+        except (CDPError, KeyError):
+            pass                                     # it reads the page without
 
     def _stale(self, ref: str) -> ToolError:
         """Why a ref doesn't work, and what can be used instead, so the next step needn't be another look."""
@@ -558,17 +584,77 @@ class Page:
 
     def picture(self, ref: str = "") -> Image:
         p: dict[str, Any] = {"format": "jpeg", "quality": 80}
+        m = self.cmd("Page.getLayoutMetrics")["cssVisualViewport"]
         if ref:
             r = self.js("rect", ref)
             if r is None:
                 raise ToolError(f"{ref} isn't on the page any more")
-            m = self.cmd("Page.getLayoutMetrics")["cssVisualViewport"]
+            m = self.cmd("Page.getLayoutMetrics")["cssVisualViewport"]      # it may have scrolled to it
             p["clip"] = {"x": max(0, r["x"] + m["pageX"] - 8), "y": max(0, r["y"] + m["pageY"] - 8), "width": min(r["width"] + 16, 1400), "height": min(r["height"] + 16, 1400),
                          "scale": 2 if max(r["width"], r["height"]) < 600 else 1}
         try:
-            return Image(base64.b64decode(self.cmd("Page.captureScreenshot", p)["data"]), "image/jpeg")
+            data = base64.b64decode(self.cmd("Page.captureScreenshot", p)["data"])
+            wide = PIL.Image.open(io.BytesIO(data)).width
+            c = p.get("clip") or {"x": m["pageX"], "y": m["pageY"], "width": m["clientWidth"]}
+            self.shot = (c["x"], c["y"], wide / c["width"])       # where its corner is on the page, and how many of its dots make one of the page's
+            return Image(data, "image/jpeg")
         except CDPError as e:
             raise ToolError(f"couldn't take the picture: {e}") from None
+
+    def place(self, at: Any, *, near: bool = False) -> tuple[float, float]:
+        """A ref, or [x, y] in the last picture of the page, as a spot in the window."""
+        if isinstance(at, str):
+            s = self.js("spot", at)
+            if s.get("gone"):
+                raise self._stale(at)
+            if "x" not in s:
+                raise ToolError(f"{at} can't be reached: {s['why']}")
+            return s["x"], s["y"]
+        if not self.shot:
+            raise ToolError("take a browser_picture first: x and y are places in it")
+        x0, y0, k = self.shot
+        m = self.cmd("Page.getLayoutMetrics")["cssVisualViewport"]
+        x, y = x0 + at[0] / k - m["pageX"], y0 + at[1] / k - m["pageY"]
+        if not (0 <= x < m["clientWidth"] and 0 <= y < m["clientHeight"]):
+            raise ToolError("that spot isn't in the visible part of the page. Take a new picture")
+        return x, y
+
+    def under(self, at: Any) -> dict[str, Any]:
+        """What is at a place: its name, and what is round it."""
+        return self.about(at) if isinstance(at, str) else self.js("under", *self.place(at)) or {"role": "text", "name": "", "around": "", "modal": False, "secret": False}
+
+    def hover(self, at: Any) -> None:
+        x, y = self.place(at)
+        self._mouse("mouseMoved", x - 3, y - 3)
+        self._mouse("mouseMoved", x, y)
+
+    def click_at(self, at: Any, times: int = 1) -> None:
+        x, y = self.place(at)
+        if self.browser.show:
+            self.browser.show(self, x, y)
+        self._mouse("mouseMoved", x, y)
+        for n in range(1, times + 1):
+            self._mouse("mousePressed", x, y, button="left", clickCount=n)
+            self._mouse("mouseReleased", x, y, button="left", clickCount=n)
+
+    def drag(self, a: Any, b: Any) -> None:
+        """Down at one place, over to the other, and up. Pages that use the browser's own drag and drop get that too."""
+        self.hover(a)                                # what was open under the mouse closes now, and things move
+        time.sleep(0.05)
+        self.place(b)
+        x, y = self.place(a)                         # bringing the second into view can have scrolled the first
+        tx, ty = self.js("where", b) if isinstance(b, str) else self.place(b)
+        if not 0 <= ty < self.cmd("Page.getLayoutMetrics")["cssVisualViewport"]["clientHeight"]:
+            raise ToolError("the two places are too far apart to be seen at once. Move it in steps, or look for another way")
+        if self.browser.show:
+            self.browser.show(self, x, y)
+        self._mouse("mouseMoved", x, y)
+        self._mouse("mousePressed", x, y, button="left", buttons=1, clickCount=1)
+        for n in range(1, 13):
+            self._mouse("mouseMoved", x + (tx - x) * n / 12, y + (ty - y) * n / 12, button="left", buttons=1)
+            time.sleep(0.015)
+        time.sleep(0.05)
+        self._mouse("mouseReleased", tx, ty, button="left", clickCount=1)
 
     def upload(self, ref: str, files: list[Path]) -> None:
         r = self.js("element", ref, raw=True)

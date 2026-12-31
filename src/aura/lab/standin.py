@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import random
 import re
+import threading
 import uuid
 from dataclasses import replace
 from typing import Any, Generator
@@ -40,11 +41,19 @@ class StandIn:
         self.unlucky = self.rng.random() < luck        # and does something else go wrong for no reason?
         self.heard = self.system = self.there = self.missed = ""
         self._steps: Steps | None = None
+        self._kids: dict[str, StandIn] = {}            # its helpers, each at its own piece
+        self._kids_lock, self._helps = threading.Lock(), False
 
     def knows(self, *words: str) -> bool:
         return any(w in self.heard.lower() for w in words)
 
     def complete(self, system: str, turns: list[Turn], tools: list[ToolSpec]) -> Reply:
+        if "You are a helper for another agent" in system and not self._helps:
+            with self._kids_lock:
+                kid = self._kids.setdefault(turns[0].text, type(self)(0, slip=0, luck=0))
+            kid._helps = True
+            return kid.complete(system, turns, tools)
+        self.helpers = any(t.name == "start_agents" for t in tools)
         last, self.system, self.fills = turns[-1], system, any(t.name == "browser_fill" for t in tools)
         self.scripts = any(t.name == "run_steps" for t in tools)
         self.opens = any(t.name == "ask_table" for t in tools)
@@ -74,7 +83,7 @@ class StandIn:
             yield
         for word, fn in (("every ticket from", self._closing if self.scripts else self._tickets), ("mail.test", self._archive), ("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("Practice desk", self._desk),
                          ("map.test", self._gates), ("bus.test", self._bus), ("books.test", self._shelf), ("parcel.test", self._parcel), ("card.test", self._card), ("ferry.test", self._ferry), ("permit.test", self._permit), ("copies.test", self._copies), ("bell.test", self._bell), ("letters folder", self._letters), ("orders folder", self._orders), ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales),
-                         ("manual.pdf", self._manual), ("takings.xlsx", self._takings), ("minutes.docx", self._minutes), ("contract.docx", self._contract), ("receipt.pdf", self._receipt), ("guests.csv", self._guests)):
+                         ("manual.pdf", self._manual), ("takings.xlsx", self._takings), ("minutes.docx", self._minutes), ("contract.docx", self._contract), ("receipt.pdf", self._receipt), ("guests.csv", self._guests), ("shops", self._shops)):
             if word in goal:
                 return (yield from fn(goal))
         return "I don't know how."
@@ -257,6 +266,32 @@ class StandIn:
         page = yield "browser_type", {"ref": _ref(page, '"To"'), "text": m[2]}                              # type: ignore[index]
         yield from self._fill(page, {"Leaves at": m[3], "Seats": m[4], "Name": m[1]}, "Save")               # type: ignore[index]
         return "Saved."
+
+    # Three parts that can be done at the same time.
+
+    def _shops(self, goal: str) -> Steps:
+        if (m := re.search(r"every note in (\S+/shops/(\w+)) ", goal)):
+            return f"{m[2]} took {(yield from self._took(m[1]))}."
+        top = re.search(r"Your folder is (.+?)\. Paths", self.system)[1].replace("\\", "/")              # type: ignore[index]
+        names = re.findall(r"write only that number to (\w+)\.txt, (\w+)\.txt and (\w+)\.txt", goal)[0]
+        if self.helpers and not self.exact:
+            yield "start_agents", {"jobs": [{"name": n, "task": f"Read every note in {top}/shops/{n} and add up what was taken, without what was given back. Tell me the number."} for n in names]}
+            got = {n: int(k) for n, k in re.findall(r"(\w+) took (\d+)\.", (yield "wait_agents", {}))}
+        else:
+            got = {}
+            for n in names:
+                got[n] = yield from self._took(f"shops/{n}")
+        for n in names:
+            yield "write_file", {"path": f"{n}.txt", "text": str(got[n])}
+        yield "write_file", {"path": "best.txt", "text": max(got, key=lambda k: got[k])}
+        return "Done."
+
+    def _took(self, folder: str) -> Generator[tuple[str, dict[str, Any]], str, int]:
+        total = 0
+        for n in dict.fromkeys(re.findall(r"note-\d+\.txt", (yield "list_files", {"path": folder}))):
+            text = yield "read_file", {"path": f"{folder}/{n}"}
+            total += int(re.search(r"we took (\d+)", text)[1]) - (int(m[1]) if (m := re.search(r"I gave (\d+) back", text)) else 0)      # type: ignore[index]
+        return total
 
     # Many times the same: one script where there are scripts, and one step after another where there are none.
 

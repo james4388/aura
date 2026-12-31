@@ -32,6 +32,12 @@ How much the model gets goes by what it can hold (`tools/document.py`): about a 
 
 What was opened stays in memory while Aura runs, so looking again costs no time. A file dropped on the bubble may be read where it is, without a question. A page in a browser can't tell where a file is, so there a copy goes into "Given to Aura" in Aura's folder.
 
+## Reading a page
+
+The model gets a page as text, with a ref for each control (`browser/page.js`). Many controls have no name: a button is only an icon, a `+` is only a piece of text to anyone who doesn't know the page's code, a chart is made of shapes. So Aura asks Chrome what the page listens to for clicks, and says what a nameless control looks like: `button "" {icon: trash}`, `button "" {blue box}`. The gate goes by that too: a bin without a name still asks before it deletes.
+
+`browser_mouse` is for what a click can't do: hover for a menu, drag, select words, or press a spot in a drawing that has no parts. A spot with no name asks first.
+
 ## Scripts that work the page or an app
 
 The same form for thirty people is thirty rounds of asking the model what comes next. With `run_steps` the model writes a short script once, and Aura does each step of it (`tools/steps.py`). The model isn't asked in between, and nothing else changes:

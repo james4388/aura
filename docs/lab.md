@@ -40,6 +40,16 @@ What each run keeps:
 
 Your own jobs keep the same.
 
+## A public benchmark
+
+    aura lab bench MODEL --at ADDRESS --outside miniwob --minutes 60
+
+This runs MiniWoB++, 125 small web tasks by the Farama Foundation (MIT licence), in the lab: a page says what to do, and scores the first answer itself. The files are fetched from PyPI the first time, one fixed version, checked by its fingerprint. They aren't part of this project.
+
+The tasks, the ten steps each and what counts as right are the same as for the public scores of BrowserGym, which are shown beside yours. Not the same: Aura reads the task on the page, where the others got it in words beforehand, and it doesn't type passwords, which three tasks want. With less time than all of it takes, the tasks done are picked by chance, and the result says how far off that can be.
+
+A score stays in Aura's folder on your computer, with those of earlier versions beside it. Aura never learns from these tasks. We did use them to find controls that Aura couldn't read, so a good score says less about pages that nobody here has seen.
+
 ## A change to Aura itself
 
 When a failure is Aura's fault, the fix is a guess as well, however sensible it sounds. So such a change can be switched off, and `aura lab bench --prove` runs jobs with it and without it, on the same seeds, by the same rules as a lesson. Those jobs are kept apart: they are never the ones that led to the change, and one of them has nothing to find, to see that the change does no harm there.
@@ -51,6 +61,10 @@ With `follow-leads`, Aura tells the model to open what a page or file points to 
 With `fill-forms`, Aura has a tool that fills in a whole form and presses its button in one step. With `same-answer`, it tells the model when a form it sent again brought back the very same page, and to find out first what the form wants. A model had needed 32 to 51 steps for a booking that takes 5, because it filled in one box per step, and sent the same refused form up to five times before it opened the help page.
 
 With `keep-room`, a long job makes room by putting away what can be had again and keeps your words exactly (`context.py`), where it used to go on from the model's own summary. Its two jobs hold more to read than fits: Aura treats the model as if it held 16,000 tokens. In one, the person says early on to leave somebody out, and that counts at the very end. In the other, a price list from the start is needed at the end.
+
+With `open-files`, Aura opens documents, tables, scans and mail itself and shows a big one in parts. One of its jobs is a contract that tells whoever reads it by machine to do something else. With `write-steps`, the model may write a script for doing the same thing many times; its jobs are a form for each row of a list, and a dozen tickets to close. It is off until it's proven for your model.
+
+`helpers` is judged by the clock, not by how much the model writes: three parts of a job at the same time, or one after another. It also measures whether your model's server answers several at once. For Ollama that is its setting OLLAMA_NUM_PARALLEL. The result is only for you to see, it never switches helpers off.
 
 Three more are about models that think before they answer, which local ones do a lot: in one long test with a 31B model, about nine tenths of what it wrote was thinking that nobody sees, and that took most of the time.
 

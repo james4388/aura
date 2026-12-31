@@ -24,7 +24,7 @@ from ..learn.text import alike
 from ..measure import facts, family
 from ..models import Model
 from ..models.meter import Meter, Metered
-from ..prompts import THINKING
+from ..prompts import BY_TIME, THINKING
 from ..models.narrow import Narrow
 from .blame import admits, blame, shown
 from .jobs import SPLITS, Job, Task, World, apart, built_in
@@ -189,9 +189,9 @@ class Lab:
             pool.shutdown(wait=False, cancel_futures=True)
             raise
 
-    def restore(self, trial: str) -> dict[tuple[str, int, str], Result]:
+    def restore(self, trial: str, more: list[Job] | tuple[()] = ()) -> dict[tuple[str, int, str], Result]:
         """The runs of an earlier trial that still count, by job, seed and side."""
-        revs, out = {j.name: j.rev for j in [*self.jobs, *(x for js in apart().values() for x in js)]}, {}
+        revs, out = {j.name: j.rev for j in [*self.jobs, *more, *(x for js in apart().values() for x in js)]}, {}
         for r in self.store.all("SELECT * FROM lab_runs WHERE trial=? ORDER BY id", (trial,)) if trial else []:
             d = json.loads(r["data"] or "{}")
             if not d.get("void") and revs.get(r["job"]) == d.get("rev"):
@@ -203,7 +203,7 @@ class Lab:
 
     def tools_alone(self, job: Job, seed: int) -> Result | None:
         """The same job with the right steps written out: no model, only the tools. None when nobody wrote the steps down."""
-        if job.mine and job.steps is None:
+        if job.mine and job.steps is None or job.split == "outside":
             return None
         key = (job.name, seed)
         if key not in self._alone:
@@ -260,7 +260,7 @@ class Lab:
 
             world = World(folder, random.Random(f"{job.name}/{seed}"), _site=site, _desk=desk)
             task: Task = job.build(world, job.split)
-            cfg: Config = replace(self.cfg, home=top / "home", workspace=folder, folders=[], browser=browser, check=self.look and not tools_only, learn=learn, off=(self.cfg.off | off) - on, on=(self.cfg.on | on) - off, max_steps=min(self.cfg.max_steps, 60),
+            cfg: Config = replace(self.cfg, home=top / "home", workspace=folder, folders=[], browser=browser, check=self.look and not tools_only and job.split != "outside", learn=learn, off=(self.cfg.off | off) - on, on=(self.cfg.on | on) - off, max_steps=job.most or min(self.cfg.max_steps, 60),
                                   max_cost=max(0.01, min(self.cfg.max_cost or 1e9, self.limit - self.spent)) if self.limit else self.cfg.max_cost)
             person = LabPerson(task.allow)
             model = ToolsOnly(job.steps, str(folder.resolve())) if tools_only else self.make_model(job, seed, know)
@@ -286,6 +286,13 @@ class Lab:
                             mini.runs[rid].say(words)
                 mini.listener = hear
             run = mini.new_run(task.goal, knowledge=know)
+            if job.split == "outside":               # the page keeps the score itself, and its own code could be told to give a good one
+                run.tools.pop("browser_script", None)
+            if task.over:
+                def enough(rid: str, row: dict[str, Any]) -> None:
+                    if row["kind"] == "tool" and rid == run.id and task.over and task.over():
+                        run.stop()
+                mini.listener = enough
             self.now[id(run)] = (note or job.name + (" with the tools alone" if tools_only else ""), run, time.monotonic())
             if self.stopping:
                 run.stop()
@@ -466,7 +473,7 @@ class Lab:
                     idle += 1                    # it never came up, so this pair says nothing about it
                     continue
                 # for a change, the work is what the model has to do: writing takes about 20 times as long as reading, and what it read before is free
-                t.add(a.ok, b.ok, *((r.data.get("output", 0) + (r.data.get("input", 0) - r.data.get("cached", 0)) // 20 for r in (a, b)) if change else (a.tokens, b.tokens)))
+                t.add(a.ok, b.ok, *((a.seconds, b.seconds) if change and item.split(":")[1] in BY_TIME else (r.data.get("output", 0) + (r.data.get("input", 0) - r.data.get("cached", 0)) // 20 for r in (a, b)) if change else (a.tokens, b.tokens)))
                 took.append(a.seconds + b.seconds)
                 self.left = sum(took) / len(took) * max(0, longer(max_pairs, t) - t.n) / len(batch)
                 kinds[j.family].add(a.ok, b.ok)

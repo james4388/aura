@@ -1,6 +1,7 @@
 """The window: who gets in, and one job from start to verdict through the real page in a real browser."""
 
 import json
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -66,7 +67,9 @@ def browse(make):
             end = time.monotonic() + wait
             while not (got := self.js(code)):
                 if time.monotonic() > end:
-                    pytest.fail(f"never true: {code}\n" + self.js("document.body.innerText"))
+                    import traceback                             # what every thread of Aura is doing then, to see what it waits for
+                    busy = "\n".join("".join(traceback.format_stack(f)[-6:]) for f in sys._current_frames().values() if any("aura" in s.filename for s in traceback.extract_stack(f)))
+                    pytest.fail(f"never true: {code}\n" + self.js("document.body.innerText") + "\n" + busy)
                 time.sleep(0.05)
             return got
 

@@ -321,7 +321,7 @@ def test_a_big_folder_is_cut_to_what_changed_last(tmp_path):
     assert t.startswith("sub/\nf21.txt") and "f59.txt" in t and "f20.txt" not in t and "21 more" in t and "hidden" not in t
 
 
-@pytest.mark.parametrize("change", ["look-around", "keep-room", "open-files", pytest.param("stale-refs", marks=WEB), pytest.param("follow-leads", marks=WEB), pytest.param("fill-forms", marks=WEB), pytest.param("same-answer", marks=WEB), pytest.param("write-steps", marks=WEB)])
+@pytest.mark.parametrize("change", ["look-around", "keep-room", "open-files", "helpers", pytest.param("stale-refs", marks=WEB), pytest.param("follow-leads", marks=WEB), pytest.param("fill-forms", marks=WEB), pytest.param("same-answer", marks=WEB), pytest.param("write-steps", marks=WEB)])
 def test_the_tools_alone_do_the_jobs_kept_apart(make, change):
     lab = Lab(make(browser={"path": chrome_path()}), limit=0)
     jobs, _ = lab.fitting(f"change:{change}")
@@ -358,6 +358,20 @@ def test_opening_files_is_tried_with_and_without(make):
     lab = Lab(a, lambda j, s, k: StandIn(f"{j.name}/{s}", luck=0), model_name="stand-in", standin=True, limit=0, workers=3)
     status, why, t = lab.test("change:open-files", max_pairs=16, seed=1)
     assert status == "kept" and not t.losses and t.wins >= 7, why
+
+
+def test_helpers_are_tried_by_the_clock(make):
+    """Three helpers against one after another, with a stand-in that takes its time for each answer."""
+    class Slow(StandIn):
+        def complete(self, *a):
+            if "You are a helper" not in a[0] or self._helps:
+                time.sleep(0.05)
+            return super().complete(*a)
+    lab = Lab(make(), lambda j, s, k: Slow(f"{j.name}/{s}", slip=0, luck=0), model_name="stand-in", standin=True, limit=0, workers=1)
+    status, why, t = lab.test("change:helpers", max_pairs=12, seed=1)
+    assert status == "kept" and not t.losses, why
+    sides = lab.sides("change:helpers")["shops"]
+    assert sides["with end"] == sides["with n"] and sides["without end"] == sides["without n"] and sides["with seconds"] < sides["without seconds"] * 0.8
 
 
 @WEB
@@ -458,3 +472,18 @@ def test_how_long_it_will_take_comes_from_earlier_runs(make):
         a.store.run("INSERT INTO lab_runs(trial,item,model,standin,job,seed,side,ok,seconds,at,data) VALUES('t','',?,0,?,1,'bench',1,?,1,?)", (lab.model_name, name, secs, '{"looks": [{}]}'))
         a.store.run("INSERT INTO lab_runs(trial,item,model,standin,job,seed,side,ok,seconds,at,data) VALUES('t','',?,0,?,1,'bench',1,1,1,'{}')", (lab.model_name, name))      # no second look: too short to go by
     assert "about 5 to 8 minutes" in bench.minutes(lab, [(ledger, 2), (sort, 2)])
+
+
+def test_a_server_that_takes_one_at_a_time_shows():
+    from aura.lab.bench import at_once
+    from aura.models import Reply, Usage
+
+    class Server:
+        def __init__(self, many):
+            self.gate = threading.Semaphore(many)
+
+        def complete(self, *a):
+            with self.gate:
+                time.sleep(0.15)
+            return Reply("one", usage=Usage(10, 100))
+    assert at_once(Server(1))["times_as_fast"] < 1.3 and at_once(Server(3))["times_as_fast"] > 2

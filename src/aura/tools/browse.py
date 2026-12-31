@@ -8,7 +8,7 @@ import time
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from ..gate import PAGE_CODE, READ_OUTSIDE, SEND, button_risks, inside, key_risks
+from ..gate import BLIND, PAGE_CODE, READ_OUTSIDE, SEND, button_risks, icon_risks, inside, key_risks
 from .base import Out, Tool, ToolError, b, clip, i, s
 from .files import resolve
 
@@ -78,8 +78,9 @@ def browser_click(run: "Run", ref: str, times: int = 1, right: bool = False) -> 
 def _click_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
     p = _page(run)
     x = p.about(a["ref"])
-    return f'Click "{x["name"] or "a button with no name"}" on {urlsplit(p.url).netloc or p.url}', button_risks(
-        x["name"], x["around"], role=x["role"], modal=x["modal"]), clip(x["around"], 900)
+    what = f'"{x["name"]}"' if x["name"] else f"a button with no name ({x['looks']})" if x["looks"] else "a button with no name"
+    return f'Click {what} on {urlsplit(p.url).netloc or p.url}', button_risks(
+        x["name"], x["around"], role=x["role"], modal=x["modal"]) | icon_risks(x["looks"]), clip(x["around"], 900)
 
 
 def browser_type(run: "Run", ref: str, text: str, enter: bool = False, append: bool = False) -> Out:
@@ -202,6 +203,48 @@ def browser_wait(run: "Run", text: str = "", gone: bool = False, seconds: int = 
     return p.changed(f"Waited {seconds} s.")
 
 
+def _at(a: dict[str, Any], to: str = "") -> Any:
+    ref, x, y = a.get(f"{to}ref"), a.get(f"{to}x"), a.get(f"{to}y")
+    if ref:
+        return str(ref)
+    if x is None or y is None:
+        raise ToolError(f"say where{' to' if to else ''}: {to}ref, or {to}x and {to}y in the last browser_picture")
+    return [float(x), float(y)]
+
+
+def browser_mouse(run: "Run", do: str, **a: Any) -> str:
+    p = _page(run)
+    at = _at(a) if do != "select" else str(a.get("ref") or "")
+    if do == "hover":
+        p.hover(at)
+        return p.changed("The mouse is over it now.")
+    if do == "click":
+        p.click_at(at, int(a.get("times") or 1))
+        return p.changed("Clicked there.")
+    if do == "select":
+        if not a.get("text"):
+            raise ToolError("give the words to select as text, exactly as the page has them")
+        if (wrong := p.js("pick", at, a["text"])):
+            raise ToolError("those words aren't in it exactly like that" if wrong == "no" else f"{at} isn't on the page any more")
+        return p.changed("Selected them.")
+    p.drag(at, _at(a, "to_"))
+    return p.changed("Dragged it there.")
+
+
+def _mouse_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
+    p, do = _page(run), a.get("do")
+    host = urlsplit(p.url).netloc or p.url
+    if do in ("hover", "select"):
+        return ("Move the mouse over something" if do == "hover" else "Select some words") + f" on {host}", set(), ""
+    risks, names, near = set(), [], ""
+    for at in [_at(a), *([_at(a, "to_")] if do == "drag" else [])]:
+        x = p.under(at)
+        names.append(f'"{clip(x["name"], 80)}"' if x["name"] else x.get("looks") or "a spot that has no name I can read")
+        near = near or clip(x["around"], 900)
+        risks |= button_risks(x["name"], x["around"], role=x["role"] or "button", modal=x["modal"]) | icon_risks(x.get("looks", "")) | (set() if x["name"] or x.get("looks") or do == "drag" else {BLIND})
+    return (f"Drag {names[0]} to {names[1]}" if do == "drag" else f"Click {names[0]}") + f" on {host}", risks, near
+
+
 def browser_picture(run: "Run", ref: str = "") -> Out:
     p = _page(run)
     p.settle()
@@ -274,6 +317,10 @@ TOOLS = [
     Tool("browser_back", "Go back to the page before.", {}, browser_back, group="ui"),
     Tool("browser_read", "All the text of the page without refs, for reading long articles.", {"part": i("Which part, default 1")}, browser_read, reads=True),
     Tool("browser_picture", "See the page, or one part of it, as a picture. For charts, layout, and controls the text leaves out.", {"ref": s("Only this part")}, browser_picture, reads=True),
+    Tool("browser_mouse", "Use the mouse where browser_click can't: hover for a menu, drag to another place, select words, or click a spot in a drawing. Say where with a ref, or with x and y in the last browser_picture.",
+         {"do": s("What", enum=["hover", "drag", "select", "click"]), "ref": s("Where"), "x": i("Across, in the last picture"), "y": i("Down, in the last picture"), "to_ref": s("drag: the ref to drop it on"),
+          "to_x": i("drag: across, where to"), "to_y": i("drag: down, where to"), "text": s("select: the words"), "times": i("click: 2 for a double click")},
+         browser_mouse, ["do"], group="ui", risk=_mouse_risk),
     Tool("browser_wait", "Wait for words to appear on the page, or to go away.", {"text": s("The words"), "gone": b("Wait until they are gone"), "seconds": i("Longest wait, default 15")},
          browser_wait, reads=True),
     Tool("browser_tabs", "List your tabs, go to one, or close one.", {"go_to": i("Tab number"), "close": i("Tab number")}, browser_tabs, reads=True),

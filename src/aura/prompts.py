@@ -47,12 +47,15 @@ CHANGES = {"look-around": "it is told what else is in its folder, and not to gue
            "keep-room": "in a long job, old pages, pictures and long results are put away first and can be read back, and what the person said is kept word for word",
            "open-files": "it opens documents, tables, scans, mail and zips itself: a small file whole, a big one as an overview and then the part it needs",
            "write-steps": "it can write a short script that does many like steps with its own tools, each through the same questions, where the model was asked again before every step",
+           "helpers": "it can give separate parts of a job to helpers that work at the same time",
            "quick-look": "the second look at finished work is done without thinking first"}
 
 #: Off until a model's own trials have shown that it does as well with them.
 UNPROVEN = frozenset({"think-less", "quick-look", "write-steps"})
 #: These are about how a model works, not about one kind of job, so they are tried on all kinds.
 THINKING = frozenset({"keep-thoughts", "think-less", "quick-look"})
+#: Meant to save time, not work: judged by the clock.
+BY_TIME = frozenset({"helpers"})
 
 LOOK_AROUND = """
 - When you don't know for sure what a column, mark, unit, code or label means, don't guess: look at what is around it, such as the \

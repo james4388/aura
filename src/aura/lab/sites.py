@@ -10,7 +10,9 @@ from __future__ import annotations
 import html
 import http.server
 import json
+import mimetypes
 import threading
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
@@ -28,7 +30,7 @@ def page(title: str, body: str, nav: str = "") -> str:
 class Sites:
     """shop.test, tickets.test, rooms.test, wiki.test, mail.test, map.test, bus.test, books.test, parcel.test, card.test, ferry.test, permit.test, copies.test, bell.test and guests.test, all on one port of this computer."""
 
-    HOSTS = ("shop.test", "tickets.test", "rooms.test", "wiki.test", "mail.test", "map.test", "bus.test", "books.test", "parcel.test", "card.test", "ferry.test", "permit.test", "copies.test", "bell.test", "guests.test")
+    HOSTS = ("shop.test", "tickets.test", "rooms.test", "wiki.test", "mail.test", "map.test", "bus.test", "books.test", "parcel.test", "card.test", "ferry.test", "permit.test", "copies.test", "bell.test", "guests.test", "miniwob.test")
 
     def __init__(self, state: dict[str, Any]) -> None:
         self.state = {"basket": {}, "orders": [], "tickets": [], "bookings": [], "sent": [], "pages": {}, "products": [], "mail": [], "map": {}, "parcels": {}, "asked": [], "saved": [], **state}
@@ -48,14 +50,18 @@ class Sites:
                 u = urlsplit(self.path)
                 host = (self.headers.get("Host") or "").split(":")[0]
                 q = {k: v[0] for k, v in parse_qs(u.query).items()}
+                if host == "miniwob.test":
+                    return self.give(*sites.outside(u.path, form if self.command == "POST" else None))
                 fn = getattr(sites, host.split(".")[0], None) if host in Sites.HOSTS else None
                 got = fn(u.path, q, form if self.command == "POST" else None) if fn else None
                 code, body, where = (404, page("Not found", ""), "") if got is None else (303, "", got[1:]) if got.startswith(">") else (200, got, "")
-                data = body.encode()
+                self.give(code, "text/html; charset=utf-8", body.encode(), where)
+
+            def give(self, code: int, kind: str, data: bytes, where: str = "") -> None:
                 self.send_response(code)
                 if where:
                     self.send_header("Location", where)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Type", kind)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -278,5 +284,21 @@ class Sites:
                     f"<p><label>Meal <select name=Meal>{''.join(f'<option>{m}' for m in meals)}</select></label><p><button>Add guest</button></form>"
                     + ("<p class=note>Not added. Fill in every box.</p>" if form is not None else "") + f"<table><tr><th>Name<th>Town<th>Meal</tr>{rows}</table><p>{len(self.state['saved'])} guests</p>")
 
+    def outside(self, path: str, form: dict[str, str] | None) -> tuple[int, str, bytes]:
+        """The files of a benchmark that somebody else made, with a few lines of ours in each page that has a task."""
+        root = self.state.get("static")
+        if root is None:
+            return 404, "text/plain", b""
+        if form is not None:
+            self.state.setdefault("results", []).append(float(form.get("raw", 0)))
+            return 200, "text/plain", b"ok"
+        f = (Path(root) / unquote(path).lstrip("/")).resolve()
+        if not f.is_relative_to(Path(root).resolve()) or not f.is_file():
+            return 404, "text/plain", b""
+        data = f.read_bytes()
+        if f.suffix == ".html" and f.parent.name == "miniwob":
+            data += self.state["start"].encode()
+        return 200, {".js": "text/javascript", ".css": "text/css", ".html": "text/html; charset=utf-8"}.get(f.suffix) or mimetypes.guess_type(f.name)[0] or "application/octet-stream", data
+
     def dump(self) -> str:
-        return json.dumps({k: v for k, v in self.state.items() if v and k not in ("pages", "products")})[:1500]
+        return json.dumps({k: v for k, v in self.state.items() if v and k not in ("pages", "products", "static", "start")})[:1500]

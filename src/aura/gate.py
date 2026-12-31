@@ -87,6 +87,14 @@ _COMMANDS = {
 }
 
 
+#: The same for a button with no name, going by what its maker called the icon on it.
+_ICON = {DELETE: re.compile(r"\b(trash\w*|delete|remove|bin|discard|erase|garbage)\b", _I), SEND: re.compile(r"\b(send|plane|publish|tweet|submit)\b", _I), MONEY: re.compile(r"\b(pay|payment|buy|checkout|purchase)\b", _I)}
+
+
+def icon_risks(looks: str) -> set[str]:
+    return {kind for kind, pat in _ICON.items() if pat.search(looks)} if looks.startswith("icon:") else set()
+
+
 def button_risks(name: str, around: str = "", *, role: str = "button", app: str = "", modal: bool = False) -> set[str]:
     """What pressing this control would do, from its name and what surrounds it."""
     name, risks = " ".join((name or "").split()), set()

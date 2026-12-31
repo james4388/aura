@@ -112,7 +112,7 @@ class Aura:
         from .tools import browse, desk
         tools = [*(files.TOOLS if "open-files" not in run.without else files.OLD_TOOLS), *shell.TOOLS, *plain.TASK_TOOLS, *plain.PERSON_TOOLS, *plain.WEB_TOOLS]
         tools += plain.SKILL_TOOLS if run.depth == 0 else plain.SKILL_TOOLS[:1]
-        if run.depth < MAX_DEPTH:
+        if run.depth < MAX_DEPTH and "helpers" not in run.without:
             tools += plain.AGENT_TOOLS
         if self.cfg.browser.get("enabled", True):
             tools += [t for t in browse.TOOLS if t.name != "browser_fill" or "fill-forms" not in run.without]

@@ -28,7 +28,7 @@ from .gate import Denied, Gate
 from .learn.lessons import Knowledge
 from .models import Call, Image, Model, ModelError, Reply, Result, Turn, Usage, rough_tokens, thinking
 from .measure import facts
-from .prompts import CHANGES, HANDOVER, UNPROVEN, system_prompt
+from .prompts import BY_TIME, CHANGES, HANDOVER, UNPROVEN, system_prompt
 from .store import task_lines, waits_for
 from .tools.base import SKIP, Out, Tool, ToolError, clip, fix_args
 from .trace import Trace, new_id
@@ -147,6 +147,8 @@ class Run:
         """Settings first, then what this model's own trials showed, then how it is for a model that hasn't tried it."""
         if change in self.cfg.off or change in self.cfg.on:
             return change not in self.cfg.off
+        if change in BY_TIME:                        # that a server isn't quicker with several at once says nothing about whether a job needs them
+            return True
         v = self.store.one("SELECT status FROM verdicts WHERE kind='change' AND item=? AND model=? AND status IN ('kept','dropped')", (change, getattr(self.model, "name", "")))       # the check of this computer has no model
         return v["status"] == "kept" if v else change not in UNPROVEN
 

@@ -365,6 +365,43 @@ def _pick_paid(name: str) -> str:
 PROOF_PAIRS = 12
 
 
+def _outside(a: argparse.Namespace, lab: Any, main: Any, watch: Any) -> int:
+    """A public benchmark in Aura's own lab. The score is for the person; nothing is learned from it and nothing of it goes anywhere."""
+    from .lab import bench
+    from .lab.mine import records
+    from .lab.outside import miniwob
+    try:
+        jobs = miniwob.jobs(lab.cfg)
+    except RuntimeError as e:
+        print(str(e).capitalize())
+        return 1
+    jobs = [j for j in jobs if not a.family or j.about in a.family]
+    notes, repeats = bench.Notes(lab, main, a.fresh), a.repeats or 1
+    if describe(main)["provider"] not in ("this computer", "own network") and not a.standin:
+        if not (getattr(main, "price", None) or (0,))[0]:
+            print("There is no price for this model in the settings, so a spending limit couldn't hold. Nothing was run.")
+            return 1
+        print(f"It stops by itself before ${lab.limit:.2f}.")
+        if not a.yes and input("Go on? y or n: ").strip().lower() not in ("y", "yes"):
+            return 1
+    if a.minutes:
+        lab.until = time.monotonic() + 60 * a.minutes
+    print(f"\n{BOLD}MiniWoB++{OFF} with {lab.model_name}: {len(jobs) * repeats} small web tasks, in Aura's own browser. Your mouse stays free." + (f" It stops by itself after {a.minutes} minutes." if a.minutes else ""))
+    with watch.over(lab):
+        runs = bench.model(lab, jobs, repeats, notes.trial("miniwob"), "outside")
+    print(f"\n{bench.outside(lab, runs, len(jobs) * repeats)}")
+    if a.report:
+        rep = bench.report(lab, main, {}, runs, len(jobs) * repeats)
+        Path(a.report).write_text(bench.dump({**rep, "what": "MiniWoB++ in Aura's lab", "changes": {}}), encoding="utf-8")
+        f = Path(a.report).with_suffix(".zip")
+        print(f"\nThe report and the record of {records(lab, f, Path(a.report))} runs, with no names, folders or addresses of yours: {f}")
+    if lab.cut or lab.stopping:
+        print("Give the same command again and it goes on from here.")
+        return 130 if lab.stopping else 0
+    notes.finished()
+    return 0
+
+
 def cmd_bench(a: argparse.Namespace) -> int:
     """The tools alone, then a model, on the same jobs."""
     from .lab import bench
@@ -384,6 +421,8 @@ def cmd_bench(a: argparse.Namespace) -> int:
             aura._models = {"main": StandIn(0)}
         lab = Lab(aura, limit=a.limit or 0, workers=a.workers, say=watch.say, **({"make_model": lambda j, s, k: StandIn(f"{j.name}/{s}"), "model_name": "stand-in", "standin": True} if a.what == "tools" or a.standin else {}))
         lab.explain = True
+        if a.outside:
+            return _outside(a, lab, aura.model("main"), watch)
         jobs = [j for j in lab.jobs if (not a.family or j.family in a.family) and (j.split == a.set or j.mine)]
         main = aura.model("main")
         notes = bench.Notes(lab, main, a.fresh) if a.what == "bench" else None
@@ -481,6 +520,13 @@ def cmd_bench(a: argparse.Namespace) -> int:
                 if sides:
                     n = {side: sum(x[f"{side} n"] for x in sides.values()) for side in ("with", "without")}
                     print("  A job took " + ", and ".join(f"{sum(x[f'{side} seconds'] for x in sides.values()) / n[side]:.0f} s {side} it" for side in n if n[side]) + ", on average.")
+                if c == "helpers" and not a.standin and not lab.stopping and lab.time_for():
+                    try:
+                        x = rep["changes"][c]["server"] = bench.at_once(main)
+                        print(f"  The model's server: one answer took {x['alone_s']} s, {x['at_once']} at the same time {x['together_s']} s. Together it writes {x['times_as_fast']} times as fast as for one alone"
+                              + (", so helpers can save time." if x["times_as_fast"] >= 1.3 else ". It answers one after another, so helpers save no time with it."))
+                    except ModelError as e:
+                        print(f"  How the server does with several at once couldn't be measured: {e}")
                 if status == "kept" and c in UNPROVEN and not a.standin:
                     print(f"  From now on Aura works this way with {lab.model_name}.")
                 write(rep)
@@ -871,6 +917,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--report", help="tools, bench: where to write the whole report")
     c.add_argument("--fresh", action="store_true", help="bench: start over, where it would go on with one that was stopped")
     c.add_argument("--prove", nargs="*", metavar="CHANGE", help="bench: then also do jobs with and without a change to Aura, to see if it helps. With no name: those that aren't settled")
+    c.add_argument("--outside", choices=["miniwob"], help="bench: a public benchmark instead of Aura's own jobs, fetched from its makers the first time")
     c.add_argument("--minutes", type=int, default=0, help="bench: start nothing new once so many minutes have passed. The same command goes on from there")
     c.add_argument("--csv", help="compare: write every run to this file")
     c.add_argument("--json", help="compare: write the table and every run to this file")

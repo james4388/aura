@@ -2,6 +2,7 @@
 (() => {
   if (globalThis.__aura) return;
   const ids = new WeakMap(), els = new Map();
+  const heard = new WeakSet();                    // what the page's own code listens to for clicks: nothing in the page itself says so
   let next = 1, changes = 0, lastChange = performance.now();
   const watch = (root) => new MutationObserver((m) => { changes += m.length; lastChange = performance.now(); })
     .observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
@@ -36,6 +37,8 @@
     if (t === 'label' && el.control && !visible(el.control)) return el.control.type === 'radio' ? 'radio' : el.control.type === 'checkbox' ? 'checkbox' : '';
     if (el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable)) return 'textbox';
     if (el.hasAttribute('onclick') || el.tabIndex >= 0 && el.hasAttribute('tabindex')) return 'button';
+    if (el.getAttribute('draggable') === 'true' || /^(move|grab)$/.test(styleOf(el).cursor) && el.parentElement && !/^(move|grab)$/.test(styleOf(el.parentElement).cursor)) return 'button';
+    if (heard.has(el) && !/^(label|canvas|ul|ol|table|tbody|form)$/.test(t) && squash(el.textContent).length < 120 && ![...el.querySelectorAll('*')].some((x) => heard.has(x) || /^(a|button|input|select|textarea)$/.test(tag(x)))) return 'button';
     if (styleOf(el).cursor === 'pointer' && el.parentElement && styleOf(el.parentElement).cursor !== 'pointer' && t !== 'label' && squash(el.textContent).length < 200) return 'button';
     return '';
   };
@@ -68,10 +71,34 @@
       if (l) { const c = l.cloneNode(true); c.querySelectorAll('select,textarea,input,script,style').forEach((x) => x.remove()); const s = squash(c.textContent); if (s) return clip(s); }
       if (el.placeholder || el.title || el.alt) return clip(el.placeholder || el.title || el.alt);
       // a label that is only near it: the text just before, in the same row
-      let p = el; for (let k = 0; k < 3 && p; k++) { const s = p.previousElementSibling; if (s && squash(s.textContent) && !s.querySelector('input,select,textarea')) return clip(s.textContent, 80); p = p.parentElement; if (p && /^(form|body|table)$/.test(tag(p))) break; }
+      const isName = (s) => s.length <= 60 && !/[.!]$/.test(s);      // a whole sentence is what the page says, not what the box is called
+      let p = el; for (let k = 0; k < 3 && p; k++) { const s = p.previousElementSibling; if (s && squash(s.textContent) && isName(squash(s.innerText)) && !s.querySelector('input,select,textarea')) return clip(s.textContent, 80); p = p.parentElement; if (p && /^(form|body|table)$/.test(tag(p))) break; }
       return clip(el.name || '');
     }
     return clip(textOf(el) || el.title || (el.querySelector && (el.querySelector('img[alt]') || {}).alt) || '');
+  };
+
+  // what something with no name looks like: a coloured shape, or what its maker called the icon
+  const HUES = [[15, 'red'], [45, 'orange'], [68, 'yellow'], [165, 'green'], [195, 'cyan'], [255, 'blue'], [290, 'purple'], [312, 'magenta'], [335, 'pink'], [361, 'red']];
+  const colour = (c) => {
+    const m = /rgba?\(([\d.]+), ?([\d.]+), ?([\d.]+)(?:, ?([\d.]+))?/.exec(c || ''); if (!m || m[4] === '0') return '';
+    const [r, g, b] = [m[1] / 255, m[2] / 255, m[3] / 255], hi = Math.max(r, g, b), lo = Math.min(r, g, b), l = (hi + lo) / 2, d = hi - lo;
+    if (l > 0.96) return 'white'; if (l < 0.07) return 'black'; if (d < 0.08) return 'grey';
+    const h = 60 * (hi === r ? ((g - b) / d + 6) % 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4), name = HUES.find(([to]) => h < to)[1];
+    return name === 'orange' && l < 0.35 ? 'brown' : name === 'red' && l > 0.75 ? 'pink' : name;
+  };
+  const looksOf = (el) => {
+    const t = tag(el), st = styleOf(el);
+    if (el.ownerSVGElement) {
+      const n = t === 'polygon' || t === 'polyline' ? (el.getAttribute('points') || '').trim().split(/[\s,]+/).length >> 1 : 0, r = el.getBoundingClientRect();
+      const shape = { circle: 'circle', ellipse: 'ellipse', line: 'line', rect: 'rectangle', path: 'shape', text: 'text' }[t] || (n === 3 ? 'triangle' : n === 4 ? 'four-sided shape' : n ? `shape with ${n} corners` : t);
+      return squash(`${colour(st.fill) || colour(st.stroke)} ${shape}, ${Math.round(r.width)} wide`);
+    }
+    const one = [el, ...el.querySelectorAll('*')].slice(0, 6), words = one.flatMap((x) => [x.id, x.getAttribute('class'), x.getAttribute('data-icon'), x.getAttribute('name'), x.getAttribute('data-testid'), (x.getAttribute('href') || x.getAttribute('xlink:href') || '').split('#')[1], ((x.getAttribute('src') || '').split(/[?#]/)[0].split('/').pop() || '').replace(/\.\w+$/, '')]);
+    const said = [...new Set(words.filter(Boolean).join(' ').split(/[^A-Za-z]+/).flatMap((w) => w.split(/(?<=[a-z])(?=[A-Z])/)).map((w) => w.toLowerCase()).filter((w) => w.length > 2 && !/^(btn|button|icon|icons|svg|img|css|the|ico|fas?|material|round(ed)?|small|large|primary|secondary|default|flex|item|wrap(per)?|container|inner|outer|ember|react|ng|jsx?|src|assets?|static|images?)$/.test(w) && /[aeiouy]/.test(w)))].slice(0, 4).join(' ');
+    const c = colour(st.backgroundColor);
+    const pic = /^(i|img|image)$/.test(t) || el.querySelector('i,svg,img') || st.backgroundImage !== 'none';
+    return said && (pic || !c) ? `icon: ${said}` + (c && !/^(white|grey|black)$/.test(c) ? `, ${c}` : '') : c ? `${c} box` + (said ? `, ${said}` : '') : '';
   };
 
   const secret = (el) => tag(el) === 'input' && (el.type === 'password' || /one-time-code|cc-(number|csc|exp)|current-password|new-password/.test(el.autocomplete || '') || /^(cvv|cvc|card.?number|otp|passcode)$/i.test(el.name || ''));
@@ -100,6 +127,7 @@
     const v = valueOf(el, role), s = stateOf(el, role);
     let line = `[${idOf(el)}] ${role} "${nameOf(el)}"`;
     if (v) line += ` = "${clip(v, 200)}"`;
+    if (!nameOf(el) && !/^(textbox|combobox|file|slider)$/.test(role)) { const l = looksOf(el); if (l) line += ` {${l}}`; }
     if (tag(el) === 'select') { const o = [...el.options].map((x) => squash(x.textContent)); line += ` choices: ${o.slice(0, 25).join(' / ')}${o.length > 25 ? ` / … ${o.length - 25} more` : ''}`; }
     return s.length ? line + ` (${s.join(', ')})` : line;
   };
@@ -113,7 +141,7 @@
 
   const walk = (root, near) => {
     const lines = []; let buf = '';
-    const flush = (pre = '') => { const s = squash(buf); buf = ''; if (s && !/^[|\s]+$/.test(s)) lines.push(pre + clip(s, 600)); };
+    const flush = (pre = '') => { const s = squash(buf); if (s === '-') return; buf = ''; if (s && !/^[|\s]+$/.test(s)) lines.push(pre + clip(s, 600)); };
     const go = (n) => {
       if (n.nodeType === 3) { buf += n.data; return; }
       if (n.nodeType !== 1) return;
@@ -135,6 +163,7 @@
       }
       if (t === 'img' || n.getAttribute('role') === 'img') { const a = n.alt || n.getAttribute('aria-label'); if (a) buf += ` [picture: ${clip(a, 80)}] `; return; }
       if (t === 'canvas') { flush(); lines.push('(a drawing: use browser_picture to see it)'); return; }
+      if (t === 'svg') { const r = n.getBoundingClientRect(); if (r.width >= 90 && r.height >= 90) { flush(); lines.push('(a drawing: use browser_picture to see it)'); } }
       if (t === 'br') { flush(); return; }
       const h = /^h([1-6])$/.exec(t), block = h || !/^(inline|contents|none)/.test(styleOf(n).display) && !/^(td|th)$/.test(t);
       if (block) flush();
@@ -171,12 +200,33 @@
       return { title: document.title, url: location.href, lines, cut, next, born: performance.timeOrigin, at: Math.round(100 * (el.scrollTop + innerHeight) / Math.max(el.scrollHeight, 1)) };
     },
     text: () => squash(document.title) + '\n' + ((document.querySelector('main,article,[role=main]') || document.body || {}).innerText || ''),
+    hears: (...els) => {
+      for (const it of els) try {
+        const r = it.ownerDocument.createRange(); r.selectNode(it);       // what comes in can be the page's own handle on it, and this world has another one for the same thing
+        const e = r.startContainer.childNodes[r.startOffset];
+        if (e.nodeType === 1 && !/^(html|body)$/.test(tag(e))) heard.add(e);
+      } catch (e) { /* it isn't in the page any more */ }
+    },
     has: (s) => (document.body ? document.body.innerText : '').toLowerCase().includes(s.toLowerCase()),
     about: (id) => {
       const el = get(id); if (!el) return null;
       const role = roleOf(el) || 'text', form = el.form || el.closest('form');
       const send = form && form.querySelector('button:not([type=button]):not([type=reset]),input[type=submit],input[type=image]');
-      return { role, name: nameOf(el), secret: secret(el), href: el.href || '', type: el.type || '', submit: send ? nameOf(send) : '', ...around(el) };
+      return { role, name: nameOf(el), looks: nameOf(el) ? '' : looksOf(el), secret: secret(el), href: el.href || '', type: el.type || '', submit: send ? nameOf(send) : '', ...around(el) };
+    },
+    under: (x, y) => {
+      let el = deepHit(document, x, y); while (el && tag(el) === 'iframe' && el.contentDocument) { const r = el.getBoundingClientRect(); x -= r.left; y -= r.top; el = deepHit(el.contentDocument, x, y); }
+      let n = el; while (n && n.nodeType === 1 && !roleOf(n)) n = n.parentElement || (n.getRootNode() || {}).host;
+      return n && n.nodeType === 1 && n !== document.body ? globalThis.__aura.about(idOf(n)) : { role: '', name: '', secret: false, ...around(el) };
+    },
+    pick: (id, words) => {
+      const el = id ? get(id) : document.body; if (!el) return 'gone'; if (id) el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      if (el.setSelectionRange && el.value != null) { const at = el.value.indexOf(words); if (at < 0) return 'no'; el.focus(); el.setSelectionRange(at, at + words.length); return ''; }
+      const w = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = []; let all_ = ''; while (w.nextNode()) { nodes.push([w.currentNode, all_.length]); all_ += w.currentNode.data; }
+      const at = all_.indexOf(words); if (at < 0) return 'no';
+      const spot = (n) => { const [node, from] = nodes.filter(([, f]) => f <= n).pop(); return [node, n - from]; };
+      const r = el.ownerDocument.createRange(), last = spot(at + words.length - 1); r.setStart(...spot(at)); r.setEnd(last[0], last[1] + 1);
+      const s = el.ownerDocument.getSelection(); s.removeAllRanges(); s.addRange(r); for (const e of ['mouseup', 'selectionchange']) (e === 'mouseup' ? r.startContainer.parentElement || el : el.ownerDocument).dispatchEvent(new Event(e, { bubbles: true })); return '';
     },
     focused: () => { let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; if (!e || e === document.body) { const d = openDialog(); return { id: '', ...around(d || null), modal: !!d }; } return { id: idOf(e) }; },
     // how to find this control on another day
@@ -227,6 +277,7 @@
       return [el.value === v ? '' : `it reads "${clip(el.value, 60)}" now`, valueOf(el, roleOf(el)) ?? ''];
     },
     rect: (id) => { const el = get(id); if (!el) return null; el.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = el.getBoundingClientRect(), [x, y] = offset(el); return { x: r.left + x, y: r.top + y, width: r.width, height: r.height }; },
+    where: (id) => { const el = get(id); if (!el) return [0, -1]; const r = el.getBoundingClientRect(), [x, y] = offset(el); return [r.left + x + r.width / 2, r.top + y + r.height / 2]; },
     element: (id) => get(id),
     scroll: (id, dy) => {
       let el = id ? get(id) : null; if (id && !el) return 'gone';

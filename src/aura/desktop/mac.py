@@ -180,6 +180,9 @@ class Mac(System):
             verb = next((v for v in VERBS.get(action, ()) if v in have), None)
             if verb is None:
                 raise RuntimeError(f"it can't {action.value}")
+            if self.ax.get(el, "AXRole") == "AXMenuItem" and (b := _bounds({k: self.ax.get(el, k) for k in ("AXPosition", "AXSize")})) and b.area:
+                self.ax.hover(*b.center)             # an open menu takes the line the mouse is on, whichever one was meant: so that has to be this one
+                time.sleep(0.06)
             self.ax.do(el, verb)
 
     def focus(self, window_id: str) -> None:
@@ -413,6 +416,9 @@ class AXBackend:
         e = self.Q.CGEventCreateMouseEvent(None, kind, (x, y), button)
         self.Q.CGEventSetIntegerValueField(e, self.Q.kCGMouseEventClickState, n)
         self.Q.CGEventPost(self.Q.kCGHIDEventTap, e)
+
+    def hover(self, x: float, y: float) -> None:
+        self._mouse(self.Q.kCGEventMouseMoved, x, y)
 
     def click(self, x: float, y: float, button: str, times: int) -> None:
         Q = self.Q

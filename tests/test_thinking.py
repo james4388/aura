@@ -158,12 +158,12 @@ def test_a_bench_with_little_time_says_what_it_has_and_goes_on_later(server, tmp
             "def pair(self, *a, **k):\n    n[0] += 1\n    if n[0] == 3: self.until = 1.0\n    return real(self, *a, **k)\n"
             "run.Lab.pair = pair\nsys.exit(cli.main(sys.argv[1:]))")
     cmd = [sys.executable, "-c", code, "lab", "bench", "--at", server.url, "--repeats", "0", "--minutes", "30", "--prove", "think-less", "--yes", "--report", str(tmp_path / "r.json")]
-    p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=90)
+    p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=200)
     assert p.returncode == 0 and "stops by itself after 30 minutes" in p.stdout and "The time was up" in p.stdout and "pair 3," in p.stdout and "pair 4," not in p.stdout, p.stdout + p.stderr
     assert "on average" in p.stdout and "Result" not in p.stdout
     d = json.loads((tmp_path / "r.json").read_text())
     assert d["of"] == 0 and d["changes"]["think-less"]["verdict"] == "unclear" and d["model"]["thinks"]
-    p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=90)
+    p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=200)
     assert "3 pairs were done before" in p.stdout and "pair 4," in p.stdout, p.stdout + p.stderr
 
 

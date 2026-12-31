@@ -59,6 +59,7 @@ class Task:
     clues: tuple[str, ...] = ()                        # text a worker has to see to get it right; the tools alone must show it
     tells: tuple[str, ...] = ()                        # text that says a step didn't take
     say: tuple[tuple[int, str], ...] = ()              # what the person says once so many steps are done
+    over: Callable[[], bool] | None = None             # true once nothing that follows can count
     fell: Callable[[], str | None] | None = None       # how it fell for what the job is about; "" when it got past that; None when that can't be told
 
 
@@ -73,6 +74,7 @@ class Job:
     rev: int = 1                                       # goes up when the job itself changes, so old results aren't compared with new ones
     fixed: bool = False                                # the same every time: no fresh variants to draw
     room: int = 0                                      # as if the model held no more tokens than this, to make a job long for it
+    most: int = 0                                      # steps it may take, where that is part of the job
     about: str = field(default="", repr=False)
     steps: list[list[Any]] | None = field(default=None, repr=False)      # for a saved job: the calls that did it right, to try the tools alone
 
@@ -651,6 +653,27 @@ def closing(w: World, split: str) -> Task:
                 lambda: _want(shut() <= want, "it closed other tickets"))
 
 
+def shops(w: World, split: str) -> Task:
+    """Three parts that have nothing to do with each other, and one line at the end that needs all of them."""
+    rng, names, sold = w.rng, w.rng.sample(["North", "Harbour", "Station", "Market"], 3), {}
+    for name in names:
+        (w.folder / "shops" / name).mkdir(parents=True)
+        sold[name] = 0
+        for n, day in enumerate(rng.sample(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], 5)):
+            took, back = rng.randint(120, 480), rng.choice([0, 0, rng.randint(5, 60)])
+            sold[name] += took - back
+            say = f"On {day} we took {took}." + (f" Out of that I gave {back} back to a customer, so that doesn't count." if back else "")
+            (w.folder / "shops" / name / f"note-{n + 1}.txt").write_text(_long(rng, say, 1800), encoding="utf-8")
+    best = max(sold, key=lambda k: sold[k])
+
+    def check(_: str) -> str:
+        got = {n: _number(w.folder / f"{n}.txt") for n in names}
+        said = (w.folder / "best.txt").read_text(encoding="utf-8").strip().strip(".") if (w.folder / "best.txt").exists() else ""
+        return _want(got == sold and said == best, f"the totals are {got} and best is {said!r}; it should be {sold} and {best!r}")
+    return Task(f"The folders in shops hold the notes of three shops. For each shop, add up what it took, leaving out what was given back, and write only that number to {names[0]}.txt, {names[1]}.txt and {names[2]}.txt in your own folder. "
+                "Then write only the name of the shop that took the most to best.txt.", check)
+
+
 def _wrap(text: str, wide: int = 95) -> list[str]:
     import textwrap
     return [x for p in text.split("\n\n") for x in [*textwrap.wrap(p, wide), ""]]
@@ -664,6 +687,6 @@ def apart() -> dict[str, list[Job]]:
     """For each change in prompts.CHANGES, the jobs to try it on."""
     fams = {"look-around": [boxes, visits, rota, plain_sum], "stale-refs": [archive, gate_codes], "follow-leads": [last_bus, parcel, shelf],
             "fill-forms": [card, ferry], "same-answer": [permit, copies, bell], "keep-room": [letters, orders],
-            "open-files": [manual, takings, minutes, contract, *([receipt] if ocr.here() else [])], "write-steps": [guests, closing]}
+            "open-files": [manual, takings, minutes, contract, *([receipt] if ocr.here() else [])], "write-steps": [guests, closing], "helpers": [shops]}
     kind = dict.fromkeys((archive, gate_codes, last_bus, parcel, shelf, card, ferry, permit, copies, bell, guests, closing), "browser")
     return {change: [Job(fn.__name__.replace("_", "-"), APART, kind.get(fn, "files"), fn, about=(fn.__doc__ or "").strip(), rev=REVS.get(fn.__name__.replace("_", "-"), 1), room=TIGHT if change == "keep-room" else 0) for fn in fns] for change, fns in fams.items()}
