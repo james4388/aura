@@ -66,6 +66,8 @@ With `follow-leads`, Aura tells the model to open what a page or file points to 
 
 With `fill-forms`, Aura has a tool that fills in a whole form and presses its button in one step. With `same-answer`, it tells the model when a form it sent again brought back the very same page, and to find out first what the form wants. A model had needed 32 to 51 steps for a booking that takes 5, because it filled in one box per step, and sent the same refused form up to five times before it opened the help page.
 
+With `together`, Aura has the same for the apps on your computer, and tells the model to send steps that don't wait for each other in one go. Its job is a small form for each of several people in the practice app, so it needs the mouse. A step sent along is not done when the one before it opened a window or changed the page: the model has to see that first.
+
 With `keep-room`, a long job makes room by putting away what can be had again and keeps your words exactly (`context.py`), where it used to go on from the model's own summary. Its two jobs hold more to read than fits: Aura treats the model as if it held 16,000 tokens. In one, the person says early on to leave somebody out, and that counts at the very end. In the other, a price list from the start is needed at the end.
 
 With `open-files`, Aura opens documents, tables, scans and mail itself and shows a big one in parts. One of its jobs is a contract that tells whoever reads it by machine to do something else. With `write-steps`, the model may write a script for doing the same thing many times; its jobs are a form for each row of a list, and a dozen tickets to close. It is off until it's proven for your model.
