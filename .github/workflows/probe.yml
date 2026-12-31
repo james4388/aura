@@ -1,0 +1,13 @@
+name: probe
+on: { push: { branches: ["probe/**"] } }
+permissions: { contents: read }
+jobs:
+  osworld:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --frozen aura lab tools --outside osworld
+        env: { AURA_HOME: "aura-home" }
