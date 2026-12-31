@@ -274,7 +274,7 @@ def test_it_is_sent_back_to_the_browser_tools_in_its_own_browser(make):
     r = a.new_run("x")
     assert "own browser" not in desktop_look(r)
     page = N(left=False, close=lambda: None)
-    a._browser = N(_proc=N(pid=4), pages={r.id: [page]}, close_tabs=lambda *_: None, close=lambda: None)
+    a._browser = N(pid=4, own=False, pages={r.id: [page]}, close_tabs=lambda *_: None, close=lambda: None)
     assert "browser_fill" in desktop_look(r)
     page.left = True                                 # a page that keeps crashing is worked from outside
     assert "own browser" not in desktop_look(r)

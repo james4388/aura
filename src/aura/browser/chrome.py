@@ -15,6 +15,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -28,7 +29,7 @@ import PIL.Image
 
 from ..models import Image
 from ..tools.base import ToolError, clip
-from .cdp import CDP, CDPError
+from .cdp import CDP, CDPError, WebSocketException
 
 if TYPE_CHECKING:
     from ..config import Config
@@ -61,6 +62,26 @@ def find_chrome(given: str = "") -> str:
 _CONTROL = re.compile(r'\[(e\d+)\] ([\w ]+ "[^"]*")')
 
 
+#: How long to wait for the person to press Allow in their Chrome.
+ALLOW = 120
+NOT_OPEN = ("Your Chrome isn't open for me yet. In Chrome, open chrome://inspect/#remote-debugging and switch on remote debugging. "
+            "It needs Chrome 144 or newer, and a company can have it switched off. Shall I try again?")
+NOT_ALLOWED = "Chrome didn't let me in. When it asks whether to allow remote debugging, press Allow. Shall I try again?"
+
+
+def _port_of(profile: str = "") -> str:
+    """Where the person's running Chrome listens, once they switched that on. Chrome writes it in its own folder."""
+    home = Path.home()
+    for p in [Path(profile).expanduser()] if profile else [home / "Library/Application Support/Google/Chrome", Path(os.environ.get("LOCALAPPDATA", home)) / "Google/Chrome/User Data", home / ".config/google-chrome"]:
+        try:
+            port, path = (p / "DevToolsActivePort").read_text().split()[:2]
+            with socket.create_connection(("127.0.0.1", int(port)), timeout=2):      # the file stays behind when Chrome has closed
+                return f"ws://127.0.0.1:{int(port)}{path}"
+        except (OSError, ValueError):
+            pass
+    return ""
+
+
 class Browser:
     def __init__(self, cfg: "Config") -> None:
         self.cfg = cfg
@@ -72,6 +93,10 @@ class Browser:
         self.pages: dict[str, list[Page]] = {}       # run id -> its tabs, the current one last
         self.crashes: dict[tuple[str, str], int] = {}     # how often a page of each site crashed in one job
         self.version = ""
+        self.pid = 0                                 # the browser's own program, to find its window
+        self.own = False                             # whether that is the person's own Chrome, which Aura is only a guest in
+        self.instead = False                         # they said to use Aura's window after all, until Aura starts again
+        self.kept: set[str] = set()                  # jobs that have ended and whose page is still open
         self.rough: dict[str, int] = {}              # and in all of them, which says how much Aura leaves off there
 
     # -- starting and stopping ---------------------------------------------------------
@@ -81,11 +106,50 @@ class Browser:
         with self._lock:
             if self._cdp is None or self._cdp.closed:
                 self.pages.clear()
+                self.own = False
                 self._cdp = CDP(self._attach(self.set["attach"]) if self.set.get("attach") else self._start())
-                self._cdp.listen(self._event)
-                self._cdp.call("Target.setDiscoverTargets", {"discover": True})
-                self.version = str(self._cdp.call("Browser.getVersion").get("product", ""))
+                self._ready()
             return self._cdp
+
+    def _ready(self) -> None:
+        assert self._cdp is not None
+        self._cdp.listen(self._event)
+        self._cdp.call("Target.setDiscoverTargets", {"discover": True})
+        self.version = str(self._cdp.call("Browser.getVersion").get("product", ""))
+        try:
+            self.pid = next((int(p["id"]) for p in self._cdp.call("SystemInfo.getProcessInfo", timeout=5)["processInfo"] if p["type"] == "browser"), 0)
+        except (CDPError, KeyError):
+            self.pid = self._proc.pid if self._proc else 0
+
+    # -- the person's own Chrome --------------------------------------------------------------
+
+    def _be_guest(self, run: "Run") -> None:
+        """With that setting on: come into the Chrome the person already uses. They let Aura in themselves, each time Aura starts; there is no way round that, and Aura looks for none."""
+        want = self.cfg.own_chrome and not self.instead and not self.set.get("attach") and not self.set.get("headless")
+        if self._cdp is not None and not self._cdp.closed and (self.own == want or any(not p.gone for r, t in self.pages.items() for p in t if r not in self.kept)):
+            return
+        if self._cdp is not None and not self._cdp.closed:
+            self.close()                             # the setting was changed, and nothing of Aura's is open any more
+        while want:
+            url = _port_of(self.set.get("profile", ""))
+            why = NOT_OPEN
+            if url:
+                run.trace.add("note", text="waiting for the person to press Allow in their Chrome")
+                try:
+                    cdp = CDP(url, ALLOW)            # Chrome asks them now, and answers when they do
+                    self.pages.clear()
+                    self._cdp, self._proc, self.own = cdp, None, True
+                    self._ready()
+                    return
+                except (OSError, TimeoutError, WebSocketException, CDPError):
+                    why = NOT_ALLOWED
+                    self._cdp = None
+            said = run.gate.ask(run.id, why, ["Try again", "Use Aura's own window"])
+            if said.lower().startswith("use"):
+                self.instead = True
+                return
+            if not said.lower().startswith("try"):
+                raise ToolError("I couldn't get into the person's own Chrome, and they didn't say to use Aura's own window instead. Do what you can without a browser, and tell them.")
 
     @staticmethod
     def _attach(url: str) -> str:
@@ -130,7 +194,7 @@ class Browser:
                 try:
                     if self._proc is not None:
                         self._cdp.call("Browser.close", timeout=5)
-                    else:
+                    elif not self.own:               # in the person's Chrome what Aura opened stays: they may still need it
                         for run in list(self.pages):
                             self.close_tabs(run)
                 except CDPError:
@@ -142,22 +206,29 @@ class Browser:
                 except subprocess.TimeoutExpired:
                     self._proc.kill()
             self._cdp = self._proc = None
+            self.pid = 0
 
     # -- tabs ----------------------------------------------------------------------------
 
     def page(self, run: "Run") -> "Page":
         """The run's current tab, opened if it has none."""
         with self._lock:
+            self.kept.discard(run.id)
             tabs = [p for p in self.pages.get(run.id, []) if not p.gone]
             self.pages[run.id] = tabs
             return tabs[-1] if tabs else self.open_tab(run)
 
     def open_tab(self, run: "Run") -> "Page":
+        self._be_guest(run)
         with self._lock:
-            t = self.cdp.call("Target.createTarget", {"url": "about:blank", "background": bool(run.depth or run.background)})["targetId"]       # a helper's tab never comes to the front
+            quiet = bool(run.depth or run.background)       # a helper's tab never comes to the front
+            mine = next((p for p in reversed(self.pages.get(run.id, [])) if not p.gone), None)
+            if self.own and mine is not None and not quiet:
+                mine.cmd("Page.bringToFront")        # a new tab opens in the window used last: that has to be Aura's, not theirs
+            t = self.cdp.call("Target.createTarget", {"url": "about:blank", "background": quiet, **({"newWindow": True} if self.own and (mine is None or quiet) else {})})["targetId"]
             page = Page(self, t, run)
             if run.id not in self.pages:
-                run.trace.add("browser", browser=self.version, own_window=self._proc is not None, off=sorted(page.off))
+                run.trace.add("browser", browser=self.version, own_window=not self.own, off=sorted(page.off))
             self.pages.setdefault(run.id, []).append(page)
             return page
 
@@ -178,6 +249,20 @@ class Browser:
         with self._lock:
             for p in self.pages.pop(run_id, []):
                 p.close()
+
+    def leave_tabs(self, run_id: str) -> None:
+        """A job has ended. Its page stays open where someone can see it: a form may be half filled in, and the job may go on."""
+        with self._lock:
+            if self.set.get("headless") or not (keep := [p for p in self.pages.get(run_id, []) if not p.gone and p.url not in ("", "about:blank")]):
+                return self.close_tabs(run_id)
+            for p in self.pages[run_id]:
+                if p not in keep:
+                    p.close()
+            self.pages[run_id] = keep
+            self.kept.add(run_id)
+            if not self.own:                         # its own window doesn't fill up: only the last few jobs keep theirs
+                for old in [r for r in self.pages if r in self.kept and r != run_id][:-2]:
+                    self.close_tabs(old)
 
     def _follow(self, info: dict[str, Any]) -> None:
         """A link opened a new tab: go there."""
@@ -262,7 +347,8 @@ class Page:
             self.cmd("Emulation.setDeviceMetricsOverride", {"width": VIEW[0], "height": VIEW[1], "deviceScaleFactor": 1, "mobile": False})
         down = run.folder / "downloads"
         try:
-            c.call("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(down), "eventsEnabled": True})
+            if not browser.own:                      # there it would move the person's own downloads too
+                c.call("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(down), "eventsEnabled": True})
         except CDPError:
             pass
 

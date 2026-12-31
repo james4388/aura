@@ -126,6 +126,7 @@ class App:
         self.session: list[str] = []                 # the jobs started or picked up since Aura was opened, oldest first
         self.aura = Aura(cfg, self.window, self._listen, **kw)
         self.aura.sandbox.find_out()
+        self.aura.name_jobs = True
         self.secret = secrets.token_urlsafe(24)
         self.live: dict[str, Any] = {}
         self.pick_folder: Callable[[], str] | None = None      # asks the person for a folder; the program's own window can, a page in a browser can't
@@ -196,7 +197,7 @@ class App:
         except ModelError as e:
             model = f"none ({e})"
         return {"model": model, "live": list(self.live), "control": self.aura.control.state(), "background": [r.id for r in self.live.values() if r.background], "cards": self.cards(), "at": at,
-                "runs": st.all("SELECT id,goal,status,outcome,steps,cost,started FROM runs WHERE parent IS NULL ORDER BY started DESC LIMIT 40"),
+                "runs": st.all("SELECT id,goal,CASE title WHEN '' THEN goal ELSE title END title,status,outcome,steps,cost,started FROM runs WHERE parent IS NULL ORDER BY started DESC LIMIT 40"),
                 "tasks": st.all("SELECT * FROM tasks ORDER BY id DESC LIMIT 100"), "lessons": [
                     {**{k: x[k] for k in ("id", "situation", "advice", "status", "why", "goal", "created")}, "used": st.one("SELECT count(*) n FROM uses WHERE lesson=?", (x["id"],))["n"]} for x in self.aura.lessons.all(model)],       # type: ignore[index]
                 "testing": self.testing, "setup": setup.view(self)}

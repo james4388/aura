@@ -102,6 +102,9 @@ def system_prompt(run: "Run") -> str:
                   if run.sandbox.confined else "\n- Commands are not walled in on this computer, so the person approves each one.")
     if run.sandbox.kind != "docker" and "make-office" not in run.without:
         parts[-1] += OFFICE
+    if run.cfg.own_chrome and run.cfg.browser.get("enabled", True):
+        parts[-1] += ("\n- The browser is the Chrome this person uses themselves, with their sign-ins and add-ons. Your tabs are your own; you don't see or touch theirs. "
+                      "Signing in and their password add-on are theirs: use hand_over for that.")
     if run.depth:
         parts.append("You are a helper for another agent. Do only the piece you were given. Your answer goes to that agent: start with one plain sentence on what came of it, then make it complete "
                      "and exact, with the paths of any files you made.")

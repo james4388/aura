@@ -34,8 +34,7 @@ def desktop_look(run: "Run", window: str = "", part: str = "") -> str:
 def _own_browser(run: "Run") -> str:
     """Aura's own browser can be worked like any window, but far slower: say so, unless its page crashed too often to be worked any other way."""
     b, v = run.aura._browser, _d(run).views.get(run.id)
-    proc = getattr(b, "_proc", None)
-    if v is None or proc is None or v.window.pid != proc.pid or any(p.left for p in b.pages.get(run.id, [])):
+    if v is None or b is None or not b.pid or b.own or v.window.pid != b.pid or any(p.left for p in b.pages.get(run.id, [])):
         return ""
     return "\n(This is Aura's own browser. browser_look, browser_click and browser_fill work the page itself: they are faster and surer than the desktop tools, and browser_fill fills in many boxes in one step.)"
 

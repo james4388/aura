@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from .. import connect, keys
+from ..browser.chrome import _port_of
 from ..config import Config, remove_model, set_role, set_top
 from ..models.openai import near
 from ..recall import there
@@ -62,7 +63,7 @@ def view(app: "App") -> dict[str, Any]:
     roles = {**{r: m for r, m in cfg.roles.items() if m in cfg.models}, **({"main": main} if main else {})}
     return {"types": [{"id": k, "title": v["title"], "url": v["url"], "key": v["key"]} for k, v in connect.TYPES.items()], "keys_at": keys.place(), "models": ms, "roles": roles, "mode": mode(roles),
             "ready": bool(main), "forced": os.environ.get("AURA_MODEL", ""), "folder": str(cfg.workspace), "folders": [str(p) for p in cfg.folders], "home": str(Path.home()),
-            "can_pick": app.pick_folder is not None, "dollars": cfg.max_cost, "steps": cfg.max_steps, "check": cfg.check, "learn": cfg.learn, "allowed": permissions(app), "system": sys.platform}
+            "can_pick": app.pick_folder is not None, "dollars": cfg.max_cost, "steps": cfg.max_steps, "check": cfg.check, "learn": cfg.learn, "own_chrome": cfg.own_chrome, "chrome_open": cfg.own_chrome and bool(_port_of(cfg.browser.get("profile", ""))), "allowed": permissions(app), "system": sys.platform}
 
 
 def permissions(app: "App") -> list[dict[str, Any]]:
@@ -135,7 +136,7 @@ def do(app: "App", what: str, d: dict[str, Any]) -> dict[str, Any] | None:
         got = {}
     elif what == "switch":
         key = str(d["name"])
-        if key not in ("check", "learn"):
+        if key not in ("check", "learn", "own_chrome"):
             raise ValueError("There is no such switch.")
         _need_file(cfg)
         set_top(cfg.home, key, bool(d["on"]))

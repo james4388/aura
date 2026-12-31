@@ -58,6 +58,8 @@ class Store:
             for table in ("runs", "lab_runs"):       # added later: everything measured about a run, as JSON
                 if "data" not in {c["name"] for c in self._db.execute(f"PRAGMA table_info({table})")}:
                     self._db.execute(f"ALTER TABLE {table} ADD COLUMN data TEXT NOT NULL DEFAULT '{{}}'")
+            if "title" not in {c["name"] for c in self._db.execute("PRAGMA table_info(runs)")}:      # a short name for the job; the person's own words stay in goal
+                self._db.execute("ALTER TABLE runs ADD COLUMN title TEXT NOT NULL DEFAULT ''")
             self._db.commit()
 
     def all(self, sql: str, args: Iterable[Any] = ()) -> list[dict[str, Any]]:
@@ -124,6 +126,20 @@ def waits_for(row: dict[str, Any], rows: list[dict[str, Any]]) -> list[int]:
     done = {r["id"] for r in rows if r["status"] == "done"}
     there = {r["id"] for r in rows}
     return [n for n in json.loads(row.get("after") or "[]") if n in there and n not in done]
+
+
+def in_order(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The list as the work goes: what is finished in the order it was, then what is being done, and what is still to come at the bottom."""
+    kids: dict[int | None, list[dict[str, Any]]] = {}
+    for r in rows:
+        kids.setdefault(r["parent"], []).append(r)
+
+    def busy(r: dict[str, Any]) -> bool:
+        return r["status"] == "doing" or r["status"] == "todo" and any(busy(k) or k["status"] == "done" for k in kids.get(r["id"], []))
+
+    def place(r: dict[str, Any]) -> tuple[int, float, int]:
+        return (0, r["updated"], r["id"]) if r["status"] == "done" else (1, 0, r["id"]) if r["status"] == "blocked" else (2 if busy(r) else 3, 0, r["id"])
+    return sorted(rows, key=place)
 
 
 def task_lines(rows: list[dict[str, Any]]) -> str:

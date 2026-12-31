@@ -65,7 +65,7 @@ def held(step):
 STEPS = [slow([call("add_tasks", titles=["Open the text editor", "Write the note", "Throw the old note away"])]), slow([call("set_task", id=1, status="doing"), call("desktop_open", what="TextEdit" if MAC else "Notepad")]), slow(new, .5),
          held(lambda t: call("desktop_type", ref=box(t), text="Hello from Aura")), slow([call("set_task", id=1, status="done"), call("set_task", id=2, status="done", note="in the text editor"), call("set_task", id=3, status="doing")]),
          slow(call("desktop_picture", whole_screen=True)), slow(call("delete_file", path="old.txt")), slow(call("set_task", id=3, status="done")), slow("The note is written, and the old one is in the trash."),
-         slow(call("browser_open", url="http://127.0.0.1:PORT/")), slow(lambda t: call("browser_click", ref=re.search(r"\[(e\d+)\] button", last_results(t)[-1].text)[1])), slow("I pressed it.", 3),
+         slow(call("browser_open", url="http://127.0.0.1:PORT/")), slow(lambda t: call("browser_click", ref=re.search(r"\[(e\d+)\] button", last_results(t)[-1].text)[1])), slow("I pressed it.", 9),
          *[slow(call("find_text", pattern=f"word{n}"), 1) for n in range(60)]]
 
 

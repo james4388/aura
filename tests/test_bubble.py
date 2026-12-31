@@ -107,7 +107,7 @@ def test_the_outline_goes_with_the_browser_when_it_is_moved():
     from types import SimpleNamespace as N
     stage, web = FakeStage(), {7: Bounds(20, 200, 900, 600), 8: Bounds(500, 0, 300, 200)}
     stage.boxes = lambda pid: web
-    page = N(browser=N(_proc=N(pid=1), set={}), run=N(depth=0, background=False), cmd=lambda *a, **k: {"result": {"value": [20, 200, 900, 600, 900, 480, 2, 1]}})
+    page = N(browser=N(pid=1, set={}), run=N(depth=0, background=False), cmd=lambda *a, **k: {"result": {"value": [20, 200, 900, 600, 900, 480, 2, 1]}})
     Web(stage)(page)
     stage.outline()
     assert stage._shown == (20, 200, 900, 600)

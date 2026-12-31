@@ -64,6 +64,7 @@ class Config:
     models: dict[str, dict[str, Any]] = field(default_factory=dict)
     roles: dict[str, str] = field(default_factory=dict)
     max_steps: int = 150
+    own_chrome: bool = False                         # work in the Chrome the person already uses, in tabs of Aura's own
     max_cost: float = 5.0                                  # US dollars for one run, 0 = no limit
     check: bool = True                                     # a fresh model checks finished work
     learn: bool = True
@@ -94,7 +95,7 @@ class Config:
                 folders=[Path(p).expanduser().resolve() for p in d.get("folders", [])],
                 models=d.get("models", {}), roles=d.get("roles", {}),
                 max_steps=int(limits.get("steps", 150)), max_cost=float(limits.get("dollars", 5.0)),
-                check=bool(d.get("check", True)), learn=bool(d.get("learn", True)), remember=bool(d.get("remember", True)), speech=str(d.get("speech", "small")), unproven=bool(d.get("unproven_lessons", True)),
+                check=bool(d.get("check", True)), learn=bool(d.get("learn", True)), own_chrome=bool(d.get("own_chrome", False)), remember=bool(d.get("remember", True)), speech=str(d.get("speech", "small")), unproven=bool(d.get("unproven_lessons", True)),
                 sandbox=d.get("sandbox", {}).get("kind", "auto"),
                 docker_image=d.get("sandbox", {}).get("image", "python:3.14-slim"),
                 browser=d.get("browser", {}), mcp=d.get("mcp", {}),

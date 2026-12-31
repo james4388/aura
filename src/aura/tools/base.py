@@ -120,6 +120,13 @@ def gist(text: str, limit: int = 140) -> str:
     return out if len(out) <= limit else out[: limit - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
 
 
+def short_title(text: str) -> str:
+    """A name for a job out of what a model wrote, or nothing when it isn't one."""
+    line = next((x.strip() for x in str(text).splitlines() if x.strip()), "")
+    line = re.sub(r"^(title|name|job)\s*:\s*", "", line.strip("#*_`\"'“”‘’ "), flags=re.I).strip("#*_`\"'“”‘’ .")
+    return line if 3 <= len(line) <= 70 and len(line.split()) <= 10 and "://" not in line else ""
+
+
 def clip(text: str, limit: int = 12_000, *, saved: str = "") -> str:
     """Keep the start and the end, and say what was left out."""
     if len(text) <= limit:

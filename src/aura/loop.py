@@ -26,11 +26,12 @@ from .planner import plan, step_in
 from .context import DOWN_TO, STILL_TOO_MUCH, Room, persons_words, put_away
 from .gate import Denied, Gate, Theirs
 from .learn.lessons import Knowledge
+from .models.openai import near
 from .models import Call, Image, Model, ModelError, Reply, Result, Turn, Usage, rough_tokens, thinking
 from .measure import facts
 from .prompts import BY_TIME, CHANGES, HANDOVER, UNPROVEN, system_prompt
 from .store import task_lines, waits_for
-from .tools.base import SKIP, Out, Tool, ToolError, clip, fix_args, gist
+from .tools.base import SKIP, Out, Tool, ToolError, clip, fix_args, gist, short_title
 from .trace import Trace, new_id
 
 if TYPE_CHECKING:
@@ -503,6 +504,8 @@ class Run:
         self.trace.add("think", step=self.steps, text=reply.text, calls=[c.name for c in reply.calls], stop=reply.stop,
                        usage=reply.usage.dict(), seconds=round(time.monotonic() - t0, 2), served=reply.served, retries=reply.retries)
         self._last_input = reply.usage.input
+        if self.steps == 1 and self.aura.name_jobs and not self._near() and not any(c.name == "add_tasks" for c in reply.calls):
+            threading.Thread(target=self.name_it, name="a name for the job", daemon=True).start()       # a model at home does one thing at a time, so there it waits until the job is done
         self.room.learn(self.turns, reply.usage.input)
         return reply
 
@@ -555,6 +558,31 @@ class Run:
         while r is not None:
             r.usage.add(u)
             r = r.parent
+
+    def _near(self) -> bool:
+        base = str(getattr(getattr(getattr(self.model, "inner", self.model), "http", None), "base", "") or "")
+        return bool(base) and bool(near(base))
+
+    def call_it(self, title: str) -> None:
+        """A short name for the job in the person's list. Their own words stay as they were."""
+        if (t := short_title(title)) and len(" ".join(self.goal.split())) > 40:
+            self.store.set_run(self.id, title=t)
+            self.trace.tell("titled")
+
+    def name_it(self) -> None:
+        """Ask for that name when the job has none and its request is too long to serve as one."""
+        if self is not self.root or len(" ".join(self.goal.split())) <= 60 or (self.store.get_run(self.id) or {}).get("title"):
+            return
+        t0 = time.monotonic()
+        try:
+            r = self.model.complete("You name jobs for a list. Answer with a name of 3 to 6 plain words in the language of the request, and nothing else. No addresses, no quotes.",
+                                    [Turn("user", "The request:\n" + clip(self.goal, 2000))], [])
+        except Exception as e:  # noqa: BLE001 - then the start of the request serves as its name
+            self.trace.add("model_call", role="title", error=str(e), what=getattr(e, "kind", type(e).__name__), seconds=round(time.monotonic() - t0, 2))
+            return
+        self.usage.add(r.usage)
+        self.trace.add("model_call", role="title", usage=r.usage.dict(), seconds=round(time.monotonic() - t0, 2), served=r.served, retries=r.retries)
+        self.call_it(r.text)
 
     def _more_steps(self) -> bool:
         """The steps are used up. That isn't a failure when the job is long: ask the person, with where it stands."""

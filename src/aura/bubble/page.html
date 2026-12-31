@@ -42,6 +42,7 @@ li>i{position:absolute;left:0;top:6px;width:26px;height:26px;border-radius:50%;b
 li>i svg{width:13px}
 .par li>i{width:22px;height:22px}
 li small{display:block;font-size:13px;color:var(--soft);line-height:1.35}
+.fold{all:unset;box-sizing:border-box;cursor:pointer;width:100%;border-radius:6px}.fold[aria-expanded=false]{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}.fold:focus-visible{outline:2px solid var(--go);outline-offset:2px}
 li.done,li.now,li.ask,li.bad{color:var(--ink)}li.now{font-weight:600}li.now small,li.ask small{font-weight:400}
 li.done>i{background:var(--go);color:var(--goink);animation:pop .4s cubic-bezier(.2,1.7,.4,1)}@keyframes pop{from{scale:.5}}
 li.now>i{color:var(--go)}li.now>i::before{content:"";position:absolute;inset:-3px;border-radius:50%;border:2.5px solid var(--go);border-right-color:transparent;animation:sp 1s linear infinite}@keyframes sp{to{rotate:1turn}}
@@ -124,9 +125,10 @@ addEventListener('paste',e=>{const fs=[...e.clipboardData?.files||[]];if(fs.leng
 const PICKS=()=>true,oops=m=>say(m),handed=()=>{open=true;if(cur&&gone.has(cur)||!cur)fresh=true;draw();focus()};
 // ---- drawing the words
 const li=(c,icon,title,small,inner='',x='')=>`<li class="${c}" ${x}><i>${ic(icon,c=='done'?3:2)}</i>${esc(title)}${small?`<small>${esc(small)}</small>`:''}${inner}</li>`;
+const unfold=new Set();
 function line1(t,j,all){const h=t.helper,k=t.status=='done'?'done':t.status=='blocked'?'bad':h&&!h.waits||t.status=='doing'?(mode()=='ask'&&!h?'ask':'now'):'wait',icon=k=='done'?'check':k=='bad'?'x':h?KIND[h.kind]:k=='now'||k=='ask'?KIND[j.kind]:'clock';
  const after=t.waits.map(n=>all.find(x=>x.id==n)?.title).filter(Boolean),small=k=='done'||k=='bad'?t.note:h&&!h.waits?h.line||'A helper has started':k=='now'&&j.live?'':k=='ask'?'waiting for your answer':after.length?'after '+cut(after.join(' and '),60):h?'a helper takes this':'';
- const kids=all.filter(x=>x.parent==t.id);return li(k,icon,t.title,small,kids.length?`<ol class="par">${kids.map(x=>line1(x,j,all)).join('')}</ol>`:'')}
+ const kids=all.filter(x=>x.parent==t.id);if(k=='done'&&(small||kids.length)){const o=unfold.has(t.id);return `<li class="done"><i>${ic(icon,3)}</i><button type="button" class="fold" data-do="unfold" data-id="${t.id}" aria-expanded="${o}">${esc(t.title)}</button>${o&&small?`<small>${esc(small)}</small>`:''}${o&&kids.length?`<ol class="par">${kids.map(x=>line1(x,j,all)).join('')}</ol>`:''}</li>`}return li(k,icon,t.title,small,kids.length?`<ol class="par">${kids.map(x=>line1(x,j,all)).join('')}</ol>`:'')}
 function list(j){const all=j.tasks,ids=new Set(all.map(t=>t.id)),top=all.filter(t=>!ids.has(t.parent));let out='',n=0;
  while(n<top.length){const w=JSON.stringify(top[n].waits.length?top[n].waits:top[n].after||[]);let m=n+1;const run=[top[n]];while(m<top.length&&top[n].helper&&top[m].helper&&JSON.stringify(top[m].waits)==JSON.stringify(top[n].waits)){run.push(top[m]);m++}
   out+=run.length>1?`<li class="now"><i>${ic('users')}</i>At the same time<ol class="par">${run.map(t=>line1(t,j,all)).join('')}</ol></li>`:line1(top[n],j,all);n=m}
@@ -139,7 +141,7 @@ function box(j,m){if(m=='ask'){const c=cardOf(j);if(c.type=='approve')return `<d
  return ''}
 function who(j){const others=jobs().filter(x=>x.live&&x.id!==j.id);let o='';
  if(j.live)o=`<p class="who">${ic(j.mouse?'mouse-pointer-2':j.background?'file-text':'mouse-pointer-2')}<span>${j.mouse?'This job has the mouse. Helpers never use it.':j.waits?'Another job has the mouse. This one waits for it.':j.background?'Works in the background, without your mouse or apps.':'Your mouse is free. I’ll take it only when a step needs it.'}</span>${j.waits?ib('hand','Give this job the mouse','give','',`data-id="${j.id}"`):''}</p>`;
- return o+others.map(x=>`<p class="who other"><button type="button" data-do="see" data-id="${x.id}">${ic(x.mouse?'mouse-pointer-2':'brain')}<span>Also working: ${esc(cut(x.goal,60))}</span></button></p>`).join('')}
+ return o+others.map(x=>`<p class="who other"><button type="button" data-do="see" data-id="${x.id}">${ic(x.mouse?'mouse-pointer-2':'brain')}<span>Also working: ${esc(cut(x.title,60))}</span></button></p>`).join('')}
 let drawn='';
 function draw(){pick();
  const j=job(),m=mode(),line=words(),right=pos.x>innerWidth/2,cap=$('cap'),card=$('card'),show=line&&!open;
@@ -148,10 +150,10 @@ function draw(){pick();
  const c=m=='ask'&&cardOf(j),short=c&&c.type=='approve'&&!c.details&&c.summary.length<=56;
  const acts=m=='ask'?(short?`<button class="mini yes" data-do="yes">Yes</button><button class="mini" data-do="no">No</button>`:`<button class="mini yes" data-do="open">${c.type=='ask'?'Answer':'Look'}</button>`):m=='done'&&!j.outcome&&!flash?ib('thumbs-up','It’s right','right')+ib('thumbs-down','Not right','wrong'):m=='bad'&&!lost?ib('maximize-2','See why','open'):m=='held'?ib('play','Carry on','on','go'):j?.live&&!gone.has(j.id)?ib('square','Stop','stop','red'):'';
  if($('acts').dataset.k!==acts){$('acts').innerHTML=acts;$('acts').dataset.k=acts}
- const k=JSON.stringify([given,m,j,D.cards,open,fresh,wrong,lost,line,jobs().map(x=>[x.id,x.live,x.mouse,x.goal])]);
+ const k=JSON.stringify([given,m,j,D.cards,open,fresh,wrong,lost,line,jobs().map(x=>[x.id,x.live,x.mouse,x.title]),[...unfold]]);
  if(k!==drawn){drawn=k;const inp=$('say1'),keep=inp?[inp.value,document.activeElement==inp,inp.selectionStart]:null,sc=card.querySelector('.body')?.scrollTop||0,idle=m=='idle';
   const busy=j?.live&&!gone.has(j.id),ph=idle?'What should I do?':m=='ask'&&cardOf(j).type=='ask'?'Your answer':wrong==j?.id?'What was wrong?':m=='ask'?'Or tell me what to change':busy?'Add or change something':'What next?';
-  card.innerHTML=`<div class="top"><b>${idle||!j?'Hi. What should I do?':esc(cut(j.goal,140))}</b>${idle?ib('power','Close Aura','quit'):ib('plus','New job','new')}${ib('maximize-2','Open the full window','full')}${ib('x','Close this card','shut')}</div><div class="body">${idle||!j?jobs().filter(x=>x.live).map(x=>`<p class="who other"><button type="button" data-do="see" data-id="${x.id}">${ic('brain')}<span>Working: ${esc(cut(x.goal,60))}</span></button></p>`).join(''):`${who(j)}${busy&&m!='ask'?`<p class="now">${esc(line)}</p>`:''}${box(j,m)}${list(j)}`}</div>${chips()}<form class="say">${ib('paperclip','Attach a file','attach')}<input id="say1" autocomplete="off" spellcheck="false" placeholder="${ph}" aria-label="${ph}">${busy?(j.paused?ib('play','Carry on','on','go'):ib('pause','Pause','hold'))+ib('square','Stop','stop','red'):`<button class="ico go" aria-label="Send">${ic('arrow-up')}</button>`}</form>${idle&&hot?`<p class="keys"><kbd>${hot.split(' ').join('</kbd> <kbd>')}</kbd> opens me. <kbd>Esc</kbd> twice stops me.</p>`:''}`;
+  card.innerHTML=`<div class="top"><b>${idle||!j?'Hi. What should I do?':esc(cut(j.title,140))}</b>${idle?ib('power','Close Aura','quit'):ib('plus','New job','new')}${ib('maximize-2','Open the full window','full')}${ib('x','Close this card','shut')}</div><div class="body">${idle||!j?jobs().filter(x=>x.live).map(x=>`<p class="who other"><button type="button" data-do="see" data-id="${x.id}">${ic('brain')}<span>Working: ${esc(cut(x.title,60))}</span></button></p>`).join(''):`${who(j)}${busy&&m!='ask'?`<p class="now">${esc(line)}</p>`:''}${box(j,m)}${list(j)}`}</div>${chips()}<form class="say">${ib('paperclip','Attach a file','attach')}<input id="say1" autocomplete="off" spellcheck="false" placeholder="${ph}" aria-label="${ph}">${busy?(j.paused?ib('play','Carry on','on','go'):ib('pause','Pause','hold'))+ib('square','Stop','stop','red'):`<button class="ico go" aria-label="Send">${ic('arrow-up')}</button>`}</form>${idle&&hot?`<p class="keys"><kbd>${hot.split(' ').join('</kbd> <kbd>')}</kbd> opens me. <kbd>Esc</kbd> twice stops me.</p>`:''}`;
   if(keep){const i=$('say1');i.value=keep[0];if(keep[1]){i.focus({preventScroll:true});i.setSelectionRange(keep[2],keep[2])}}const nb=card.querySelector('.body');if(nb)nb.scrollTop=sc}
  card.classList.toggle('hide',!open);
  const on=!!(work&&j?.live&&!j.paused),w=$('mine');w.classList.toggle('on',on);if(work){w.style.translate=`${work.x-4}px ${work.y-4}px`;w.style.width=work.w+8+'px';w.style.height=work.h+8+'px';w.classList.toggle('in',work.y-34<edge.top)}
@@ -212,6 +214,7 @@ function act(d,b){const j=job(),c=cardOf(j);
  else if(d=='see'){fresh=false;cur=b.dataset.id;draw()}
  else if(d=='new'){fresh=true;wrong='';open=true;draw();$('say1').value='';focus()}
  else if(d=='full'){shell({do:'full'});act('shut')}else if(d=='quit')shell({do:'quit'});
+ else if(d=='unfold'){const n=+b.dataset.id;unfold.has(n)?unfold.delete(n):unfold.add(n);draw()}
  else if(d=='steps')post('export',{run:j.id,save:true}).then(r=>r&&say('Saved in '+r.folder+'. Nothing was sent'));
  else if(d=='right'){post('verdict',{run:j.id,ok:true});open=false;setTyping(false);say('Good. I’ll remember what worked');setTimeout(()=>{gone.add(j.id);draw()},2500)}
  else if(d=='wrong'){wrong=j.id;open=true;draw();focus()}}

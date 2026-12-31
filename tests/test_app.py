@@ -303,3 +303,23 @@ def test_files_dropped_pasted_and_picked(tmp_path, browse):
     finally:
         a.close()
         srv.shutdown()
+
+
+def test_the_list_folds_what_is_done_and_the_job_has_a_short_name(app, browse, tmp_path):
+    a, url = app
+    goal = "Sort the letters in my folder by day, and then write a list of all of them with who wrote each one, and when"
+    a.aura.model("main").steps = [
+        call("add_tasks", titles=["Read the letters", "Write the list", "Look it over"], job="A list of my letters"), call("set_task", id=1, status="done", note="Nine letters, three days"), call("set_task", id=2, status="doing"),
+        call("add_tasks", titles=["Find who wrote each one"]), call("set_task", id=4, status="done", note="All signed"), "I stopped half way.", "I stopped half way."]
+    a.aura.do(goal)
+    h = browse
+    h.page.goto(f"{url}/#{a.secret}")
+    h.tap("A list of my letters")
+    h.has(goal)
+    assert h.js("document.querySelector('h1').innerText") == "A list of my letters"
+    order = h.js("[...document.querySelectorAll('ol.list li')].map(x=>x.innerText.split('\\n')[0]).join('|')")
+    assert order == "Read the letters|Write the list|Find who wrote each one|Look it over"
+    assert not h.js("document.body.innerText.includes('Nine letters')")
+    (tmp_path / "list.jpg").write_bytes(h.page.picture().data)
+    h.tap('button "Read the letters"')
+    h.has("Nine letters, three days")

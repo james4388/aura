@@ -54,6 +54,14 @@ The model gets a page as text, with a ref for each control (`browser/page.js`). 
 
 `browser_mouse` is for what a click can't do: hover for a menu, drag, select words, or press a spot in a drawing that has no parts. A spot with no name asks first.
 
+## The Chrome a person already uses
+
+Aura has a Chrome window of its own, with a profile of its own. With **Work in my own Chrome** in the settings (`own_chrome = true`) it works in the person's Chrome instead, with their sign-ins and add-ons. It is off until they switch it on, and Chrome asks them too: remote debugging has to be switched on at `chrome://inspect/#remote-debugging` (Chrome 144 or newer), and Chrome then asks whether to allow it each time Aura connects, which is once each time Aura starts. A company can have this switched off. Then Aura says so and offers its own window; it looks for no other way in.
+
+There Aura is a guest. It opens a window for its own tabs and works only in those. It doesn't list, read or change the person's tabs, asks for no cookies, leaves their download folder alone, and closes nothing of theirs. Signing in and password add-ons are for the person. Everything that asks first elsewhere asks first there. Chrome shows that it is being controlled for as long as Aura is connected, and Aura does nothing to hide that from the person or from a site.
+
+When a job ends, its page stays open, in either Chrome: a form may be half filled in, and the job may go on.
+
 ## When a page crashes
 
 A page can crash in Chrome ("Aw, Snap"). Its tab is still there, so Aura loads it again in the same tab and tells the model what may be lost; when the person loads it again by hand, Aura takes it up where it is. An answer to a sent form is never loaded a second time. Each time a site crashes, Aura adds less of its own to its pages: first it stops asking what the page's code listens to and stops telling the page that it has the keyboard, then it also stops following its console and network. After three crashes in one job it lets go of the tab. The desktop tools can still work the window from outside, and otherwise the person does that part. The record keeps the reason Chrome gave for each crash. To leave these off everywhere:
@@ -88,6 +96,10 @@ The same form for thirty people is thirty rounds of asking the model what comes 
 - each step is in the record like any other, and the model is told to look at the end result.
 
 It is off until a trial in the lab shows that it helps your model: `aura lab bench --prove write-steps`.
+
+## The list of tasks
+
+The list follows the work: what is finished comes first, in the order it was finished, then what is being done, and what is still to come at the bottom. A step that turns out to be needed on the way goes under the task it is needed for, and a helper's steps go under the helper's own line. A finished task folds to one line; a click opens it. A long request gets a short name from the model for the list of jobs, and the person's own words stay under it.
 
 ## The bubble
 

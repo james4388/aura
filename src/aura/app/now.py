@@ -9,7 +9,7 @@ from pathlib import PurePath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from ..store import waits_for
+from ..store import in_order, waits_for
 from ..tools.base import clip
 
 if TYPE_CHECKING:
@@ -166,6 +166,8 @@ class Now:
                 n.update(line="", kind="think", busy=False)
             elif k == "control" and row.get("state") == "waits":
                 n.update(line="Waiting for the mouse", kind="app", busy=True)
+            elif k == "note" and "Allow" in row.get("text", ""):
+                n.update(line="Press Allow in your Chrome", kind="web", busy=True)
             elif k == "note" and "used the mouse" in row.get("text", ""):
                 n.update(line="Carrying on, now that you're done with the mouse")
             elif k not in ("end", "helper", "helper_done", "said", "learned", "verdict", "files", "error", "question", "paused"):
@@ -183,14 +185,14 @@ def view(app: "App", only: list[str] | None = None) -> dict[str, Any]:
         if row is None:
             continue
         now = app.now.at.get(rid, {})
-        rows = st.tasks(rid)
+        rows = in_order(st.tasks(rid))
         helpers = {}
         if run is not None:
             for name, (c, t, _) in list(run.children.items()):
                 if t.is_alive():
                     helpers[c.line] = {"name": name, "waits": c.holding, "line": app.now.at.get(c.id, {}).get("line", ""), "kind": app.now.at.get(c.id, {}).get("kind", "think")}
         jobs.append({
-            "id": rid, "goal": row["goal"], "live": run is not None, "status": row["status"], "answer": (row["answer"] or "") if run is None else "", "outcome": row["outcome"],
+            "id": rid, "goal": row["goal"], "title": row["title"] or row["goal"], "live": run is not None, "status": row["status"], "answer": (row["answer"] or "") if run is None else "", "outcome": row["outcome"],
             "paused": bool(run and run.paused.is_set()), "background": bool(run and run.background), "mouse": control["holder"] == rid, "waits": rid in control["waiting"],
             "line": now.get("line", ""), "kind": now.get("kind", "think"), "busy": bool(now.get("busy")),
             "helpers": len(helpers),

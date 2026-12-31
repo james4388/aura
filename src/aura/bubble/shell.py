@@ -320,8 +320,8 @@ class Web:
         self.stage = stage
 
     def __call__(self, page: Any, x: float | None = None, y: float | None = None) -> None:
-        proc = page.browser._proc
-        if proc is None or page.run.depth or page.run.background or page.browser.set.get("headless"):
+        pid = page.browser.pid
+        if not pid or page.run.depth or page.run.background or page.browser.set.get("headless"):
             return
         try:
             r = page.cmd("Runtime.evaluate", {"returnByValue": True, "expression":
@@ -332,7 +332,7 @@ class Web:
         k = self.stage.origin()[2]                   # the page counts in the screen's points; the hands on Windows in real pixels
         b = Bounds(sx * k, sy * k, ow * k, oh * k)
         zoom = dpr / k if k != 1 else 1.0
-        self.stage.work(self._follow(proc.pid, b) if seen and ow > 60 else None)
+        self.stage.work(self._follow(pid, b) if seen and ow > 60 else None)
         if x is not None and y is not None and seen:
             side = max(0.0, (ow - iw * zoom) / 2)
             self.stage.aim((sx + side + x * zoom) * k, (sy + oh - ih * zoom - side + y * zoom) * k)

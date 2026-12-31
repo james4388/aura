@@ -12,7 +12,7 @@ from urllib.parse import urljoin, urlsplit
 
 from ..gate import SKILL
 from ..store import TASK_STATUS, task_lines
-from .base import Tool, ToolError, b, clip, i, s
+from .base import Tool, ToolError, b, clip, gist, i, s, short_title
 
 if TYPE_CHECKING:
     from ..loop import Run
@@ -21,9 +21,14 @@ if TYPE_CHECKING:
 # ---- the task list ------------------------------------------------------------------------------
 
 
-def add_tasks(run: "Run", titles: list[str], together: bool = False, after: list[int] | None = None, parent: int = 0) -> str:
+def add_tasks(run: "Run", titles: list[str], together: bool = False, after: list[int] | None = None, parent: int = 0, later: bool = False, job: str = "") -> str:
     rows = run.store.tasks(run.root_id)
     there = {t["id"] for t in rows}
+    if job and run is run.root:
+        run.call_it(job)
+    if not parent and not later and after is None:   # what turns out to be needed on the way belongs to the task it is needed for
+        now = [t["id"] for t in rows if t["status"] == "doing" and not t["helper"]]
+        parent = run.line if run is not run.root else now[-1] if now else 0
     if (odd := [n for n in after or [] if n not in there] + ([parent] if parent and parent not in there else [])):
         raise ToolError(f"there is no task {', '.join(f'#{n}' for n in odd)} yet. Yours: {', '.join(f'#{x}' for x in sorted(there)) or 'none'}")
     before = list(after) if after is not None else run.root.last_added if not parent else []
@@ -45,7 +50,7 @@ def set_task(run: "Run", id: int, status: str = "", note: str = "") -> str:
     mine = {t["id"] for t in run.store.tasks(run.root_id)}
     if id not in mine:
         raise ToolError(f"there is no task #{id} in this run. Yours: {', '.join(f'#{x}' for x in sorted(mine)) or 'none yet'}")
-    run.store.set_task(id, status or None, note or None)
+    run.store.set_task(id, status or None, gist(note) or None)
     return task_lines(run.store.tasks(run.root_id))
 
 
@@ -195,7 +200,8 @@ TASK_TOOLS = [
     Tool("add_tasks", "Put steps on the task list the person sees. Use it for work with three or more steps. Each step waits for the one before it. "
          "Steps that don't depend on each other go in one call with together=true; what you add next waits for all of them.",
          {"titles": {"type": "array", "items": {"type": "string"}, "description": "Short titles, in order"}, "together": b("These can be done at the same time"),
-          "after": {"type": "array", "items": {"type": "integer"}, "description": "Task numbers they wait for, if not the ones added last. [] for none"}, "parent": i("Id of the task they belong under")},
+          "after": {"type": "array", "items": {"type": "integer"}, "description": "Task numbers they wait for, if not the ones added last. [] for none"}, "parent": i("Id of the task they belong under. What you add while a task is being done goes under that one by itself"),
+          "later": b("They come after everything else in the list, not before the task you are doing"), "job": s("The first time: a name for the whole job in 3 to 6 plain words, for the person's list")},
          add_tasks, ["titles"], reads=True),
     Tool("set_task", "Mark a task as you start and finish it.",
          {"id": i("Task number"), "status": s("New status", enum=list(TASK_STATUS)), "note": s("A few words on what came of it")}, set_task, ["id"], reads=True),

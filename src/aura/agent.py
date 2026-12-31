@@ -31,6 +31,7 @@ class Aura:
         self.cfg = cfg or Config.load()
         self.cfg.ensure()
         self.person: Person = person or Away()
+        self.name_jobs = False                       # give long requests a short name: where there is a list of jobs to look at
         self.listener = listener
         self.policy: dict[str, str] = {}
         self.store = Store(self.cfg.home / "aura.db")
@@ -73,7 +74,7 @@ class Aura:
         """Take in settings that changed while Aura is open. Jobs at work keep the model they started with."""
         new = Config.load(self.cfg.home)
         with self._lock:
-            for k in ("models", "roles", "folders", "check", "learn", "max_cost", "max_steps"):
+            for k in ("models", "roles", "folders", "check", "learn", "max_cost", "max_steps", "own_chrome"):
                 setattr(self.cfg, k, getattr(new, k))
             self._models_cache.clear()
             if new.workspace != self.cfg.workspace:
@@ -160,7 +161,10 @@ class Aura:
     def release(self, run: Run) -> None:
         """Give back what a run was holding."""
         if self._browser is not None:
-            self._browser.close_tabs(run.id)
+            if run is run.root:
+                self._browser.leave_tabs(run.id)
+            else:
+                self._browser.close_tabs(run.id)
         if self._desktop not in (None, "auto"):
             self._desktop.release(run.id)
         self.control.release(run)
@@ -200,6 +204,8 @@ class Aura:
             return None
 
     def after_run(self, run: Run) -> None:
+        if self.name_jobs:
+            run.name_it()
         try:
             self.recall.job(run, run.trace.rows())
         except Exception as e:  # noqa: BLE001 - nor may keeping it for later
