@@ -305,3 +305,16 @@ def test_an_address_gets_the_port_of_its_kind(monkeypatch, kind, typed, want):
     answers(monkeypatch, typed)
     cli._own_server(kind)
     assert seen == [want]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="a Mac's own picture tool")
+def test_macs_picture_tool_works_behind_the_wall(tmp_path):
+    from PIL import Image
+
+    from aura.sandbox import Sandbox
+    Image.new("RGB", (900, 600), "teal").save(tmp_path / "a.png")
+    sb = Sandbox(tmp_path)
+    r = sb.run(["/usr/bin/sips", "-Z", "300", "a.png", "--out", "b.png"], cwd=tmp_path)
+    assert r.code == 0 and Image.open(tmp_path / "b.png").size == (300, 200), r.output
+    r = sb.run(["/bin/sh", "-c", 'touch "$(getconf DARWIN_USER_TEMP_DIR)/aura-was-here"'])      # and nothing else in that folder
+    assert r.code != 0, r.output

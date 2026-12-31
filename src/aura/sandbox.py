@@ -13,6 +13,7 @@ Without any of these a command runs unconfined, and the gate asks about each one
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -63,6 +64,18 @@ def _never(folders: list[Path]) -> list[str]:
         if p.is_dir() and any(f in p.parents for f in folders) and not any(f == p or p in f.parents for f in folders):
             out.append(str(p))
     return out
+
+
+def _own_temp() -> list[str]:
+    """macOS's own picture and document tools (sips, for one) write a file with a made-up name in the person's temporary folder first, whatever TMPDIR says. Such names only, nothing else there."""
+    try:
+        top = os.path.realpath(os.confstr(65537) or "")          # _CS_DARWIN_USER_TEMP_DIR
+    except (AttributeError, ValueError, OSError):
+        return []
+    if not top.startswith("/private/var/folders/"):
+        return []
+    x = "[0-9A-F]"
+    return [f'(allow file-write* (regex #"^{re.escape(top)}/{x * 8}-{x * 4}-{x * 4}-{x * 4}-{x * 12}$"))']
 
 
 def _works(cmd: list[str], timeout: float = 15) -> bool:
@@ -136,7 +149,7 @@ class Sandbox:
         allow_write = [*map(str, write), scratch, "/dev"]
         q = lambda p: '"' + p.replace("\\", "\\\\").replace('"', '\\"') + '"'       # noqa: E731
         lines = ["(version 1)", "(allow default)",
-                 "(deny file-write*)", *(f"(allow file-write* (subpath {q(p)}))" for p in allow_write),
+                 "(deny file-write*)", *(f"(allow file-write* (subpath {q(p)}))" for p in allow_write), *_own_temp(),
                  f"(deny file-read* (subpath {q(home)}))",
                  f"(allow file-read-metadata (subpath {q(home)}))",
                  *(f"(allow file-read* (subpath {q(p)}))" for p in allow_read),

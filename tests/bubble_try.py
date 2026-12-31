@@ -214,9 +214,10 @@ def person(app, hands):
     q = im.width / area.width
     px = im.convert("RGB").getpixel((int((ox + s["ptr"]["x"] * k - area.x) * q), int((oy + s["ptr"]["y"] * k - area.y) * q)))
     picture("7b-browser")
+    # to where the editor's window isn't, or that one would cover its middle
     page = next(t for ts in app.aura.browser.pages.values() for t in ts if not t.gone)
-    page.c.call("Browser.setWindowBounds", {"windowId": page.cmd("Browser.getWindowForTarget")["windowId"], "bounds": {"left": 60, "top": 90, "width": 700, "height": 500}})
-    near, end = (lambda w: w and abs(w["w"] - 700) < 20 and abs(w["y"] + oy / k - 90) < 20), time.monotonic() + 5
+    page.c.call("Browser.setWindowBounds", {"windowId": page.cmd("Browser.getWindowForTarget")["windowId"], "bounds": {"left": 490, "top": 90, "width": 520, "height": 500}})
+    near, end = (lambda w: w and abs(w["w"] - 520) < 20 and abs(w["y"] + oy / k - 90) < 20), time.monotonic() + 5
     while not near(state().get("work")) and time.monotonic() < end:
         time.sleep(0.1)
     check("the outline goes with the browser when it is moved", near(state().get("work")), state().get("work"))
