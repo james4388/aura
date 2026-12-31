@@ -317,9 +317,13 @@ def _find_local(at: str, part: str, yes: bool) -> tuple[str, dict[str, Any]]:
 
 
 def _planner(aura: Any, a: argparse.Namespace) -> Any:
-    """The bigger model for --planner: one from the settings by its name, or one on the server at --at by a part of its name."""
+    """The bigger model for --planner: one from the settings by its name, a paid one by its bare name, or one on the server at --at by a part of its name."""
+    from .connect import price_of
     if a.planner in aura.cfg.models:
         m = build_model(a.planner, aura.cfg.models[a.planner])
+    elif price_of(a.planner):
+        name = _pick_paid(a.planner)
+        m = build_model(name, Config.load().models[name])
     elif a.at:
         m = build_model(*_find_local(a.at, a.planner, a.yes))
     else:

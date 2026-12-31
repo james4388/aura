@@ -74,10 +74,11 @@ With `look-back`, Aura can find earlier jobs and documents by the words in them.
 
 With `make-office`, the model is told that its Python can make and change Excel, Word and PowerPoint files. Its jobs are a letter for each person in a list, and a new column with formulas in a workbook; both must keep everything else, looks included.
 
-`deep-plan` answers whether a bigger model that plans, checks the result and steps in when the work gets stuck is worth its time, against one model for everything. Say which one plans; it can be on the same server or be one from your settings:
+`deep-plan` answers whether a bigger model that plans, checks the result and steps in when the work gets stuck is worth its time, against one model for everything. Say which one plans; it can be on the same server, be one from your settings, or be a paid one:
 
 ```
 aura lab bench gemma4:26b --at that-computer.local --repeats 0 --prove deep-plan --planner 31b
+aura lab bench gemma4:26b --at that-computer.local --repeats 0 --prove deep-plan --planner gpt-6.2-sol
 ```
 
 Among its jobs are a roster where only a few ways of filling the week agree with everyone's wishes, and files to rename where a new name is taken until another file has moved. When both ways get a job right, the quicker one counts as better. The result switches nothing on: Deep plan is a choice in Settings.

@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -251,6 +252,8 @@ def test_a_paid_model_by_its_bare_name_leaves_the_everyday_one_alone(home, serve
     d = cfg.models["gpt-6.2-sol"]
     assert cfg.model_name() == "gem" and (d["kind"], d["price_in"], d["price_out"], d["key_env"], d["vision"]) == ("openai", 2.0, 10.0, "OPENAI_API_KEY", True)
     assert cli._pick_paid("gpt-6.2-sol") and len(asked) == 2 and all(p == "/v1/models/gpt-6.2-sol" for p, _, _ in server.seen)
+    m = cli._planner(SimpleNamespace(cfg=SimpleNamespace(models={}), model=lambda role: SimpleNamespace(name="gem")), SimpleNamespace(planner="gpt-6.2-sol", at="10.0.0.5", yes=False, limit=None))
+    assert m.model == "gpt-6.2-sol"      # it isn't looked for on the server at home
     with pytest.raises(ModelError, match="can't use gpt-6.1-terra"):
         cli._pick_paid("gpt-6.1-terra")
     with pytest.raises(ModelError, match="don't know what gpt-99 costs"):
