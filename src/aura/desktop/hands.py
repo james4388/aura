@@ -81,6 +81,7 @@ class Desktop:
         self.again = 0                               # how often a window that seemed gone was there when asked again
         self._mouse: tuple[int, int] | None = None   # where the pointer was after Aura's last step
         self._lock = threading.RLock()
+        self._said_no: dict[str, int] = {}           # windows whose boxes don't take a text from the system, only from the keyboard
         self._just: tuple[float, WindowInfo, Node] | None = None      # the window the gate read a moment ago, for the step it let through
 
     # -- one driver at a time -----------------------------------------------------------------
@@ -615,7 +616,7 @@ class Desktop:
             self._can_type(ref, n, s)
             target = self.target(w, root, n, s)
             if self._choice(n):
-                return self.changed(run, self._choose(run, w, n, s, text)), target
+                return self.changed(run, self._choose(run, w, root, n, s, text)[0]), target
             now = self._put(run, w, n, s, text, append).find(s.node)
             said = f'"{s.name}" now reads "{clip(now.value, 300)}".' if now is not None and now.value is not None else f'Typed into "{s.name}".'
             if enter:
@@ -626,15 +627,23 @@ class Desktop:
 
     def _put(self, run: "Run", w: WindowInfo, n: Node, s: Seen, text: str, append: bool = False) -> Node:
         """Text into a box, through the system where it takes that and with the keyboard otherwise. Gives back the window as it is after."""
-        if Action.SET_VALUE in n.actions:
+        said_no = self._said_no.get(w.window_id, 0)
+        if Action.SET_VALUE in n.actions and said_no < 2:
             want = (n.value or "") + text if append else text
             try:
                 self.sys.perform(w.window_id, n.node_id, Action.SET_VALUE, want)
-                root = self.sys.tree(w.window_id)
-                if (now := root.find(s.node)) is not None and (_same(now.value, want) or not append and alike(now.value or "", want)):
-                    return root
+                end = time.monotonic() + 0.4         # a browser hands it on to the page, and shows it a moment later
+                while True:
+                    root = self.sys.tree(w.window_id)
+                    if (now := root.find(s.node)) is not None and (_same(now.value, want) or not append and alike(now.value or "", want)):
+                        self._said_no[w.window_id] = -10
+                        return root
+                    if now is None or time.monotonic() > end:
+                        break
+                    time.sleep(0.03)
             except (RuntimeError, OSError):
                 pass
+            self._said_no[w.window_id] = said_no + 1
         self._keys_to(run, w, n, s)
         if append:
             self.sys.press(["ctrl"] if self.sys.main_mod == "ctrl" else ["cmd"], "end" if self.sys.main_mod == "ctrl" else "down")
@@ -662,9 +671,11 @@ class Desktop:
                     self._can_type(ref, n, s)
                     picked = ""
                     if self._choice(n):
-                        picked = self._choose(run, w, n, s, text)
-                        read = self.settle(w, 2)     # one choice can change the rest of the form
-                        root = read[1][-1][1] if read else self._controls(w.window_id)
+                        picked, after = self._choose(run, w, root, n, s, text)
+                        if after is None:            # one choice can change the rest of the form
+                            read = self.settle(w, 2)
+                            after = read[1][-1][1] if read else self._controls(w.window_id)
+                        root = after
                     else:
                         root = self._put(run, w, n, s, text)
                 except (ToolError, KeyError, RuntimeError, OSError) as e:
@@ -714,30 +725,32 @@ class Desktop:
             at = on[-1]
         return f'{at.role.value} "{clip(at.name, 60)}"' if at is not None else ""
 
-    def _choose(self, run: "Run", w: WindowInfo, n: Node, s: Seen, text: str) -> str:
+    def _choose(self, run: "Run", w: WindowInfo, root: Node, n: Node, s: Seen, text: str) -> tuple[str, Node | None]:
         """A drop-down takes a choice, not text. Never select all here: that would take the whole page behind it."""
         same = lambda v: v is not None and _same(" ".join(v.split()).casefold(), " ".join(text.split()).casefold())            # noqa: E731
         if same(n.value):
-            return f'"{s.name}" already reads "{clip(n.value or "", 300)}".'
+            return f'"{s.name}" already reads "{clip(n.value or "", 300)}".', root
         if not text.strip():
             raise ToolError(f'"{s.name}" is a drop-down: say which choice, in its own words')
+        page = any(x.role is Role.DOCUMENT and x.find(n.node_id) for x in root.walk())      # on a web page the letters are the quick way, in a program the open list
         try:
             if not w.popup:
                 self.sys.focus(w.window_id)
-            self.sys.perform(w.window_id, n.node_id, Action.FOCUS)
+            if page:
+                self.sys.perform(w.window_id, n.node_id, Action.FOCUS)
         except (RuntimeError, OSError, KeyError):
             pass
-        if not self._elsewhere(w, s):
+        if page and not self._elsewhere(w, s):
             self.sys.type(text)                      # the letters go to the choice that starts with them
             time.sleep(0.25)
             now = self.sys.tree(w.window_id).find(s.node)
             if now is not None and same(now.value):
-                return f'"{s.name}" now reads "{clip(now.value or "", 300)}".'
+                return f'"{s.name}" now reads "{clip(now.value or "", 300)}".', None
             if now is not None and now.value is None and n.value is None:
-                return f'Typed into the drop-down "{s.name}". Look whether it took the choice.'
+                return f'Typed into the drop-down "{s.name}". Look whether it took the choice.', None
         return self._pick(run, w, s, text, same)
 
-    def _pick(self, run: "Run", w: WindowInfo, s: Seen, text: str, same: Any) -> str:
+    def _pick(self, run: "Run", w: WindowInfo, s: Seen, text: str, same: Any) -> tuple[str, Node | None]:
         """Open the list and take the choice by its words, as a person does."""
         root = self._controls(w.window_id)
         n, before = root.find(s.node), {x.node_id for x in root.walk()}
@@ -758,11 +771,12 @@ class Desktop:
             raise ToolError(f'"{s.name}" is a drop-down' + (f' that reads "{clip(n.value, 100)}" now' if n.value else "") + f' and has no choice called "{clip(text, 100)}"' + (f". It has: {has}" if has else " that I can read. Click it with desktop_click and then click the choice you want"))
         x, k = hit
         self._click(run, x, k, Seen(x.window_id, k.node_id, k.role, k.name))
-        self.settle(w, 2)
-        now = self._controls(w.window_id).find(s.node)
+        read = self.settle(w, 2)
+        root = read[1][-1][1] if read else self._controls(w.window_id)
+        now = root.find(s.node)
         if now is not None and now.value is not None and not same(now.value) and not same(now.name):
             raise ToolError(f'"{s.name}" is a drop-down and reads "{clip(now.value, 100)}" now. Click it with desktop_click and then click the choice you want')
-        return f'Chose "{k.name}" in "{s.name}".'
+        return f'Chose "{k.name}" in "{s.name}".', root
 
     def press(self, run: "Run", keys: str) -> str:
         with self._lock:

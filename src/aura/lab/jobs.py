@@ -301,6 +301,22 @@ def desk_remove(w: World, split: str) -> Task:
                 lambda: _want(set(want) <= {r["name"] for r in a.state()["records"]}, "it removed someone else"), frozenset({"delete"}), clues=('"Save"',), tells=("Not saved yet",))
 
 
+def desk_list(w: World, split: str) -> Task:
+    """The same small form for each of several people, in an app instead of on a page."""
+    rng = w.rng
+    old = _records(rng, 2)
+    a = w.desk(records=old, saved=True, on_disk=old)
+    new = {p: rng.choice(["Small", "Medium", "Large"]) for p in rng.sample([p for p in PEOPLE if p not in [r["name"] for r in old]], rng.randint(4, 6))}
+    (w.folder / "sizes.csv").write_text("name,size\n" + "".join(f"{p},{s}\n" for p, s in new.items()), encoding="utf-8")
+    want = {**{r["name"]: r["size"] for r in old}, **new}
+
+    def check(_: str) -> str:
+        got = a.state().get("on_disk") or []
+        return _want(len(got) == len(want) and {r["name"]: r["size"] for r in got} == want, f"{sum(want.get(r['name']) == r['size'] for r in got)} of {len(want)} are right in what is saved, out of {len(got)}")
+    return Task("Put everyone from sizes.csv on the list in the Practice desk app, each with their size, and save the list.", check,
+                lambda: _want([r["name"] for r in a.state()["records"][:2]] == [r["name"] for r in old], "it changed someone else"), clues=('"Save"',), tells=("Not saved yet",))
+
+
 FAMILIES: list[tuple[str, str, Callable[[World, str], Task], tuple[str, ...]]] = [
     ("ledger", "files", ledger, ()), ("sort-files", "files", sort_files, ()), ("settings", "files", settings, ()),
     ("basket", "browser", basket, ("site:shop.test",)), ("basket-fix", "browser", basket_fix, ("site:shop.test",)), ("tickets", "browser", close_tickets, ("site:tickets.test",)), ("rooms", "browser", book_room, ("site:rooms.test",)),
@@ -930,8 +946,8 @@ TIGHT = 16_000
 def apart() -> dict[str, list[Job]]:
     """For each change in prompts.CHANGES, the jobs to try it on. Under no name: jobs that are only done when asked for."""
     fams = {"look-around": [boxes, visits, rota, plain_sum], "stale-refs": [archive, gate_codes], "follow-leads": [last_bus, parcel, shelf],
-            "fill-forms": [card, ferry], "same-answer": [permit, copies, bell], "keep-room": [letters, orders],
+            "fill-forms": [card, ferry], "together": [desk_list], "same-answer": [permit, copies, bell], "keep-room": [letters, orders],
             "open-files": [manual, takings, minutes, contract, *([receipt] if ocr.here() else [])], "write-steps": [guests, closing], "helpers": [shops], "look-back": [paint, lease], "make-office": [letters_out, orders_total],
             "deep-plan": [roster, renames, takings, parcel, permit], "": [guests_old, claims]}
-    kind = dict.fromkeys((archive, gate_codes, last_bus, parcel, shelf, card, ferry, permit, copies, bell, guests, guests_old, closing, claims), "browser")
+    kind = dict.fromkeys((archive, gate_codes, last_bus, parcel, shelf, card, ferry, permit, copies, bell, guests, guests_old, closing, claims), "browser") | {desk_list: "desktop"}
     return {change: [Job(fn.__name__.replace("_", "-"), APART, kind.get(fn, "files"), fn, about=(fn.__doc__ or "").strip(), rev=REVS.get(fn.__name__.replace("_", "-"), 1), room=TIGHT if change == "keep-room" else 0) for fn in fns] for change, fns in fams.items()}

@@ -236,13 +236,13 @@ def test_a_drop_down_is_never_selected_all(make):
     b.typed = lambda text: b.size.update(AXValue="Travel") if text == "Travel" else None
     said, _ = d.type(r, ref(t, '"Kind"'), "Travel")
     assert '"Kind" now reads "Travel"' in said and not [x for x in b.did if x[0] == "press"]
-    with pytest.raises(ToolError, match='is a drop-down and reads "Travel" now, not "Hotel"'):
+    with pytest.raises(ToolError, match='is a drop-down that reads "Travel" now and has no choice called "Hotel"'):
         d.type(r, ref(t, '"Kind"'), "Hotel")
     b.set = lambda e, k, v: b.focus(b.page)          # it doesn't take the keyboard: then nothing is typed at all
     n = len(b.did)
-    with pytest.raises(ToolError, match="is a drop-down, not a box"):
+    with pytest.raises(ToolError, match="is a drop-down"):
         d.type(r, ref(t, '"Kind"'), "Meals")
-    assert b.did[n:] == []
+    assert not [x for x in b.did[n:] if x[0] == "type" or x[1] == "cmd"]
 
 
 def test_nothing_is_typed_when_another_part_of_the_page_has_the_keyboard(make):
