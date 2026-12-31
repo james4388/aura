@@ -71,6 +71,7 @@ class Browser:
         self._proc: subprocess.Popen | None = None
         self.pages: dict[str, list[Page]] = {}       # run id -> its tabs, the current one last
         self.crashes: dict[tuple[str, str], int] = {}     # how often a page of each site crashed in one job
+        self.version = ""
         self.rough: dict[str, int] = {}              # and in all of them, which says how much Aura leaves off there
 
     # -- starting and stopping ---------------------------------------------------------
@@ -83,6 +84,7 @@ class Browser:
                 self._cdp = CDP(self._attach(self.set["attach"]) if self.set.get("attach") else self._start())
                 self._cdp.listen(self._event)
                 self._cdp.call("Target.setDiscoverTargets", {"discover": True})
+                self.version = str(self._cdp.call("Browser.getVersion").get("product", ""))
             return self._cdp
 
     @staticmethod
@@ -154,6 +156,8 @@ class Browser:
         with self._lock:
             t = self.cdp.call("Target.createTarget", {"url": "about:blank", "background": bool(run.depth or run.background)})["targetId"]       # a helper's tab never comes to the front
             page = Page(self, t, run)
+            if run.id not in self.pages:
+                run.trace.add("browser", browser=self.version, own_window=self._proc is not None, off=sorted(page.off))
             self.pages.setdefault(run.id, []).append(page)
             return page
 

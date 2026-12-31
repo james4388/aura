@@ -197,6 +197,10 @@ def show_document(app: "App", path: str) -> None:
     _open(str(left), True)
 
 
+def show_file(path: str) -> None:
+    _open(path, True)
+
+
 def _open(path: str, show: bool) -> None:
     if sys.platform == "darwin":
         cmd = ["/usr/bin/open", *(["-R"] if show else []), path]

@@ -71,6 +71,12 @@ Before "select all" and before typing, Aura makes sure that the box it means has
 
 A job that has used its steps (150, or `steps` under `[limits]`) asks whether to go on, with what is done and what is left. A yes gives it as many again, and so does going on with it later. The limit in dollars still holds.
 
+## When something goes wrong
+
+`aura export` saves every step of the last job in a file in your Downloads folder (`aura export JOB` for an earlier one, the numbers are in `aura runs`), and so does **Save the steps to find a fault** under a job in the window and the small bug on a finished job in the bubble. The file says which tool ran, how long it took, whether it worked and what Aura itself said about it, with the helpers' steps, Aura's version, the model, the kind of computer and the reason for each crashed page.
+
+It says nothing of what the job was about. Aura doesn't look for private things to take out, because that would miss some: only words that Aura's own code is made of get in, and every other word becomes "…" (`export.py`). `--everything`, or **Everything instead…** in the window, saves the whole record with page text, what was typed, addresses and pictures, and asks first. Nothing is ever sent: giving the file to someone is up to you.
+
 ## Scripts that work the page or an app
 
 The same form for thirty people is thirty rounds of asking the model what comes next. With `run_steps` the model writes a short script once, and Aura does each step of it (`tools/steps.py`). The model isn't asked in between, and nothing else changes:

@@ -49,6 +49,7 @@ aura good                                 # it did what you asked
 aura bad "you counted the void rows"      # it didn't, and this is why
 aura runs      # earlier jobs     aura show      # what the last one did
 aura find WORDS   # an earlier job, or a document it opened
+aura export    # every step of the last job in a file, to find out what went wrong; nothing private in it
 aura lessons   # what it learned  aura tasks     # the task list
 ```
 

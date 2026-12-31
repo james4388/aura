@@ -745,6 +745,20 @@ def cmd_show(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export(a: argparse.Namespace) -> int:
+    from .export import Export
+    aura = _aura()
+    e = Export(aura, _last(aura, a.run))
+    look = e.about(a.everything)
+    print("In the file:\n" + "\n".join(f"  {GREEN}+{OFF} {x}" for x in look["holds"]) + "\nLeft out:\n" + "\n".join(f"  {RED}-{OFF} {x}" for x in look["leaves_out"]))
+    if a.everything and not a.yes and input("\nThis is private. Save it all? y or n: ").strip().lower() not in ("y", "yes"):
+        print("Nothing was saved.")
+        return 1
+    f = e.save(a.everything, Path(a.to).expanduser() if a.to else None)
+    print(f"\nSaved on this computer: {f}\nNothing was sent. Read it before you give it to anyone." + ("" if a.everything else " With --everything it holds the whole record, private things too."))
+    return 0
+
+
 def cmd_verdict(a: argparse.Namespace) -> int:
     aura = _aura()
     rid, note = _last(aura, a.run), " ".join(getattr(a, "what", []) or [])
@@ -979,6 +993,11 @@ def main(argv: list[str] | None = None) -> int:
     c = add("show", cmd_show, "Show what a run did.")
     c.add_argument("run", nargs="?")
     c.add_argument("--full", action="store_true")
+    c = add("export", cmd_export, "Save every step of a job in a file, to find out what went wrong. Without anything private, unless you ask for everything.")
+    c.add_argument("run", nargs="?", help="A job's number from aura runs. Without it, the last job")
+    c.add_argument("--everything", action="store_true", help="the whole record: page text, what was typed, addresses and pictures too")
+    c.add_argument("--to", help="where to save it, instead of your Downloads folder")
+    c.add_argument("--yes", action="store_true", help="don't ask before saving everything")
     c = add("good", cmd_verdict, "Say a run did what you asked.")
     c.add_argument("run", nargs="?")
     c.set_defaults(ok=True)

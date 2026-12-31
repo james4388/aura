@@ -130,6 +130,7 @@ class App:
         self.live: dict[str, Any] = {}
         self.pick_folder: Callable[[], str] | None = None      # asks the person for a folder; the program's own window can, a page in a browser can't
         self.pick_files: Callable[[], list[str]] | None = None
+        self.saved: Path | None = None               # the file of steps saved last, so that it can be shown
         self.testing: dict[str, Any] = {}            # the lessons being tried now
         self._lab: Any = None
         self.idle: Callable[[], None] = lambda: None     # what to do once no job is at work: the bubble takes its outline away
@@ -339,6 +340,17 @@ class App:
             return {}
         if what in ("open", "show"):
             setup.open_file(str(d["path"]), Trace(self.aura.cfg.home / "runs" / self.aura.store.get_run(str(d["run"]))["id"]).rows(), what == "show")      # type: ignore[index]
+            return {}
+        if what == "export":
+            from ..export import Export
+            e = Export(self.aura, self.aura.store.get_run(str(d["run"]))["id"])       # type: ignore[index]
+            if not d.get("save"):
+                return e.about(bool(d.get("everything")))
+            self.saved = e.save(bool(d.get("everything")))
+            return {"path": str(self.saved), "name": self.saved.name, "folder": self.saved.parent.name}
+        if what == "show_saved":
+            if self.saved and self.saved.is_file():
+                setup.show_file(str(self.saved))
             return {}
         if what == "find":
             return {"found": [{k: h[k] for k in ("kind", "ref", "title", "part", "at")} | {"bit": " ".join(h["bit"].split())[:240]} for h in self.aura.recall.find(str(d["words"])[:200], most=12)]}
