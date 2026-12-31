@@ -18,9 +18,6 @@ jobs:
       - shell: bash
         env: { LINES_: "4", PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" }
         run: |
-          git worktree add -q ../old 459ed2a
           uv sync --frozen -q
-          for n in 1; do
-            echo "== old"; PYTHONPATH=../old/src uv run --frozen python -u time_desktop.py one || true
-            for w in one line all; do echo "== new $w"; uv run --frozen python -u time_desktop.py $w || true; done
-          done
+          LINES_=2 uv run --frozen python -u why.py line
+          LINES_=2 uv run --frozen python -u why.py line front
