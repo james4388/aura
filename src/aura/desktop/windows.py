@@ -294,6 +294,18 @@ class Windows(System):
 # ----- the real backend (Windows only) ------------------------------------------------------
 
 
+_stays: Any = None
+
+
+def _keep_com() -> None:
+    """Keep COM set up for as long as the program runs. It goes with the last thread that set it up, and an object of Windows' that Python lets go of after that takes the whole program down."""
+    global _stays
+    if _stays is None:
+        cookie = ctypes.c_void_p()
+        ctypes.WinDLL("ole32").CoIncrementMTAUsage(ctypes.byref(cookie))
+        _stays = cookie
+
+
 class UIABackend:
     """Windows UI Automation through comtypes. Every COM call runs on one thread of its own."""
 
@@ -308,6 +320,7 @@ class UIABackend:
 
     # everything below runs on the UIA thread
     def _init(self) -> None:
+        _keep_com()
         sys.coinit_flags = 0                          # type: ignore[attr-defined]  # or importing comtypes sets this thread up the other way
         import comtypes
         import comtypes.client

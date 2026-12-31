@@ -1,5 +1,8 @@
 """Windows and Mac: turning what each system reports into Aura's shape, with made-up systems. Runs anywhere."""
 
+import subprocess
+import sys
+
 import pytest
 from test_browser import ref
 
@@ -311,3 +314,13 @@ def test_a_busy_program_is_not_taken_for_a_closed_window(make):
     b.gone, b.app["AXWindows"] = True, []
     with pytest.raises(ToolError, match="has closed"):
         d.control(r, ref(t, '"Name:"'))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own objects")
+def test_letting_go_of_windows_objects_late_is_harmless():
+    """Python may let go of them on any thread, long after the one that made them has ended."""
+    code = ("import gc, time\nfrom aura.desktop.hands import open_desktop\n"
+            "for _ in range(5):\n    d = open_desktop(strict=True)\n    d.windows()\n    ring = [d, d.sys]\n    ring.append(ring)\n    b = next(v for v in vars(d.sys).values() if hasattr(v, 'uia'))\n"
+            "    b._pool.shutdown(wait=True)\n    del d, b, ring\n    time.sleep(0.2)\n    gc.collect()\nprint('still here')")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=100)
+    assert r.returncode == 0 and "still here" in r.stdout, (r.returncode, r.stderr[-1500:])
