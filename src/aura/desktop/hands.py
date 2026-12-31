@@ -342,8 +342,10 @@ class Desktop:
             out += self.render(x, root, popup=len(trees) > 1)
         return out
 
-    def settle(self, w: WindowInfo, longest: float = 4.0) -> tuple[list[WindowInfo], list[tuple[WindowInfo, Node]]] | None:
-        """Wait until the window stops changing. Gives back the last read, so that it needn't be read once more."""
+    def settle(self, w: WindowInfo, longest: float = 4.0, seen: Node | None = None) -> tuple[list[WindowInfo], list[tuple[WindowInfo, Node]]] | None:
+        """Wait until the window stops changing. Gives back the last read, so that it needn't be read once more. ``seen``: the window as it was read just now, after the step."""
+        sign = lambda r: tuple((n.name, n.value, n.role, n.state.enabled) for n in r.walk())                 # noqa: E731
+        first = sign(seen) if seen is not None else None
         end, last = time.monotonic() + longest, None
         time.sleep(0.12)
         while True:
@@ -352,19 +354,19 @@ class Desktop:
                 trees = self._tree(w, wins)
             except ToolError:
                 return None
-            now = (tuple(x.window_id for x in wins), tuple((n.name, n.value, n.role, n.state.enabled) for _, r in trees for n in r.walk()))
-            if now == last or time.monotonic() > end:
+            now = (tuple(x.window_id for x in wins), *(sign(r) for _, r in trees))
+            if now == last or len(trees) == 1 and now[1] == first or time.monotonic() > end:
                 return wins, trees
-            last = now
+            last, first = now, None
             time.sleep(0.12)
 
-    def changed(self, run: "Run", did: str) -> str:
+    def changed(self, run: "Run", did: str, seen: Node | None = None) -> str:
         """What is different after a step."""
         self._just = None
         old = self.views.get(run.id)
         if old is None:
             return f"{did}\n{self.look(run)}"
-        read = self.settle(old.window)
+        read = self.settle(old.window, seen=seen)
         self._done()
         wins = read[0] if read else self.windows()
         here = next((w for w in wins if w.window_id == old.window.window_id), None)
@@ -619,13 +621,14 @@ class Desktop:
             target = self.target(w, root, n, s)
             if self._choice(n):
                 return self.changed(run, self._choose(run, w, root, n, s, text)[0]), target
-            now = self._put(run, w, n, s, text, append).find(s.node)
+            root = self._put(run, w, n, s, text, append)
+            now = root.find(s.node)
             said = f'"{s.name}" now reads "{clip(now.value, 300)}".' if now is not None and now.value is not None else f'Typed into "{s.name}".'
             if enter:
                 self._keys_to(run, w, n, s)
                 self.sys.press([], "enter")
                 said += " Pressed Enter."
-            return self.changed(run, said), target
+            return self.changed(run, said, None if enter else root), target
 
     def _put(self, run: "Run", w: WindowInfo, n: Node, s: Seen, text: str, append: bool = False) -> Node:
         """Text into a box, through the system where it takes that and with the keyboard otherwise. Gives back the window as it is after."""

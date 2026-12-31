@@ -10,18 +10,17 @@ jobs:
       fail-fast: false
       matrix: { os: [macos-latest, windows-latest] }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 14
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false, fetch-depth: 0 }
       - uses: astral-sh/setup-uv@v6
       - shell: bash
-        env: { LINES_: "4", PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" }
+        env: { LINES_: "10", PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" }
         run: |
           git worktree add -q ../old 459ed2a
           uv sync --frozen -q
-          LINES_=2 uv run --frozen python -u why.py line || true
-          for n in 1; do
+          for n in 1 2 3; do
             echo "== old"; PYTHONPATH=../old/src uv run --frozen python -u time_desktop.py one || true
             for w in one line all; do echo "== new $w"; uv run --frozen python -u time_desktop.py $w || true; done
           done
