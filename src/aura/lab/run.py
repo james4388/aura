@@ -25,6 +25,7 @@ from ..measure import facts, family
 from ..models import Model
 from ..models.meter import Meter, Metered
 from ..prompts import THINKING
+from ..models.narrow import Narrow
 from .blame import admits, blame, shown
 from .jobs import SPLITS, Job, Task, World, apart, built_in
 from .stats import DROP, Tally, interval
@@ -262,7 +263,8 @@ class Lab:
             cfg: Config = replace(self.cfg, home=top / "home", workspace=folder, folders=[], browser=browser, check=self.look and not tools_only, learn=learn, off=(self.cfg.off | off) - on, on=(self.cfg.on | on) - off, max_steps=min(self.cfg.max_steps, 60),
                                   max_cost=max(0.01, min(self.cfg.max_cost or 1e9, self.limit - self.spent)) if self.limit else self.cfg.max_cost)
             person = LabPerson(task.allow)
-            mini = Aura(cfg, person, models={"main": ToolsOnly(job.steps, str(folder.resolve())) if tools_only else self.make_model(job, seed, know),
+            model = ToolsOnly(job.steps, str(folder.resolve())) if tools_only else self.make_model(job, seed, know)
+            mini = Aura(cfg, person, models={"main": Narrow(model, job.room) if job.room and not tools_only else model,
                                               **({"learner": Metered(self.aura.model("learner"), self.meter)} if learn else {})},
                         desktop=self.aura.desktop if job.kind == "desktop" else None)
             mini.control = self.aura.control       # one mouse, whoever asks
@@ -277,6 +279,12 @@ class Lab:
                 return v
 
             mini.check = second_look          # type: ignore[method-assign]
+            if task.say:
+                def hear(rid: str, row: dict[str, Any]) -> None:
+                    for n, words in task.say:
+                        if row["kind"] == "think" and row["step"] == n and mini and rid in mini.runs and not mini.runs[rid].parent:
+                            mini.runs[rid].say(words)
+                mini.listener = hear
             run = mini.new_run(task.goal, knowledge=know)
             self.now[id(run)] = (note or job.name + (" with the tools alone" if tools_only else ""), run, time.monotonic())
             if self.stopping:

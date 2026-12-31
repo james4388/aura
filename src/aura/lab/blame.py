@@ -27,8 +27,8 @@ def admits(answer: str) -> bool:
 
 
 def shown(rows: list[dict[str, Any]]) -> list[tuple[int, str]]:
-    """Everything the model was shown by its tools, in order: (line of the record, text)."""
-    return [(r["n"], x["text"]) for r in rows if r["kind"] == "turn" and r["role"] == "user" for x in r["results"]]
+    """Everything the model was shown by its tools, or told by the person on the way, in order: (line of the record, text)."""
+    return [(r["n"], x) for r in rows for x in ([y["text"] for y in r["results"]] if r["kind"] == "turn" and r["role"] == "user" else [r["text"]] if r["kind"] == "said" else [])]
 
 
 def place(job: str, detail: str, missing: list[str]) -> str:

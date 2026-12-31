@@ -50,6 +50,8 @@ With `follow-leads`, Aura tells the model to open what a page or file points to 
 
 With `fill-forms`, Aura has a tool that fills in a whole form and presses its button in one step. With `same-answer`, it tells the model when a form it sent again brought back the very same page, and to find out first what the form wants. A model had needed 32 to 51 steps for a booking that takes 5, because it filled in one box per step, and sent the same refused form up to five times before it opened the help page.
 
+With `keep-room`, a long job makes room by putting away what can be had again and keeps your words exactly (`context.py`), where it used to go on from the model's own summary. Its two jobs hold more to read than fits: Aura treats the model as if it held 16,000 tokens. In one, the person says early on to leave somebody out, and that counts at the very end. In the other, a price list from the start is needed at the end.
+
 Three more are about models that think before they answer, which local ones do a lot: in one long test with a 31B model, about nine tenths of what it wrote was thinking that nobody sees, and that took most of the time.
 
 - `keep-thoughts` gives the model its earlier thoughts back while a job goes on, so it needn't think them again. Google says to do so for Gemma. It works with Ollama, and is on.

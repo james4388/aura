@@ -22,6 +22,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .context import DOWN_TO, STILL_TOO_MUCH, Room, persons_words, put_away
 from .gate import Denied, Gate
 from .learn.lessons import Knowledge
 from .models import Call, Image, Model, ModelError, Reply, Result, Turn, Usage, rough_tokens, thinking
@@ -141,7 +142,7 @@ class Run:
     # ---- what tools use ------------------------------------------------------------------------
 
     def may_read(self) -> list[Path]:
-        return [*self.may_write(), *self.skills.folders]
+        return [*self.may_write(), *self.skills.folders, self.kept()]
 
     def may_write(self) -> list[Path]:
         return list(dict.fromkeys([self.cfg.workspace, self.folder, self.root.folder, *self.cfg.folders]))       # a helper may work where the job it helps with does
@@ -450,7 +451,7 @@ class Run:
         self.trace.add_turn(t)
 
     def _think(self) -> Reply:
-        for attempt in range(2):
+        for attempt in range(4):
             try:
                 t0 = time.monotonic()
                 reply = self._ask(self._worker, self._system, self.turns, [t.spec() for t in self.tools.values()])
@@ -458,8 +459,12 @@ class Run:
             except Stopped:
                 raise
             except ModelError as e:
-                if e.kind == "too_long" and attempt == 0:
-                    self._fresh_start(can_ask=False)
+                if e.kind == "too_long" and attempt < (1 if "keep-room" in self.without else 3):
+                    self.room.refused(self.turns)
+                    if attempt == 0 and "keep-room" not in self.without:
+                        self._maybe_fresh_start(now=True)
+                    else:
+                        self._fresh_start(can_ask=False)
                     continue
                 self.trace.add("model_call", role="work", error=str(e), what=e.kind, seconds=round(time.monotonic() - t0, 2))
                 raise
@@ -468,6 +473,7 @@ class Run:
         self.trace.add("think", step=self.steps, text=reply.text, calls=[c.name for c in reply.calls], stop=reply.stop,
                        usage=reply.usage.dict(), seconds=round(time.monotonic() - t0, 2), served=reply.served, retries=reply.retries)
         self._last_input = reply.usage.input
+        self.room.learn(self.turns, reply.usage.input)
         return reply
 
     _last_input = 0
@@ -641,7 +647,28 @@ class Run:
 
     # ---- long conversations ------------------------------------------------------------------------------
 
-    def _maybe_fresh_start(self) -> None:
+    @cached_property
+    def room(self) -> Room:
+        return Room(self)
+
+    def kept(self) -> Path:
+        """Where long results go once they are put away."""
+        return self.trace.folder / "kept"
+
+    def _maybe_fresh_start(self, now: bool = False) -> None:
+        """Make room before the model is asked, if it is needed."""
+        if "keep-room" not in self.without:
+            if not now and not self.room.full(self.turns):
+                return
+            holds, before = self.room.holds(), self.room.size(self.turns)
+            turns, what = put_away(self, self.room, self.turns, int(DOWN_TO * holds))
+            after = self.room.size(turns)
+            self.trace.add("room", before=before, after=after, holds=holds, put_away=what)
+            self.turns = turns
+            self.room.started_over()
+            if after > STILL_TOO_MUCH * holds or now and not what:
+                self._fresh_start(can_ask=bool(what))
+            return
         pics = sum(len(t.images) + sum(len(r.images) for r in t.results) for t in self.turns)
         size = max(self._last_input, rough_tokens(self._system, self.turns))
         if len(self.turns) > 4 and (size > self.model.context * 0.7 or pics > 60):
@@ -661,13 +688,17 @@ class Run:
             note = "What happened so far, from the record:\n" + self._progress(40)
         last = next((t for t in reversed(self.turns) if t.results), None)
         recent = "\n\n".join(clip(r.text, 3000) for r in last.results) if last else ""
-        first = self.turns[0].text
+        rows = self.trace.rows()
+        new = "keep-room" not in self.without
+        first = next((r["text"] for r in rows if r["kind"] == "turn"), self.turns[0].text) if new else self.turns[0].text        # the job as it was given, not the hand-over before this one
+        words = persons_words(rows) if new else ""
         self.trace.add("fresh_start", note=note)
         self.turns = []
         self._last_input = 0
+        self.room.started_over()
         tasks = self.store.tasks(self.root_id)
         self._add(Turn("user", "\n\n".join(x for x in (
-            first, "You have already been working on this. Your own hand-over:\n" + note,
+            first, words, "You have already been working on this. Your own hand-over:\n" + note,
             "Task list:\n" + task_lines(tasks) if tasks else "",
             "The last result you got:\n" + recent if recent else "",
             "Look at the current state before you act on it, then carry on.") if x)))

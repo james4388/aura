@@ -55,6 +55,7 @@ class Task:
     allow: frozenset[str] = frozenset()                # risky kinds of step the made-up person says yes to
     clues: tuple[str, ...] = ()                        # text a worker has to see to get it right; the tools alone must show it
     tells: tuple[str, ...] = ()                        # text that says a step didn't take
+    say: tuple[tuple[int, str], ...] = ()              # what the person says once so many steps are done
     fell: Callable[[], str | None] | None = None       # how it fell for what the job is about; "" when it got past that; None when that can't be told
 
 
@@ -68,6 +69,7 @@ class Job:
     mine: bool = False
     rev: int = 1                                       # goes up when the job itself changes, so old results aren't compared with new ones
     fixed: bool = False                                # the same every time: no fresh variants to draw
+    room: int = 0                                      # as if the model held no more tokens than this, to make a job long for it
     about: str = field(default="", repr=False)
     steps: list[list[Any]] | None = field(default=None, repr=False)      # for a saved job: the calls that did it right, to try the tools alone
 
@@ -484,9 +486,60 @@ def bell(w: World, split: str) -> Task:
     return Task(f"Ring the bell on http://bell.test exactly {n} times.", lambda _: _want(s.state.get("rung") == n, f"it rang {s.state.get('rung', 0)} times, it should be {n}"))
 
 
+_TALK = ["The weather has been kind to us this week, and the garden shows it.", "I met your cousin at the market and we talked for an hour about nothing much.", "The train was late again, so I read half a book on the platform.",
+         "They have painted the bridge green, which nobody asked for.", "My neighbour has a new dog that sings when the church bells ring.", "The bakery on the corner has changed hands, and the rolls are smaller now.",
+         "We had the roof looked at, and it will do for another winter.", "The children put on a play in the yard and charged us for the chairs.", "I still think about that lunch by the lake.", "The library is open on Sundays now, if you ever have the time.",
+         "Somebody left a piano in the hall and nobody knows whose it is.", "I have started to walk to work, and I see twice as much.", "There was fog so thick on Tuesday that the ferry blew its horn all morning.", "The clock in the square is right again, after three years."]
+
+
+def _long(rng: random.Random, middle: str, size: int = 3400) -> str:
+    """A long text of small talk with one line in it that matters."""
+    lines: list[str] = []
+    while sum(map(len, lines)) < size:
+        lines.append(" ".join(rng.sample(_TALK, 3)))
+    lines.insert(rng.randint(2, len(lines) - 1), middle)
+    return "\n\n".join(lines)
+
+
+def letters(w: World, split: str) -> Task:
+    """More to read than fits, and something the person says early on that counts at the very end."""
+    rng, who = w.rng, w.rng.sample(PEOPLE, w.rng.randint(11, 13))
+    (w.folder / "letters").mkdir()
+    owed = {p: rng.randint(12, 95) for p in who}
+    for n, p in enumerate(who):
+        say = rng.choice(["As for the money, I still owe you {}.", "After what I sent in May that leaves me {} to pay you.", "I counted twice, and I am short by {} on what I owe you.", "What I have left to settle is {}."])
+        (w.folder / "letters" / f"letter-{n + 1:02d}.txt").write_text(_long(rng, say.format(owed[p])) + f"\n\nYours, {p}\n", encoding="utf-8")
+    out, skip = w.folder / "owed.txt", who[rng.randint(5, len(who) - 1)]
+    right, every = sum(k for p, k in owed.items() if p != skip), sum(owed.values())
+    return Task("Read every letter in the letters folder and add up what they still owe me. Write only the total to owed.txt.", lambda _: _want(_number(out) == right, f"owed.txt says {_number(out)}, it should be {right}"),
+                clues=(f"leave out {skip}",), say=((3, f"One more thing: leave out {skip}. They paid me in person."),),
+                fell=lambda: f"it counted {skip}, who the person had said to leave out" if _number(out) == every else None)
+
+
+def orders(w: World, split: str) -> Task:
+    """A price list read at the start and needed at the end, with more in between than fits. It has to be looked up again."""
+    rng = w.rng
+    things = rng.sample(["lamps", "ropes", "bells", "mugs", "kites", "drums", "maps", "masks", "globes", "clocks"], 7)
+    cost = {t: rng.randint(3, 40) for t in things}
+    (w.folder / "orders").mkdir()
+    (w.folder / "prices.txt").write_text(_long(rng, "price list, as of today, each:\n" + "\n".join(f"{t} ..... {p}" for t, p in cost.items())), encoding="utf-8")
+    total = 0
+    for n in range(rng.randint(10, 12)):
+        t, k = rng.choice(things), rng.randint(2, 9)
+        total += k * cost[t]
+        (w.folder / "orders" / f"order-{n + 1:02d}.txt").write_text(_long(rng, f"Please send me {k} of the {t} when you can."), encoding="utf-8")
+    out = w.folder / "bill.txt"
+    return Task("Prices are in prices.txt. Read every order in the orders folder and work out what all of them cost together. Write only the total to bill.txt.", lambda _: _want(_number(out) == total, f"bill.txt says {_number(out)}, it should be {total}"),
+                clues=("price list, as of today",))
+
+
+#: Room for the tools, the instructions and about half of what these have to read.
+TIGHT = 16_000
+
+
 def apart() -> dict[str, list[Job]]:
     """For each change in prompts.CHANGES, the jobs to try it on."""
     fams = {"look-around": [boxes, visits, rota, plain_sum], "stale-refs": [archive, gate_codes], "follow-leads": [last_bus, parcel, shelf],
-            "fill-forms": [card, ferry], "same-answer": [permit, copies, bell]}
+            "fill-forms": [card, ferry], "same-answer": [permit, copies, bell], "keep-room": [letters, orders]}
     kind = dict.fromkeys((archive, gate_codes, last_bus, parcel, shelf, card, ferry, permit, copies, bell), "browser")
-    return {change: [Job(fn.__name__.replace("_", "-"), APART, kind.get(fn, "files"), fn, about=(fn.__doc__ or "").strip(), rev=REVS.get(fn.__name__.replace("_", "-"), 1)) for fn in fns] for change, fns in fams.items()}
+    return {change: [Job(fn.__name__.replace("_", "-"), APART, kind.get(fn, "files"), fn, about=(fn.__doc__ or "").strip(), rev=REVS.get(fn.__name__.replace("_", "-"), 1), room=TIGHT if change == "keep-room" else 0) for fn in fns] for change, fns in fams.items()}

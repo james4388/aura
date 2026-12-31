@@ -1,6 +1,10 @@
 # How it works
 
-**The loop** (`loop.py`). Look, choose a step, take it, see what changed, until the job is done. The conversation is only ever added to. When it gets long, the model writes itself a hand-over and starts a fresh one. Every step is written down in `~/.aura/runs`, so a job can be stopped and picked up again.
+**The loop** (`loop.py`). Look, choose a step, take it, see what changed, until the job is done. Every step is written down in `~/.aura/runs`, so a job can be stopped and picked up again.
+
+**Room for long jobs** (`context.py`). A conversation is only ever added to, until it takes three quarters of what the model can hold, less room for its answer. Then Aura puts away what can be had again, oldest first, until it is under half: earlier thoughts, pictures, copies of pages and windows, then long results. Those go to a file in the job's own folder, and what stays says where, so the model can read them back. The newest few stay as they are. It is done in one go, because a paid model reads an unchanged start of a conversation from its cache at a fraction of the price. If that isn't enough, the model writes itself a hand-over and the job goes on in a new conversation.
+
+What you said is never left to a summary. The job in your words, what you added on the way, your answers and each yes and no are taken from the record by code, word for word. Each yes is marked as used up, and Aura still asks before the next such step, because the gate in front of a step doesn't read the conversation at all. The limit is each model's own, so a helper or another model with less room gets less. Aura goes by the tokens the server counts, and learns the real limit when a server says it is too long, or cuts off the start without saying so.
 
 **The gate** (`gate.py`). Before a step runs, plain code looks at what it lands on: the button's name, the words around it, the command, the folder. Money, sending, deleting, signing in, terms, installing and settings always ask you. The model doesn't grade its own risk. These are rules over words, so a page built to fool them could; two things back them up. Aura never types into a password box, and commands without a wall around them always ask.
 

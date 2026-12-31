@@ -44,6 +44,7 @@ CHANGES = {"look-around": "it is told what else is in its folder, and not to gue
            "same-answer": "when a form it sends again brings back the very same page, it is told so, and to find out what the form wants first",
            "keep-thoughts": "while a job goes on, a model that thinks before each step gets its earlier thoughts back, so it needn't think them again",
            "think-less": "a model that thinks before each step does the work without that; the second look still thinks",
+           "keep-room": "in a long job, old pages, pictures and long results are put away first and can be read back, and what the person said is kept word for word",
            "quick-look": "the second look at finished work is done without thinking first"}
 
 #: Off until a model's own trials have shown that it does as well with them.

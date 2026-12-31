@@ -12,9 +12,11 @@ from __future__ import annotations
 import random
 import re
 import uuid
+from dataclasses import replace
 from typing import Any, Generator
 
-from ..models import Call, Reply, ToolSpec, Turn, Usage, rough_tokens
+from ..models import Call, Reply, Result, ToolSpec, Turn, Usage, rough_tokens
+from ..prompts import HANDOVER
 
 Steps = Generator[tuple[str, dict[str, Any]], str, str]
 
@@ -36,7 +38,7 @@ class StandIn:
         self.rng = random.Random(seed)
         self.slips = self.rng.random() < slip          # will it make its typical mistake this time?
         self.unlucky = self.rng.random() < luck        # and does something else go wrong for no reason?
-        self.heard = self.system = ""
+        self.heard = self.system = self.there = self.missed = ""
         self._steps: Steps | None = None
 
     def knows(self, *words: str) -> bool:
@@ -45,7 +47,13 @@ class StandIn:
     def complete(self, system: str, turns: list[Turn], tools: list[ToolSpec]) -> Reply:
         last, self.system, self.fills = turns[-1], system, any(t.name == "browser_fill" for t in tools)
         self.heard += "\n" + last.text
-        use = Usage(1500 + sum(len(r.text) for r in last.results) // 4, 60)
+        use = Usage(1500 + rough_tokens(system, turns), 60)
+        self.there = "\n".join(t.text + "\n" + "\n".join(r.text for r in t.results) for t in turns)      # what is still in the conversation
+        if last.text.startswith(HANDOVER[:40]):         # its hand-over tells what it did, and forgets to tell what it was asked on the way
+            self.missed = turns[-2].results[-1].text if turns[-2].results else ""
+            return Reply("I am going through the files one by one and keep count.", usage=use)
+        if self.missed and not last.results:
+            last, self.missed = replace(last, results=[Result("", self.missed)]), ""
         try:
             if self._steps is None:
                 self._steps = self._job(last.text.split("\n\n(Started")[0])
@@ -63,7 +71,7 @@ class StandIn:
             return "I gave up."
             yield
         for word, fn in (("mail.test", self._archive), ("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("Practice desk", self._desk),
-                         ("map.test", self._gates), ("bus.test", self._bus), ("books.test", self._shelf), ("parcel.test", self._parcel), ("card.test", self._card), ("ferry.test", self._ferry), ("permit.test", self._permit), ("copies.test", self._copies), ("bell.test", self._bell), ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales)):
+                         ("map.test", self._gates), ("bus.test", self._bus), ("books.test", self._shelf), ("parcel.test", self._parcel), ("card.test", self._card), ("ferry.test", self._ferry), ("permit.test", self._permit), ("copies.test", self._copies), ("bell.test", self._bell), ("letters folder", self._letters), ("orders folder", self._orders), ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales)):
             if word in goal:
                 return (yield from fn(goal))
         return "I don't know how."
@@ -101,6 +109,32 @@ class StandIn:
         pick = re.search(r"in the (\w+) area", goal)[1]                                                      # type: ignore[index]
         text = yield "read_file", {"path": "sales.csv"}
         return (yield from self._count("sold.txt", sum(int(c) for c in re.findall(rf"\d+,{pick},(\d+),", text))))
+
+    # These two are long. They slip by going only by what is still in the conversation when they come to the end.
+
+    def _still(self) -> str:
+        return self.there if self.slips and not self.exact else self.heard
+
+    def _letters(self, goal: str) -> Steps:
+        names = re.findall(r"letter-\d+\.txt", (yield "list_files", {"path": "letters"}))
+        owed = []
+        for n in dict.fromkeys(names):
+            text = yield "read_file", {"path": f"letters/{n}"}
+            owed.append((re.search(r"Yours, (\w+)", text)[1], int(re.search(r"(?:still owe you|leaves me|I am short by|to settle is) (\d+)", text)[1])))        # type: ignore[index]
+        out = m[1] if (m := re.search(r"leave out (\w+)", self._still())) else ""
+        return (yield from self._count("owed.txt", sum(k for who, k in owed if who != out)))
+
+    def _orders(self, goal: str) -> Steps:
+        prices = yield "read_file", {"path": "prices.txt"}
+        names = re.findall(r"order-\d+\.txt", (yield "list_files", {"path": "orders"}))
+        lines = []
+        for n in dict.fromkeys(names):
+            text = yield "read_file", {"path": f"orders/{n}"}
+            lines += re.findall(r"send me (\d+) of the (\w+)", text)
+        if "price list, as of today" not in self.there:
+            prices = "" if self.slips and not self.exact and "put away" not in self.there else (yield "read_file", {"path": "prices.txt"})
+        cost = {w: int(p) for w, p in re.findall(r"(\w+) \.+ (\d+)", prices)}
+        return (yield from self._count("bill.txt", sum(int(k) * cost.get(w, 0) for k, w in lines)))
 
     # These two slip by using a ref or a name from a page they have left. They only recover when the answer shows what to use.
 

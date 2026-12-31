@@ -142,6 +142,7 @@ def test_a_step_cut_off_by_a_crash_is_marked_not_repeated(make):
 
 def test_fresh_start_when_the_conversation_gets_long(make):
     a = make()
+    a.cfg.off = ["keep-room"]                        # how it was before; how it is now is in test_context.py
     a.model().context = 12_000
     big = "x" * 9000
     a.model().steps = [call("write_file", path=str(n), text=big) for n in range(5)] + ["never"]
