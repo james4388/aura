@@ -125,7 +125,7 @@ class Run:
         """Settings first, then what this model's own trials showed, then how it is for a model that hasn't tried it."""
         if change in self.cfg.off or change in self.cfg.on:
             return change not in self.cfg.off
-        v = self.store.one("SELECT status FROM verdicts WHERE kind='change' AND item=? AND model=? AND status IN ('kept','dropped')", (change, self.model.name))
+        v = self.store.one("SELECT status FROM verdicts WHERE kind='change' AND item=? AND model=? AND status IN ('kept','dropped')", (change, getattr(self.model, "name", "")))       # the check of this computer has no model
         return v["status"] == "kept" if v else change not in UNPROVEN
 
     @cached_property

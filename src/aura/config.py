@@ -125,7 +125,7 @@ def build_model(name: str, d: dict[str, Any]) -> Model:
     for k in ("context", "max_output", "effort", "vision", "timeout", "price_cached"):
         if k in d:
             kw[k] = d[k]
-    about = {k: d[k] for k in ("quantization", "loaded_context", "thinks") if d.get(k)}
+    about = {k: d[k] for k in ("quantization", "loaded_context", "runner", "thinks") if d.get(k)}
     if kind == "claude":
         # With no key set, Anthropic's SDK looks for its own sign-in (`ant auth login`).
         return ClaudeModel(d["model"], base_url=d.get("base_url"), **kw)

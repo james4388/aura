@@ -27,7 +27,7 @@ def load(store: Any, sides: tuple[str, ...] = ("bench",)) -> list[dict[str, Any]
 
 def who(r: dict[str, Any]) -> tuple[str, str]:
     """One line of the table: a model with its settings, and a version of Aura."""
-    extra = [x for x in (r.get("quantization"), f"effort {r['effort']}" if r.get("effort") not in (None, "", "default") else "", f"{r['loaded_context'] // 1000}k context" if r.get("loaded_context") else "") if x]
+    extra = [x for x in (r.get("quantization"), r.get("runner"), f"effort {r['effort']}" if r.get("effort") not in (None, "", "default") else "", f"{r['loaded_context'] // 1000}k context" if r.get("loaded_context") else "") if x]
     return r["model"] + (f" ({', '.join(map(str, extra))})" if extra else ""), f"{r.get('aura', '?')} {r.get('commit') or r.get('code') or ''}".strip()
 
 

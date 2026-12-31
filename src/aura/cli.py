@@ -199,6 +199,11 @@ def _pick_local(a: argparse.Namespace) -> str:
     usable = [m for m in found["models"] if m["tools"] is not False]
     if a.item:
         m = next((m for m in found["models"] if m["name"] in (a.item[0], a.item[0] + ":latest")), None)
+        like = [m for m in found["models"] if a.item[0].lower() in m["name"].lower()]
+        if m is None and len(like) == 1:
+            m = like[0]                          # a part of the name will do when only one has it
+        if m is None and like:
+            raise ModelError(f"{len(like)} models there have {a.item[0]} in their name. Give one of them whole: {', '.join(m['name'] for m in like)}", "not_found")
         if m is None:
             raise ModelError(f"{a.item[0]} isn't there. It has: {', '.join(m['name'] for m in found['models']) or 'no models'}", "not_found")
     elif not usable:
@@ -227,6 +232,8 @@ def _pick_local(a: argparse.Namespace) -> str:
         if have < local.NEEDS:
             raise ModelError(f"{m['name']} is loaded with only {have:,} tokens of context, and Aura needs {local.NEEDS:,}. In Ollama's settings on that computer, move the context length slider to 64k or more, then try again", "bad_request")
         d["context"], d["loaded_context"] = min(have, 128_000), have
+    if now.get("runner"):
+        d["runner"] = now["runner"]                  # the same model can run at a different speed on another one
     name = "local-" + m["name"].replace("/", "-")
     add_model(home(), name, d)
     print(f"{m['name']} is ready: it used a tool when asked to, in {took:.0f} s." + (f" Context: {have:,} tokens." if have else ""))

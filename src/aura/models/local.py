@@ -40,7 +40,7 @@ def look(url: str, token: str = "", timeout: float = 15.0) -> dict[str, Any]:
                 return None
         tags = get("/api/tags")
         if isinstance(tags, dict) and isinstance(tags.get("models"), list) and all("name" in m for m in tags["models"]):
-            loaded = {m.get("name"): m.get("context_length") for m in (get("/api/ps") or {}).get("models", [])}
+            loaded = {m.get("name"): m for m in (get("/api/ps") or {}).get("models", [])}
             out = []
             for m in tags["models"]:
                 try:
@@ -51,7 +51,7 @@ def look(url: str, token: str = "", timeout: float = 15.0) -> dict[str, Any]:
                 if caps is not None and "completion" not in caps:
                     continue                         # an embedding model
                 out.append({"name": m["name"], "tools": None if caps is None else "tools" in caps, "vision": None if caps is None else "vision" in caps, "thinks": "thinking" in (caps or []),
-                            "max_context": next((v for k, v in info.items() if k.endswith(".context_length")), None), "loaded_context": loaded.get(m["name"]),
+                            "max_context": next((v for k, v in info.items() if k.endswith(".context_length")), None), "loaded_context": loaded.get(m["name"], {}).get("context_length") or None, "runner": loaded.get(m["name"], {}).get("runner") or "",
                             "quantization": (d.get("details") or m.get("details") or {}).get("quantization_level"), "size_gb": round((m.get("size") or 0) / 1e9, 1)})
             return {"kind": "ollama", "base_url": root + "/v1", "models": out}
         lm = get("/api/v1/models")

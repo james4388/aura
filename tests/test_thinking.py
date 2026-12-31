@@ -20,7 +20,7 @@ class Thinker:
     """A made-up Ollama with a model that thinks. It does the first practice step it can, and is slower when it thinks."""
 
     def __init__(self, caps=("completion", "tools", "thinking")):
-        self.seen, me = [], self
+        self.seen, self.models, me = [], ["t:1"], self
 
         class H(http.server.BaseHTTPRequestHandler):
             def answer(self, d):
@@ -31,12 +31,13 @@ class Thinker:
                 self.wfile.write(b)
 
             def do_GET(self):
-                self.answer({"/api/tags": {"models": [{"name": "t:1", "size": 1}]}, "/api/ps": {"models": [{"name": "t:1", "context_length": 64000}]}}.get(self.path, {}))
+                loaded = [{"name": n, "context_length": 64000, "runner": "llamacpp"} if n == "t:1" else {"name": n, "context_length": 0, "runner": "mlx"} for n in me.models]
+                self.answer({"/api/tags": {"models": [{"name": n, "size": 1} for n in me.models]}, "/api/ps": {"models": loaded}}.get(self.path, {}))
 
             def do_POST(self):
                 d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if self.path == "/api/show":
-                    return self.answer({"capabilities": list(caps), "model_info": {"q.context_length": 262144}, "details": {"quantization_level": "Q4"}})
+                    return self.answer({"capabilities": list(caps), "model_info": {"q.context_length": 262144}, "details": {"quantization_level": "nvfp4" if "nvfp4" in d["model"] else "Q4"}})
                 me.seen.append(d)
                 names = [t["function"]["name"] for t in d.get("tools") or []]
                 think = d.get("reasoning_effort") != "none"
@@ -170,3 +171,25 @@ def test_settings_can_switch_one_on(tmp_path):
     (tmp_path / "config.toml").write_text('on = ["quick-look"]\noff = ["stale-refs"]\n')
     c = Config.load(tmp_path)
     assert c.on == {"quick-look"} and c.off == {"stale-refs"}
+
+
+def test_a_part_of_the_name_will_do_and_the_report_says_what_runs_it(server, tmp_path, monkeypatch):
+    from argparse import Namespace
+
+    from aura import cli
+    from aura.lab.compare import who
+    from aura.measure import describe
+    monkeypatch.setenv("AURA_HOME", str(tmp_path / "h"))
+    server.models = ["g:26b-nvfp4", "g:31b", "g:31b-mlx"]
+    assert cli._pick_local(Namespace(at=server.url, item=["26B"], yes=True)) == "local-g:26b-nvfp4"
+    d = Config.load().models["local-g:26b-nvfp4"]
+    assert d["runner"] == "mlx" and d["quantization"] == "nvfp4" and "loaded_context" not in d and d["context"] == 64000       # this runner doesn't say how much it was given
+    said = describe(build_model("local-g:26b-nvfp4", d))
+    assert said["runner"] == "mlx" and "nvfp4, mlx" in who({**said, "model": "g:26b-nvfp4"})[0]
+    assert cli._pick_local(Namespace(at=server.url, item=["g:31b"], yes=True)) == "local-g:31b"
+    with pytest.raises(Exception, match="3 models there have g: in their name"):
+        cli._pick_local(Namespace(at=server.url, item=["g:"], yes=True))
+
+
+def test_a_run_without_a_model_can_still_be_made(make):
+    assert "think-less" in make(models={"main": None}).new_run("check").without
