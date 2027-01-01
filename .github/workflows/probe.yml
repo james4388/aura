@@ -19,35 +19,40 @@ jobs:
         with: { enable-cache: false }
       - run: |
           uv sync -q
+          sed -i 's/said.getvalue()\[-300:\]/said.getvalue()/' src/aura/lab/outside/osworld_score.py
           cat > /tmp/part.py <<'P'
-          import json, shutil, sys
+          import re, sys, zipfile
           from pathlib import Path
           from aura.config import Config
           from aura.lab.outside import screen, osworld
           from aura.lab.outside.docker import docker
           cfg = Config.load()
           osworld.ready(cfg)
-          IDS = "4f07fbe9 0bf05a7d a01fbce3 21df9241 6e99a1ad 30e3e107 3a7c8185 af23762e 9ec204e4 bf4e9888 5c1a6c3d ed43c15f 0a0faba3".split()
+          IDS = "3a7c8185 af23762e 9ec204e4 bf4e9888 5c1a6c3d ed43c15f 0a0faba3".split()
           names = [n for n, t in screen._tasks(cfg) if n.split("-")[1] in IDS][int(sys.argv[1])::3]
           away = screen.ready(docker(), print)
-          real = screen.score
-          def keep(cfg, c, t, folder):
+          def keep(cfg, c, t, folder, real=screen.score):
               got = real(cfg, c, t, folder)
-              to = Path("/tmp/kept") / t["id"][:8] / f"{len(list((Path('/tmp/kept') / t['id'][:8]).glob('*')))}"
-              shutil.copytree(folder, to)
-              (to / "said.txt").write_text(got)
+              lines = [x for x in got.splitlines() if not re.search(r"equal: True|Shapes count|Text shapes|Type:", x)]
+              print("=====", t["id"][:8], "answer" if t["id"] in seen else "nothing done", len(got), flush=True)
+              seen.add(t["id"])
+              print("\n".join(x[:220] for x in lines[-60:]), flush=True)
+              if t["id"][:8] in ("3a7c8185", "5c1a6c3d", "0a0faba3", "bf4e9888"):
+                  for f in folder.rglob("*.*"):
+                      if f.suffix in (".xlsx", ".pptx", ".docx"):
+                          look(f)
+                  for x in osworld._all(t["evaluator"]["expected"]):
+                      print("THEIRS"); look(osworld.get(cfg, x["path"]))
               return got
+          def look(f):
+              z = zipfile.ZipFile(f)
+              pick = {".xlsx": r"charts/chart\d*.xml$|sheet1.xml$", ".pptx": r"slides/slide1.xml$", ".docx": r"word/document.xml$"}[f.suffix]
+              for n in z.namelist():
+                  if re.search(pick, n):
+                      d = z.read(n).decode()
+                      print("--", f.name, n, len(d), re.sub(r"\s+", " ", d)[:1800 if "0a0faba3" not in str(f) else 3500], flush=True)
+          seen = set()
           screen.score = keep
-          for n, t in screen._tasks(cfg):
-              if n in names:
-                  to = Path("/tmp/kept") / t["id"][:8] / "theirs"
-                  urls = [f["url"] for s in t["config"] if s["type"] == "download" for f in s["parameters"]["files"]] + [u for x in osworld._all(t["evaluator"].get("expected")) if x.get("type") in osworld.GOLD for u in osworld._all(x["path"])]
-                  to.mkdir(parents=True)
-                  for u in urls:
-                      shutil.copy(osworld.get(cfg, u), to)
           screen.sound(cfg, lambda s: print(s[:330], flush=True), lambda n: n in names)
           P
           uv run python /tmp/part.py ${{ matrix.part }}
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: "kept-${{ matrix.part }}", path: /tmp/kept, retention-days: 1 }
