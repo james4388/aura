@@ -234,6 +234,7 @@ def person(app, hands):
     stage.value("document.querySelector('[data-do=shut]')?.click()")
     time.sleep(0.5)
     full_window(hands, aura)
+    macos_asks(hands)
     files_dropped()
     # another job, stopped with Escape twice
     if state()["open"]:
@@ -244,6 +245,9 @@ def person(app, hands):
     if stage.value("!!document.querySelector('[data-do=new]')"):
         hands.click(*spot('[data-do=new]'))
     time.sleep(0.6)
+    if macos_asks(hands):
+        hands.click(*spot("#say1"))
+        time.sleep(0.3)
     keys = stage.has_keys()
     hands.type("Look around")
     time.sleep(0.3)
@@ -324,13 +328,19 @@ def full_spot(hands, css):
     return p.x + x * k, p.y + y * k
 
 
-def macos_asks():
-    """Whether macOS has a question of its own on the screen, such as the one about devices on the local network. It takes the keyboard with it."""
+def macos_asks(hands):
+    """macOS sometimes puts a question of its own on the screen (devices on the local network), and takes the keyboard with it. The person says no, and it is gone."""
     if not MAC:
         return False
     import Quartz
     on = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID) or []
-    return any(str(w.get("kCGWindowOwnerName")) in ("UserNotificationCenter", "CoreServicesUIAgent", "universalAccessAuthWarn") for w in on)
+    for w in on:
+        b = w.get("kCGWindowBounds") or {}
+        if str(w.get("kCGWindowOwnerName")) in ("UserNotificationCenter", "CoreServicesUIAgent") and 200 < b.get("Width", 0) < 500:
+            hands.click(b["X"] + b["Width"] * 0.27, b["Y"] + b["Height"] - 30)
+            time.sleep(0.8)
+            return True
+    return False
 
 
 def full_window(hands, aura):
@@ -344,8 +354,8 @@ def full_window(hands, aura):
     until(lambda: stage.value("typeof S!='undefined'&&!!S&&!!document.querySelector('#text')", True), 20, "the full window's page didn't load")
     time.sleep(1.2)
     f = picture("8a-full-window")
-    asks = macos_asks()
-    if asks and not stage.has_keys():                # a person would click into the window again
+    asks = macos_asks(hands)
+    if asks and not stage.has_keys():                # and then clicks into the window again
         hands.click(*full_spot(hands, "#text"))
         time.sleep(0.5)
     check("the full window opens, and can be typed in", stage.has_keys(), [asks, [w.title for w in hands.windows()]])

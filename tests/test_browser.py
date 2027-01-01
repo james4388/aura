@@ -549,8 +549,11 @@ def test_a_tab_that_comes_too_late_or_cant_be_held_is_closed_again(web, site, mo
     a = web()
     go(a, call("browser_open", url=site + "/"))
     b, run = a.browser, a.new_run("x")
-    count = lambda: sum(t["type"] == "page" for t in b.cdp.call("Target.getTargets")["targetInfos"])            # noqa: E731
-    was, real = count(), b.cdp.call
+    real = b.cdp.call
+    was = {t["targetId"] for t in real("Target.getTargets")["targetInfos"]}
+
+    def more():                                      # tabs that weren't there before and aren't the job's
+        return [t for t in real("Target.getTargets")["targetInfos"] if t["type"] == "page" and t["targetId"] not in was | {p.target for p in b.tabs(run)}]
     monkeypatch.setattr(b.cdp, "call", lambda m, p=None, *x, **kw: real(m, p, *x, **kw | ({"timeout": 0} if m == "Target.createTarget" else {})))
     for _ in range(3):                               # Chrome answers, but after Aura stopped waiting: each of these left a tab behind
         try:
@@ -559,16 +562,16 @@ def test_a_tab_that_comes_too_late_or_cant_be_held_is_closed_again(web, site, mo
             assert "within 0 s" in str(e)
     monkeypatch.setattr(b.cdp, "call", real)
     end = time.monotonic() + 5
-    while count() > was + len(b.tabs(run)) and time.monotonic() < end:
+    time.sleep(0.5)
+    while more() and time.monotonic() < end:
         time.sleep(0.05)
-    assert count() == was + len(b.tabs(run))
-    was = count()
+    assert not more()
 
     def broken(*a, **kw):
         raise CDPError("no")
     monkeypatch.setattr(C, "Page", broken)
     with pytest.raises(CDPError):
         b.open_tab(run)
-    while count() > was and time.monotonic() < end + 5:      # Chrome says yes before the tab is gone
+    while more() and time.monotonic() < end + 5:     # Chrome says yes before the tab is gone
         time.sleep(0.05)
-    assert count() == was
+    assert not more()
