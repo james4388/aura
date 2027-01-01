@@ -19,7 +19,7 @@ from ..recall import there
 if TYPE_CHECKING:
     from .server import App
 
-ROLES = ("main", "planner", "checker", "helper", "learner")
+ROLES = ("main", "planner", "checker", "helper", "learner", "reviewer")
 _PRIVACY = {"Accessibility": "Privacy_Accessibility", "Screen Recording": "Privacy_ScreenCapture"}
 
 
@@ -64,7 +64,7 @@ def view(app: "App") -> dict[str, Any]:
     roles = {**{r: m for r, m in cfg.roles.items() if m in cfg.models}, **({"main": main} if main else {})}
     return {"types": [{"id": k, "title": v["title"], "url": v["url"], "key": v["key"]} for k, v in connect.TYPES.items()], "keys_at": keys.place(), "models": ms, "roles": roles, "mode": mode(roles),
             "ready": bool(main), "forced": os.environ.get("AURA_MODEL", ""), "folder": str(cfg.workspace), "folders": [str(p) for p in cfg.folders], "home": str(Path.home()),
-            "can_pick": app.pick_folder is not None, "dollars": cfg.max_cost, "steps": cfg.max_steps, "check": cfg.check, "learn": cfg.learn, "own_chrome": cfg.own_chrome, "chrome_open": cfg.own_chrome and bool(_port_of(cfg.browser.get("profile", ""))), "allowed": permissions(app), "system": sys.platform,
+            "can_pick": app.pick_folder is not None, "dollars": cfg.max_cost, "steps": cfg.max_steps, "check": cfg.check, "learn": cfg.learn, "asking": cfg.permission, "own_chrome": cfg.own_chrome, "chrome_open": cfg.own_chrome and bool(_port_of(cfg.browser.get("profile", ""))), "allowed": permissions(app), "system": sys.platform,
             "extension": "" if not link.installed(cfg.home) else "here" if link.places(cfg.home) else "waiting", "extension_at": str(link.folder(cfg.home))}
 
 

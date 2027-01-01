@@ -60,6 +60,8 @@ class Store:
                     self._db.execute(f"ALTER TABLE {table} ADD COLUMN data TEXT NOT NULL DEFAULT '{{}}'")
             if "title" not in {c["name"] for c in self._db.execute("PRAGMA table_info(runs)")}:      # a short name for the job; the person's own words stay in goal
                 self._db.execute("ALTER TABLE runs ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+            if "permission" not in {c["name"] for c in self._db.execute("PRAGMA table_info(runs)")}:      # how much the person wants to be asked in this one job
+                self._db.execute("ALTER TABLE runs ADD COLUMN permission TEXT NOT NULL DEFAULT ''")
             self._db.commit()
 
     def all(self, sql: str, args: Iterable[Any] = ()) -> list[dict[str, Any]]:
@@ -105,9 +107,9 @@ class Store:
 
     # -- runs -------------------------------------------------------------------
 
-    def start_run(self, run_id: str, goal: str, model: str, parent: str | None, tags: list[str]) -> None:
-        self.run("INSERT OR REPLACE INTO runs(id,parent,goal,model,status,started,tags) VALUES(?,?,?,?,?,?,?)",
-                 (run_id, parent, goal, model, "running", time.time(), json.dumps(tags)))
+    def start_run(self, run_id: str, goal: str, model: str, parent: str | None, tags: list[str], permission: str = "") -> None:
+        self.run("INSERT OR REPLACE INTO runs(id,parent,goal,model,status,started,tags,permission) VALUES(?,?,?,?,?,?,?,?)",
+                 (run_id, parent, goal, model, "running", time.time(), json.dumps(tags), permission))
 
     def set_run(self, run_id: str, **cols: Any) -> None:
         if cols:

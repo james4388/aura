@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from ..gate import BLIND, READ_OUTSIDE, SEND, STATEMENT, WORDS, button_risks, code_risks, icon_risks, inside, key_risks, signs
-from ..browser.chrome import CRASHES, too_many, RESTING
+from ..browser.chrome import CRASHES, RESTING, too_many
 from .base import Out, Tool, ToolError, alike, b, clip, fields_of, i, s
-from .files import resolve
+from .files import guarded, resolve
 
 if TYPE_CHECKING:
     from ..browser.chrome import Page
@@ -53,7 +53,8 @@ def _open_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
     if u.scheme == "file":
         from pathlib import Path
         from urllib.request import url2pathname
-        return f"Open {a['url']}", set() if inside(Path(url2pathname(u.path)), run.may_read()) else {READ_OUTSIDE}, ""
+        p = Path(url2pathname(u.path)).resolve()
+        return f"Open {a['url']}", set() if inside(p, run.may_read()) else {READ_OUTSIDE} | guarded(run, p), ""
     risks = {LOCAL} if u.hostname and _is_local(u.hostname) and not run.cfg.browser.get("allow_local") else set()
     return f"Open {a['url']}, a page inside your own network" if risks else f"Open {a['url']}", risks, ""
 
