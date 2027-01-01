@@ -150,6 +150,7 @@ class Browser:
                     self.pages.clear()
                     self._cdp, self._proc, self.own, self.linked = cdp, None, True, False
                     self._ready()
+                    self.waited = time.monotonic() - start
                     return
                 except (OSError, TimeoutError, WebSocketException, CDPError):
                     why = NOT_ALLOWED
