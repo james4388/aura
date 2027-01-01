@@ -74,7 +74,7 @@ class Aura:
         """Take in settings that changed while Aura is open. Jobs at work keep the model they started with."""
         new = Config.load(self.cfg.home)
         with self._lock:
-            for k in ("models", "roles", "folders", "check", "learn", "max_cost", "max_steps", "own_chrome"):
+            for k in ("models", "roles", "folders", "check", "learn", "max_cost", "max_steps", "own_chrome", "permission"):
                 setattr(self.cfg, k, getattr(new, k))
             self._models_cache.clear()
             if new.workspace != self.cfg.workspace:

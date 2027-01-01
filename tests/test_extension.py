@@ -377,3 +377,18 @@ def test_the_setting_puts_it_there_and_takes_it_away(tmp_path, monkeypatch):
         assert r.returncode == 1 and "nothing to run here" in r.stderr
     setup.do(A, "extension", {"remove": True})
     assert not link.installed(home) and not list((tmp_path / "person").rglob("*.json")) and not link.places(home)
+
+
+def test_a_new_tab_that_cant_join_the_group_isnt_left_behind(make, theirs, site):  # noqa: F811
+    from aura.browser.cdp import CDPError
+    a = linked(make)
+    go(a, call("browser_open", url=site + "/"))
+    n, run = len(theirs.tabs()), a.new_run("x")
+    theirs.do("globalThis.real=chrome.tabs.group;globalThis.tries=0;chrome.tabs.group=async x=>{if(++tries<3)throw new Error('Tabs cannot be edited right now (user may be dragging a tab).');return real.call(chrome.tabs,x)}")
+    a.browser.open_tab(run)                          # the person drags a tab for a moment
+    assert len(theirs.tabs()) == n + 1
+    theirs.do("chrome.tabs.group=async x=>{throw new Error('no')}")
+    with pytest.raises(CDPError):
+        a.browser.open_tab(run)
+    assert len(theirs.tabs()) == n + 1
+    theirs.do("chrome.tabs.group=real")

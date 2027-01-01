@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import hearing, opened
-from ..gate import DELETE, READ_OUTSIDE, WRITE_OUTSIDE, inside
+from ..gate import DELETE, OWN, READ_OUTSIDE, SECRETS, WRITE_OUTSIDE, inside, secret_place
 from ..models import Image
 from . import document
 from .base import SKIP, Out, Tool, ToolError, b, clip, i, rel, s
@@ -41,16 +41,24 @@ def place(run: "Run", path: str) -> tuple[Path, str]:
     return (p, "") if "open-files" in run.without else opened.split(p)
 
 
+def guarded(run: "Run", p: Path) -> set[str]:
+    """What no setting opens: Aura's own settings and records, and places where keys are kept."""
+    home = run.cfg.home.resolve()
+    return ({OWN} if p == home or home in p.parents else set()) | ({SECRETS} if secret_place(str(p)) else set())
+
+
 def _read_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
     p = place(run, a.get("path", "."))[0]
-    return f"Read {resolve(run, a.get('path', '.'))}", set() if inside(p, [*run.may_read(), *run.given]) else {READ_OUTSIDE}, ""
+    return f"Read {resolve(run, a.get('path', '.'))}", set() if inside(p, [*run.may_read(), *run.given]) else {READ_OUTSIDE} | guarded(run, p), ""
 
 
 def _write_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
     p = resolve(run, a["path"])
     risks = set() if inside(p, run.may_write()) else {WRITE_OUTSIDE}
     if run.cfg.home.resolve() in p.parents:
-        risks |= {WRITE_OUTSIDE, "settings"}      # Aura's own settings, lessons and records
+        risks |= {WRITE_OUTSIDE, OWN}             # Aura's own settings, lessons and records
+    elif risks:
+        risks |= guarded(run, p)
     text = a.get("text", a.get("new", ""))
     return f"Write {p}", risks, clip(str(text), 1500)
 
@@ -224,7 +232,7 @@ def move_file(run: "Run", path: str, to: str) -> str:
 
 def _move_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
     x, y = resolve(run, a["path"]), resolve(run, a["to"])
-    return f"Move {x} to {y}", set() if inside(x, run.may_write()) and inside(y, run.may_write()) else {WRITE_OUTSIDE}, ""
+    return f"Move {x} to {y}", set() if inside(x, run.may_write()) and inside(y, run.may_write()) else {WRITE_OUTSIDE} | guarded(run, x) | guarded(run, y), ""
 
 
 def delete_file(run: "Run", path: str) -> str:

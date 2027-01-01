@@ -5,10 +5,10 @@ on:
 permissions:
   contents: read
 jobs:
-  behind:
+  late:
     strategy:
       fail-fast: false
-      matrix: { include: [{ os: macos-latest, cover: mac, chrome: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" }, { os: windows-latest, cover: win, chrome: "C:/Program Files/Google/Chrome/Application/chrome.exe" }] }
+      matrix: { include: [{ os: macos-latest, chrome: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" }, { os: windows-latest, chrome: "C:/Program Files/Google/Chrome/Application/chrome.exe" }] }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -16,7 +16,18 @@ jobs:
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@v6
       - shell: bash
-        env: { COVER: "${{ matrix.cover }}", PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8", CHROME_PATH: "${{ matrix.chrome }}" }
+        env: { PYTHONUTF8: "1", AURA_TEST_CHROME: "${{ matrix.chrome }}" }
         run: |
           uv sync --frozen -q
-          uv run --frozen python -u behind.py
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do uv run --frozen pytest -q --tb=short tests/test_browser.py -k too_late 2>&1 | grep -E "passed|failed|^E " ; done
+  bubble:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@v6
+      - shell: bash
+        run: |
+          uv sync --frozen -q
+          for i in 1 2; do AURA_TRY_BUBBLE=1 uv run --frozen pytest -q -s --tb=short tests/test_bubble_real.py -k the_bubble 2>&1 | grep -v "^PICTURE" | cut -c1-300 ; done

@@ -5,6 +5,7 @@
 ```toml
 workspace = "~/Aura"            # the folder it may work in freely
 folders = ["~/Documents/work"]  # other folders it may read and change
+permission = "ask"              # how much it asks: "ask", "auto" (Autopilot) or "always"; what can't be undone asks in each of them
 check = true                    # a second look at finished work, with fresh eyes
 learn = true                    # turn mistakes into lessons
 remember = true                 # find earlier jobs and opened documents again by their words
@@ -24,6 +25,7 @@ main = "claude"
 helper = "local"                # sub-agents
 checker = "claude"              # the second look
 learner = "claude"              # turns a job into lessons
+# reviewer = "quick"            # looks at single steps in Autopilot; a small, quick one is best
 
 [models.claude]
 kind = "claude"

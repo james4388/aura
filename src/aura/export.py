@@ -144,6 +144,10 @@ def clean(r: dict[str, Any], helpers: dict[str, str] | None = None) -> dict[str,
         out["calls"] = [c if "__" not in c else "another program" for c in r.get("calls") or []]
     elif k in ("helper", "helper_done") and helpers is not None:
         out["helper"] = helpers.setdefault(str(r.get("name")), f"helper {len(helpers) + 1}")
+    elif k == "review":                              # Autopilot looked at a step
+        out["said"] = str(r.get("answer"))
+        if "__" in str(r.get("tool")):
+            out["tool"] = "a tool of another program"
     elif k == "check":
         out["problems"] = len(r.get("problems") or [])
     return {a: b for a, b in out.items() if b not in ([], {}, "")}

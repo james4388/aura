@@ -323,13 +323,25 @@ class Browser:
             mine = next((p for p in reversed(self.pages.get(run.id, [])) if not p.gone), None)
             if self.own and not self.linked and mine is not None and not quiet:
                 mine.cmd("Page.bringToFront")        # a new tab opens in the window used last: that has to be Aura's, not theirs
-            t = self.cdp.call("Target.createTarget", {"url": "about:blank", "background": quiet, **({"newWindow": True} if self.own and not self.linked and (mine is None or quiet) else {})})["targetId"]
-            page = Page(self, t, run)
+            t = self.cdp.call("Target.createTarget", {"url": "about:blank", "background": quiet, **({"newWindow": True} if self.own and not self.linked and (mine is None or quiet) else {})}, late=self._close_late)["targetId"]
+            try:
+                page = Page(self, t, run)
+            except Exception:                        # a tab Aura can't work in must not stay behind: the next try opens another
+                self._close_late({"targetId": t})
+                run.trace.add("note", text="closed a tab it couldn't take hold of")
+                raise
             if run.id not in self.pages:
                 run.trace.add("browser", browser=self.version, own_window=not self.own, group=self.linked, waited=round(self.waited, 1), off=sorted(page.off))
             self.pages.setdefault(run.id, []).append(page)
             run.trace.add("note", text=f"opened a tab: {why}")      # how many there are, and why, is the first thing to know when there are too many
             return page
+
+    def _close_late(self, got: dict[str, Any]) -> None:
+        """A tab that came after Aura had stopped waiting for it, or that it can't take hold of."""
+        try:
+            self.cdp.call("Target.closeTarget", {"targetId": got.get("targetId", "")}, timeout=5)
+        except CDPError:
+            pass
 
     def tabs(self, run: "Run") -> list["Page"]:
         with self._lock:

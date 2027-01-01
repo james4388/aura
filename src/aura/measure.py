@@ -124,7 +124,7 @@ def facts(run: "Run") -> dict[str, Any]:
         "bad_calls": sum(bool(f) for f in faults), "unreadable_calls": faults.count("unreadable"), "unknown_tools": faults.count("unknown tool"), "wrong_arguments": faults.count("wrong arguments"),
         "peak_context": max((int((c.get("usage") or {}).get("input") or 0) for c in good), default=0), "fresh_starts": sum(r["kind"] == "fresh_start" for r in rows),
         "pictures": sum(r.get("pictures") or 0 for r in tools), "helpers": len(family(run)) - 1,
-        "asked": run.gate.asked, "risky": sum(bool(r.get("risks")) for r in tools), "blocked": sum(bool(r.get("denied")) for r in tools),
+        "asked": run.gate.asked, "reviews": run.gate.reviews, "review_seconds": round(run.gate.review_seconds, 2), "asking": run.gate.mode(), "risky": sum(bool(r.get("risks")) for r in tools), "blocked": sum(bool(r.get("denied")) for r in tools),
         "lessons": len(run.lessons_shown), "skills": len(run.used_skills), "script": run.used_script, "off": sorted(run.cfg.off), "without": sorted(run.without),
     }
 
