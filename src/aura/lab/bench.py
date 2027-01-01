@@ -74,6 +74,9 @@ class Notes:
 def tools(lab: "Lab", jobs: list[Job], tries: int, trial: str = "") -> dict[str, list["Result"]]:
     """Stage 1. Every job, several times, with no model."""
     trial, got, done = trial or f"tools@{int(time.time())}", {}, lab.restore(trial)
+    if lab.show:
+        old = [r for (_, _, side), r in done.items() if side == "tools"]
+        lab.show.stage("The tools alone, no model", len(jobs) * tries, len(old), sum(r.ok for r in old), alone=True)
     for j in jobs:
         rs = []
         for s in seeds(tries):
@@ -139,6 +142,8 @@ def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "", side: str 
     todo = [(j, s) for j, s in todo if (j.name, s, side) not in done]
     if had:
         lab.say(f"  ({had} of {of} were done before, {sum(r.ok for r in out)} of them right.)")
+    if lab.show:
+        lab.show.stage(lab.model_name, of, had, sum(r.ok for r in out))
     todo.sort(key=lambda x: x[0].kind != "desktop")          # these need the mouse, so they go first and the person gets it back
     hands = sum(j.kind == "desktop" for j, _ in todo)
     lost = 0
@@ -172,7 +177,7 @@ def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "", side: str 
     return out
 
 
-KEEP = ("steps", "tools_steps", "model_calls", "input", "output", "cached", "written", "cost", "model_seconds", "tool_seconds", "waited_seconds", "tool_errors", "tool_retries", "bad_calls", "peak_context",
+KEEP = ("watched", "steps", "tools_steps", "model_calls", "input", "output", "cached", "written", "cost", "model_seconds", "tool_seconds", "waited_seconds", "tool_errors", "tool_retries", "bad_calls", "peak_context",
         "pictures", "fresh_starts", "asked", "risky", "blocked", "stopped", "false_done", "gave_up", "model_retries", "rev", "first_ok", "looks", "off", "without")
 
 
@@ -187,7 +192,7 @@ def second_look(runs: list[dict[str, Any]]) -> dict[str, int]:
 def report(lab: "Lab", mod: Any, stage1: dict[str, list["Result"]], stage2: list["Result"], planned: int) -> dict[str, Any]:
     n, ok = len(stage2), sum(r.ok for r in stage2)
     return {"what": "Aura's lab jobs: the tools alone, then a model", "when": time.strftime("%Y-%m-%d"), **code(), **machine(), "model": describe(mod),
-            "tools": {j: [sum(r.ok for r in rs), len(rs)] for j, rs in stage1.items()}, "tool_faults": {j: r.evidence for j, rs in stage1.items() for r in rs if not r.ok},
+            **({"watched": True} if lab.show else {}), "tools": {j: [sum(r.ok for r in rs), len(rs)] for j, rs in stage1.items()}, "tool_faults": {j: r.evidence for j, rs in stage1.items() for r in rs if not r.ok},
             "right": ok, "of": n, "planned": planned, "range": [round(x, 3) for x in interval(ok, n)], "cost": round(lab.spent, 4),
             "faults": dict(Counter(r.blame for r in stage2 if not r.ok)),
             "runs": [{"job": r.job, "seed": r.seed, "ok": r.ok, "wrong": (r.broke or r.detail)[:300], "fault": r.blame, "evidence": r.evidence, "place": r.place, "seconds": round(r.seconds, 1),

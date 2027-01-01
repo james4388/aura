@@ -20,6 +20,7 @@ class CDPError(RuntimeError):
 class CDP:
     def __init__(self, url: str, wait: float = 15) -> None:
         self._ws = connect(url, max_size=None, open_timeout=wait, proxy=None, compression=None).__enter__()
+        self.url = url
         self._ids = itertools.count(1)
         self._wait: dict[int, "queue.Queue[dict[str, Any]]"] = {}
         self._on: list[Callable[[str, dict[str, Any], str], None]] = []

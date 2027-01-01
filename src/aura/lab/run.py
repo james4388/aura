@@ -33,6 +33,7 @@ from .stats import DROP, Tally, interval
 
 if TYPE_CHECKING:
     from ..agent import Aura
+    from .show import Seat, Show
 
 MAX_PAIRS = 40       # then it stops, unless the lesson looks promising: then it goes on to
 MORE_PAIRS = 80      # (the evidence value allows this: it may be read, and the trial stretched, at any time)
@@ -144,6 +145,7 @@ class Lab:
         self.longest = 0.0                                   # the longest this model took for one answer
         self.stopping = False
         self.cut = False                                     # whether something was left undone that could be done later
+        self.show: "Show | None" = None                      # the page on which the person watches, if they want to
         self.until = 0.0                                     # when to start nothing new, on time.monotonic(). 0: whenever it's done
         self.left = 0.0                                      # about how many seconds are left, once some runs show how long they take
 
@@ -231,9 +233,21 @@ class Lab:
                 good.append(j)
         return good
 
-    def once(self, job: Job, seed: int, know: Knowledge, *, learn: bool = False, keep: Callable[["Aura", str], None] | None = None, tools_only: bool = False,
-             off: frozenset[str] = frozenset(), on: frozenset[str] = frozenset(), note: str = "") -> Result:
+    def once(self, job: Job, seed: int, know: Knowledge, *, tools_only: bool = False, note: str = "", **kw: Any) -> Result:
         """Build the job's world, let the model work in it, and check what is there afterwards."""
+        seat = self.show.begin(job, note, tools_only) if self.show else None
+        r = None
+        try:
+            r = self._once(job, seed, know, tools_only=tools_only, note=note, seat=seat, **kw)
+            if seat:
+                r.data["watched"] = True
+            return r
+        finally:
+            if seat:
+                seat.end(r)
+
+    def _once(self, job: Job, seed: int, know: Knowledge, *, learn: bool = False, keep: Callable[["Aura", str], None] | None = None, tools_only: bool = False,
+              off: frozenset[str] = frozenset(), on: frozenset[str] = frozenset(), note: str = "", seat: "Seat | None" = None) -> Result:
         from ..agent import Aura
         from .standin import ToolsOnly
         top = Path(tempfile.mkdtemp(prefix="aura-lab-"))
@@ -291,12 +305,19 @@ class Lab:
                 return v
 
             mini.check = second_look          # type: ignore[method-assign]
+            ears: list[Callable[[str, dict[str, Any]], None]] = [seat.hear] if seat else []
+
+            def heard(rid: str, row: dict[str, Any]) -> None:
+                for ear in ears:
+                    ear(rid, row)
+
+            mini.listener = heard
             if task.say:
                 def hear(rid: str, row: dict[str, Any]) -> None:
                     for n, words in task.say:
                         if row["kind"] == "think" and row["step"] == n and mini and rid in mini.runs and not mini.runs[rid].parent:
                             mini.runs[rid].say(words)
-                mini.listener = hear
+                ears.append(hear)
             run = mini.new_run(task.goal, knowledge=know)
             if job.split == "outside":               # the page keeps the score itself, and its own code could be told to give a good one
                 run.tools.pop("browser_script", None)
@@ -304,7 +325,9 @@ class Lab:
                 def enough(rid: str, row: dict[str, Any]) -> None:
                     if row["kind"] == "tool" and rid == run.id and task.over and task.over():
                         run.stop()
-                mini.listener = enough
+                ears.append(enough)
+            if seat:
+                seat.take(mini, run)
             self.now[id(run)] = (note or job.name + (" with the tools alone" if tools_only else ""), run, time.monotonic())
             if self.stopping:
                 run.stop()
@@ -466,6 +489,8 @@ class Lab:
         again = bool(past)
         change, took = item.startswith("change:"), []
         trial, seed, broke, idle, lost = trial or f"{item}@{int(time.time() * 1000)}", random.randrange(10 ** 6) if seed is None else seed, "", 0, 0
+        if self.show:
+            self.show.stage(f"With and without {item.split(':', 1)[1] if change else 'it'}, in turn", 2 * max_pairs, most=True)
         while lost < 3 and t.n + idle < (limit := longer(max_pairs, t)) and not t.verdict() and not hurt() and not broke and not self.stopping and (past or not self._broke_limit() and self.time_for(sum(took) / len(took) if took else 0)):
             if again and not past:
                 again = False

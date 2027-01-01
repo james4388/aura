@@ -14,6 +14,9 @@
 # See in 40 minutes whether a model does as well when it thinks less, with:
 #   --repeats 0 --prove think-less --minutes 40
 #
+# Watch the jobs while they are done, on a page in your browser, with:
+#   --watch
+#
 # Aura and its Python go in this folder (.venv). Its settings and results go in ~/.aura, so that models can be
 # compared later. Ctrl+C stops it: what is done is kept, and the same command goes on from there.
 # The jobs work the mouse now and then, so leave the Mac alone until it says that the mouse is yours again. The Mac stays awake until it's done.

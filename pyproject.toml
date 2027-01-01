@@ -46,6 +46,7 @@ where = ["src"]
 "aura.app" = ["*.html", "*.png"]
 "aura.bubble" = ["*.html", "*.txt"]
 "aura.desktop" = ["data/*.json"]
+"aura.lab" = ["*.html"]
 "aura.lab.practice_app" = ["*.ps1"]
 
 [tool.pytest.ini_options]
