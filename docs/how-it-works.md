@@ -19,7 +19,7 @@ What you said is never left to a summary. The job in your words, what you added 
 - **Always ask:** each such step waits for you. This is how Aura starts.
 - **Allow all in this job:** they go ahead until this job is done.
 - **Autopilot:** a quick model looks at each one and lets the clear ones pass. It sees what you asked for and what the step lands on, never the whole job, and what comes from pages and files is marked as such. A no, a doubt or an answer that takes over 8 seconds goes to you. A step like one it let through isn't looked at twice in a job.
-- **Always allow:** they go ahead in every job.
+- **Always allow:** they go ahead in every job. A page or a file that tries to talk the model into reading something private then meets no question from Aura, so keep it for jobs you'd trust without watching.
 
 What costs money, goes out to someone, is handed in, deletes, signs in, installs or can't be undone asks in all four, and Autopilot has no say in it. So does everything Aura can't tell: a click on a spot with no name, a command that may write over a file. Only you can change the choice: no tool of Aura's can, and its own settings are closed to it. `aura autopilot-test` shows how good and how quick your model is at this, on made-up steps, before you rely on it.
 
