@@ -217,11 +217,11 @@ def _build(cfg: "Config", d: Docker, t: dict[str, Any]) -> Callable[[World, str]
     return build
 
 
-def score(cfg: "Config", c: Computer, t: dict[str, Any], folder: Path) -> str:
+def score(cfg: "Config", c: Computer, t: dict[str, Any], folder: Path, before: bool = True) -> str:
     """OSWorld's own steps before it looks, and its own code on what is there then. "" when all of it is right."""
     e = json.loads(json.dumps(t["evaluator"]))
     try:
-        c.prepare(cfg, e.get("postconfig") or [], after=True)
+        c.prepare(cfg, (e.get("postconfig") or []) if before else [], after=True)
         for side in ("result", "expected"):
             for r in osworld._all(e.get(side) or []):
                 if r and r.get("type") == "vm_file":
@@ -235,14 +235,17 @@ def score(cfg: "Config", c: Computer, t: dict[str, Any], folder: Path) -> str:
     except (ToolError, KeyError) as x:
         raise RuntimeError(f"it couldn't be scored: {x}") from None
     got, said = osworld.compare(cfg, {"evaluator": e}, folder)
-    return "" if got >= 1 else f"OSWorld's code gives it {got:g} of 1" + (f": {said}" if said else "")
+    return "" if got >= osworld.RIGHT else f"OSWorld's code gives it {got:g} of 1" + (f": {said}" if said else "")
 
 
 NO = "it couldn't be set up or scored: "
 
 
 def sound(cfg: "Config", say: Callable[[str], None], only: Callable[[str], bool] = lambda n: True) -> dict[str, tuple[str, str]]:
-    """Each task without a model: what OSWorld's code says with nothing done, which must be something, and with OSWorld's own answer there from the start, which must be nothing."""
+    """Each task without a model: what OSWorld's code says with nothing done, which must be something, and with OSWorld's own answer there from the start, which must be nothing.
+
+    LibreOffice moves some things by a hair each time it opens and saves a file, so an answer that it saved once more can stop being right. Then it is scored as it came.
+    """
     d, out = docker(), {}
     d.tidy()
     for name, t in _tasks(cfg):
@@ -252,19 +255,21 @@ def sound(cfg: "Config", say: Callable[[str], None], only: Callable[[str], bool]
         both = [(r, x) for r, x in zip(osworld._all(e.get("result") or []), osworld._all(e.get("expected") or [])) if x and x.get("type") in osworld.GOLD and r.get("type") == "vm_file"]
         both = both[:1] if e.get("conj") == "or" else both
         answer = {p: u for r, x in both for p, u in zip(osworld._all(r["path"]), osworld._all(x["path"])) if Path(p).suffix == Path(u).suffix}
-        for a in (None, answer)[: 2 if answer else 1]:
+        for a, before in ((None, True), (answer, True), (answer, False))[: 3 if answer else 1]:
+            if not before and not got[1]:
+                break
             try:
                 c = Computer(d)
                 try:
                     c.prepare(cfg, t.get("config") or [], answer=a)
                     with tempfile.TemporaryDirectory(prefix="aura-desktop-") as f:
-                        got.append(score(cfg, c, t, Path(f)))
+                        got.append(score(cfg, c, t, Path(f), before))
                 finally:
                     c.close()
             except (RuntimeError, ToolError) as x:
                 got.append(f"{NO}{' '.join(str(x).split())[-300:]}")
-        out[name] = (got[0], got[1] if answer else "")
-        bad = got[0].startswith(NO) or not got[0] or answer and got[1]
-        say(f"  {name:<20} " + ("works" if not bad else "DOES NOT WORK: " + ("right with nothing done" if not got[0] else " ".join((got[0] if got[0].startswith(NO) else got[-1]).split())[:300]))
+        out[name] = (got[0], got[-1] if answer else "")
+        bad = got[0].startswith(NO) or not got[0] or answer and got[-1]
+        say(f"  {name:<20} " + ("works" + (", but not once LibreOffice saves their answer again" if answer and got[1] else "") if not bad else "DOES NOT WORK: " + ("right with nothing done" if not got[0] else " ".join((got[0] if got[0].startswith(NO) else got[-1]).split())[:300]))
             + ("" if answer else ", no answer of theirs to try") + f", {time.monotonic() - t0:.0f} s")
     return out
