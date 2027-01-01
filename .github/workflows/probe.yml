@@ -12,7 +12,8 @@ jobs:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - run: |
-          python3 probe_fake.py & 
+          curl -LsSf https://astral.sh/uv/install.sh | sh > /dev/null 2>&1; ls ~/.local/bin
+          python3 probe_fake.py &
           env -i HOME="$HOME" TMPDIR="$TMPDIR" PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash scripts/try-model-mac.sh --at 127.0.0.1:8777 m:1 --outside osworld --minutes 6 --watch --yes < /dev/null > said.txt 2>&1 || echo "ENDED $?"
           cut -c1-220 said.txt | tail -60
           unzip -l aura-bench-*.zip | tail -3
