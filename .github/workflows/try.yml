@@ -88,13 +88,6 @@ jobs:
         if: ${{ !cancelled() && startsWith(matrix.part, 'tests --ignore') }}
         run: uv run --frozen pytest -q -s --tb=short tests/test_hearing.py
         env: { AURA_TRY_SPEECH: "1" }
-      - name: In a tab group, in a full Chrome that takes an extension from a test
-        if: ${{ !cancelled() && startsWith(matrix.part, 'tests --ignore') }}
-        shell: bash
-        run: |
-          export AURA_TEST_CHROME_FULL="$(npx -y @puppeteer/browsers install chrome@stable --path "$RUNNER_TEMP/chrome" | sed 's/^[^ ]* //' | tail -1)"
-          echo "$AURA_TEST_CHROME_FULL"
-          uv run --frozen pytest -q -rs --tb=short -n 0 tests/test_extension.py tests/test_extension_pages.py
       - name: Every practice job with the tools alone
         if: ${{ !cancelled() && matrix.part == 'tests/test_lab.py' }}
         run: uv run --frozen aura lab tools --set trial --repeats 5

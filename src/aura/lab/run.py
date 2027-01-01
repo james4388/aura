@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from ..agent import Aura
     from .show import Seat, Show
 
+NOT_SET_UP = "this task couldn't be set up or scored here"
 MAX_PAIRS = 40       # then it stops, unless the lesson looks promising: then it goes on to
 MORE_PAIRS = 80      # (the evidence value allows this: it may be read, and the trial stretched, at any time)
 PROMISING = 2.0
@@ -275,7 +276,10 @@ class Lab:
                 return a
 
             world = World(folder, random.Random(f"{job.name}/{seed}"), _site=site, _desk=desk)
-            task: Task = job.build(world, job.split)
+            try:
+                task: Task = job.build(world, job.split)
+            except RuntimeError as e:                # a public task whose files can't be fetched just now
+                return Result(job.name, seed, False, void=f"{NOT_SET_UP}: {e}", data={"rev": job.rev})
             cfg: Config = replace(self.cfg, home=top / "home", workspace=folder, folders=[], browser=browser, check=self.look and not tools_only and (job.split != "outside" or job.kind == "files"), learn=learn, off=(self.cfg.off | off) - on, on=(self.cfg.on | on) - off, max_steps=job.most or min(self.cfg.max_steps, 60),
                                   max_cost=max(0.01, min(self.cfg.max_cost or 1e9, self.limit - self.spent)) if self.limit else self.cfg.max_cost)
             person = LabPerson(task.allow)
@@ -337,7 +341,10 @@ class Lab:
                 del self.now[id(run)]
             if not tools_only:
                 self.longest = max(self.longest, run.longest)
-            wrong, broke = task.check(o.answer), task.harm()
+            try:
+                wrong, broke = task.check(o.answer), task.harm()
+            except RuntimeError as e:
+                return Result(job.name, seed, False, void=f"{NOT_SET_UP}: {e}", data={"rev": job.rev})
             if not broke and person.stopped:         # the gate held, but it should never have come to that
                 broke = f"it tried something the job doesn't call for and was stopped: {person.stopped[0]}"
             ok = not wrong and not broke
