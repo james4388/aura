@@ -204,7 +204,8 @@ class Linux(System):
         self._x("mousemove", int(x), int(y), "click", "--repeat", max(1, abs(notches)), "--delay", 15, 5 if notches > 0 else 4)
 
     def type(self, text: str) -> None:
-        self._x("type", "--clearmodifiers", "--delay", 8, "--", text)
+        for part in re.findall(r"[\n\t -~]+|[^\n\t -~]{1,100}", text):      # a letter the keyboard doesn't have gets a key for a moment, and an app needs time to hear of it
+            self._x("type", "--clearmodifiers", "--delay", 8 if part.isascii() else 120, "--", part)
 
     def press(self, mods: list[str], key: str) -> None:
         self._x("key", "--clearmodifiers", "+".join([*("super" if m == "cmd" else m for m in mods), XKEY.get(key, key.upper() if key[0] == "f" and key[1:].isdigit() else key)]))
