@@ -25,6 +25,8 @@ def _page(run: "Run", anew: bool = False) -> "Page":
     p = run.aura.browser.page(run)
     if anew:
         return run.aura.browser.open_tab(run) if p.left else p
+    if p.cut:
+        p.rejoin()
     if p.crashed or p.back or p.left:
         p.revive()
     return p
@@ -56,13 +58,26 @@ def _open_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
     return f"Open {a['url']}, a page inside your own network" if risks else f"Open {a['url']}", risks, ""
 
 
+def same_page(a: str, b: str) -> bool:
+    return bool(a) and a.rstrip("/") == b.rstrip("/")
+
+
 def browser_open(run: "Run", url: str, new_tab: bool = False) -> str:
     site = urlsplit(_address(url)).netloc
     if (n := run.aura.browser.crashes.get((run.root.id, site), 0)) >= CRASHES:
         raise ToolError(too_many(run, site, n))
-    page = run.aura.browser.open_tab(run) if new_tab else _page(run, anew=True)
-    page.goto(_address(url))
-    return page.look()
+    br, url = run.aura.browser, _address(url)
+    here = br.page(run) if br.tabs(run) else None
+    if here is not None and here.url.split("#")[0] != url.split("#")[0] and (n := next((n for n, p in enumerate(sorted(br.tabs(run), key=lambda p: p.born), 1) if same_page(p.url, url) and not (p.cut or p.crashed or p.left)), 0)):
+        return f"This page was open already, in tab {n}, so I went there. It wasn't loaded again; to do that, open it once more.\n{br.use(run, n).look()}"
+    if new_tab:
+        page = br.open_tab(run)
+        page.asked = True
+    else:
+        page = _page(run, anew=True)
+    page.goto(url)
+    many = len(br.tabs(run))
+    return (f"(You have {many} tabs open. Close the ones you don't need any more with browser_tabs.)\n" if many > 3 else "") + page.look()
 
 
 def browser_look(run: "Run") -> str:

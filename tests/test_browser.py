@@ -475,3 +475,24 @@ def test_a_control_the_page_drew_again_is_still_that_control(web, site):
     assert t[2].ok and "pressed" in t[2].text
     t = go(web(), call("browser_open", url=site + "/redraw"), call("browser_script", code="return again()"), lambda t: call("browser_click", ref=ref(t[0].text, '"Other 0"')))
     assert not t[2].ok and "isn't on this page" in t[2].text
+
+
+def test_tabs_that_crash_together_count_once_and_scripts_still_run(web, site):
+    a = web()
+    t = go(a, call("browser_open", url=site + "/"), call("browser_script", code="window.open('/two'); 1"), call("browser_look"), _then(a, _crash, call("browser_look")), call("browser_script", code="document.title"),
+           call("browser_script", code="const x = 2;\nreturn x + 1"), call("browser_script", code="JSON.parse('{')"), call("browser_script", code="retrun 1"), call("browser_tabs"))
+    assert "/two" in t[2].text and "loaded again" in t[3].text, [x.text for x in t]
+    rows = [r for r in _rows(a) if r["kind"] == "crash"]
+    assert len(rows) == 2 and {r["count"] for r in rows} == {1} and not any(r["off"] for r in rows)
+    here = site.split("//")[1]
+    assert a.browser.rough == {here: 1}
+    a.browser.rough[here] = 2                        # and where it crashed again on another day, with more left off
+    u = go(a, call("browser_open", url=site + "/two"), call("browser_script", code="1+1"), call("browser_script", code="const x = 2;\nreturn x + 1"))
+    assert all(x.ok for x in u) and "2" in u[1].text and "3" in u[2].text, [x.text for x in u]
+    assert t[4].ok and t[5].ok and "3" in t[5].text and not t[6].ok and "SyntaxError" in t[6].text and not t[7].ok and "SyntaxError" in t[7].text
+
+
+def test_a_page_that_is_open_is_gone_to_and_not_opened_twice(web, site):
+    a = web()
+    t = go(a, call("browser_open", url=site + "/"), call("browser_open", url=site + "/two", new_tab=True), call("browser_open", url=site + "/"), call("browser_open", url=site + "/two", new_tab=True), call("browser_tabs"))
+    assert "open already, in tab 1" in t[2].text and "Tea shop" in t[2].text and "open already, in tab 2" in t[3].text and len(t[4].text.splitlines()) == 2

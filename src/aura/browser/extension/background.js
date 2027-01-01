@@ -6,8 +6,8 @@
 const HOST = 'app.aura.chrome', NAME = 'Aura', COLOR = 'cyan';
 // What Aura may ask of a page. Nothing here reads cookies, saved passwords, other tabs or the browser's own settings.
 const MAY = new Set(['Page.enable', 'Page.navigate', 'Page.reload', 'Page.getFrameTree', 'Page.getLayoutMetrics', 'Page.captureScreenshot', 'Page.createIsolatedWorld', 'Page.getNavigationHistory',
-  'Page.navigateToHistoryEntry', 'Page.handleJavaScriptDialog', 'Page.bringToFront', 'Page.stopLoading', 'Inspector.enable', 'Runtime.enable', 'Runtime.disable', 'Runtime.evaluate', 'Runtime.compileScript',
-  'Runtime.callFunctionOn', 'Runtime.releaseObject', 'Network.enable', 'Network.disable', 'DOM.enable', 'DOM.getDocument', 'DOM.resolveNode', 'DOM.describeNode', 'DOM.setFileInputFiles', 'DOM.scrollIntoViewIfNeeded',
+  'Page.navigateToHistoryEntry', 'Page.handleJavaScriptDialog', 'Page.bringToFront', 'Page.stopLoading', 'Inspector.enable', 'Runtime.enable', 'Runtime.disable', 'Runtime.evaluate', 
+  'Runtime.callFunctionOn', 'Runtime.releaseObject', 'Runtime.releaseObjectGroup', 'Network.enable', 'Network.disable', 'DOM.enable', 'DOM.getDocument', 'DOM.resolveNode', 'DOM.describeNode', 'DOM.setFileInputFiles', 'DOM.scrollIntoViewIfNeeded',
   'DOM.getBoxModel', 'DOM.requestNode', 'DOMDebugger.getEventListeners', 'Emulation.setFocusEmulationEnabled', 'Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Input.insertText', 'Input.dispatchDragEvent',
   'Input.setInterceptDrags']);
 
@@ -15,7 +15,7 @@ let port = null;            // to Aura's helper program, which Chrome starts
 let group = null;           // the group's number, for as long as it exists
 let line = Promise.resolve();      // one thing at a time, where tabs come and go
 const turn = f => line = line.then(f, f);
-const mine = new Map();     // tab number -> {target, on, opener}
+const mine = new Map();     // tab number -> {target, on, opener}; on: whether Aura holds it now
 
 const say = m => { try { port?.postMessage(m); } catch { /* it went away; onDisconnect says so */ } };
 const remember = g => { group = g; return chrome.storage.session.set({group: g}); };
@@ -51,7 +51,12 @@ async function targetOf(tab) {
 }
 
 const tabOf = target => { for (const [tab, x] of mine) if (x.target === target) return tab; throw new Error('that tab isn’t in the Aura group'); };
-const session = s => { const tab = Number(s.slice(1)); if (!mine.get(tab)?.on) throw new Error('that tab isn’t in the Aura group any more'); return tab; };
+const session = s => {
+  const tab = Number(s.slice(1)), x = mine.get(tab);
+  if (!x?.on) throw new Error(x ? 'Chrome let go of that tab' : 'that tab isn’t in the Aura group any more');
+  return tab;
+};
+const web = url => { if (!/^(https?:|about:blank$)/i.test(url || '')) throw new Error('Aura only opens web pages here'); return url; };
 const info = (tab, x) => ({targetId: x.target, type: 'page', title: '', url: '', attached: x.on, given: !!x.given, ...(x.opener ? {openerId: x.opener} : {})});
 
 async function lose(tab, why) {
@@ -98,6 +103,9 @@ const BROWSER = {
     if (!x.on) { await chrome.debugger.attach({tabId: tab}, '1.3'); x.on = true; }
     return {sessionId: 't' + tab};
   },
+  // For a tab Chrome keeps Aura's hands off for now: another page in that same tab, and the tab to the front.
+  'Aura.open': async p => { const tab = tabOf(p.targetId), url = web(p.url); if (!await inside(tab)) throw new Error('that tab isn’t in the Aura group'); await chrome.tabs.update(tab, {url}); return {}; },
+  'Aura.front': async p => { const tab = tabOf(p.targetId); if (!await inside(tab)) throw new Error('that tab isn’t in the Aura group'); await chrome.tabs.update(tab, {active: true}); return {}; },
   'Target.detachFromTarget': async p => {
     const tab = session(p.sessionId);
     mine.get(tab).on = false;
@@ -116,7 +124,7 @@ async function obey(m) {
   }
   const tab = session(m.sessionId);
   if (!MAY.has(m.method)) throw new Error(m.method + ' isn’t something Aura may do here');
-  if (m.method === 'Page.navigate' && !/^(https?:|about:blank$)/i.test(m.params?.url || '')) throw new Error('Aura only opens web pages here');
+  if (m.method === 'Page.navigate') web(m.params?.url);
   if (!await inside(tab)) { await lose(tab, 'it left the group'); throw new Error('that tab isn’t in the Aura group any more'); }
   if (m.method.startsWith('Input.')) worked = tab;
   return await chrome.debugger.sendCommand({tabId: tab}, m.method, m.params || {}) || {};
@@ -128,14 +136,16 @@ chrome.debugger.onEvent.addListener((src, method, params) => {
   if (method === 'Inspector.targetCrashed') say({method: 'Target.targetCrashed', params: {targetId: x.target, status: 'crashed', errorCode: 0}});
   say({method, params, sessionId: 't' + src.tabId});
 });
-// The person pressed Cancel in Chrome's bar, or Chrome itself let go.
+// The person pressed Cancel in Chrome's bar: that is their word, and the tab is theirs again. Or Chrome itself let go, as it does
+// when another extension, a password manager for one, puts something of its own on the page. Then the tab is still Aura's, and Aura may ask for it again.
 chrome.debugger.onDetach.addListener((src, why) => {
   const x = mine.get(src.tabId);
   if (!x?.on) return;
   x.on = false;
+  if (why !== 'canceled_by_user') return say({method: 'Aura.lost', params: {targetId: x.target, why}});
   mine.delete(src.tabId);
   say({method: 'Target.targetDestroyed', params: {targetId: x.target, why}});
-  if (why === 'canceled_by_user') chrome.tabs.ungroup(src.tabId).catch(() => {});
+  chrome.tabs.ungroup(src.tabId).catch(() => {});
 });
 
 const look = (id, opener) => turn(async () => { await ready; if (await inside(id)) await joined(id, opener); else await lose(id, 'it left the group'); });
@@ -157,10 +167,12 @@ function letGo() {
   for (const [tab, x] of mine) if (x.on) { x.on = false; chrome.debugger.detach({tabId: tab}).catch(() => {}); }
 }
 
+let tries = 0;
 function connect() {
   if (port) return;
   const p = port = chrome.runtime.connectNative(HOST);
   p.onMessage.addListener(async m => {
+    tries = 0;
     if (m.method === 'Aura.gone') return letGo();                // Aura closed: nothing holds a tab any more
     if (m.method === 'Aura.renew') return chrome.runtime.reload();
     let a;
@@ -176,6 +188,7 @@ function connect() {
     if (p === port) port = null;
     letGo();
     chrome.action.setBadgeText({text: '!'});
+    if (tries++ < 5) setTimeout(connect, 1000 * tries);      // soon; after that, once a minute
   });
   chrome.action.setBadgeText({text: ''});
 }

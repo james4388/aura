@@ -8,7 +8,7 @@ import time
 
 import pytest
 from helpers import call
-from test_browser import _rows, go, ref, site  # noqa: F401
+from test_browser import PAGES, _rows, go, ref, site  # noqa: F401
 
 from aura.browser import link
 from aura.browser.cdp import CDP, CDPError
@@ -21,9 +21,10 @@ FULL = os.environ.get("AURA_TEST_CHROME_FULL", "")
 class Theirs:
     """Their Chrome, and what they do in it by hand."""
 
-    def __init__(self, d, home, url, *args):
+    def __init__(self, d, home, url, *args, beside=None):
         self.d, self.home = d, home
         ext = link.install(home, d)
+        ext = f"{ext},{beside}" if beside else ext
         self.p = subprocess.Popen([FULL, "--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", f"--user-data-dir={d}", "--no-first-run", f"--load-extension={ext}",
                                    "--disable-features=DisableLoadExtensionCommandLineSwitch", *args, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.until(lambda: _port_of(str(d)))
@@ -78,6 +79,32 @@ def theirs(tmp_path, site):  # noqa: F811
     t.p.wait()
 
 
+VAULT = """// like a password manager: a frame of its own on a page where someone signs in, and for a moment beside a box
+const put = () => { const f = document.createElement('iframe'); f.src = chrome.runtime.getURL('menu.html'); document.body.append(f); return f; };
+if (document.querySelector('.sign-in')) put();
+document.getElementById('brief')?.addEventListener('click', () => { const f = put(); setTimeout(() => f.remove(), 900); });
+"""
+
+
+@pytest.fixture
+def with_vault(tmp_path, site):  # noqa: F811
+    """Their Chrome with another extension in it too, which puts frames of its own into pages. Chrome lets no debugger near those."""
+    if not FULL:
+        pytest.skip("no Chrome here that takes an extension")
+    v = tmp_path / "vault"
+    v.mkdir()
+    (v / "manifest.json").write_text(json.dumps({"manifest_version": 3, "name": "Made-up vault", "version": "1", "content_scripts": [{"matches": ["<all_urls>"], "js": ["in.js"]}],
+                                                 "web_accessible_resources": [{"resources": ["menu.html"], "matches": ["<all_urls>"]}]}))
+    (v / "menu.html").write_text("<p>menu</p>")
+    (v / "in.js").write_text(VAULT)
+    PAGES["/sign-in"] = "<title>Sign in</title><h1>Sign in</h1><form class=sign-in><input aria-label=User><input type=password><button>Go</button></form>"
+    PAGES["/brief"] = "<title>Brief</title><h1>Brief</h1><button id=brief onclick=\"this.after('it was pressed')\">Press</button>"
+    t = Theirs(tmp_path / "their profile", tmp_path / "home0", site + "/two", beside=v)
+    yield t
+    t.p.kill()
+    t.p.wait()
+
+
 def linked(make, **kw):
     a = make(browser={"allow_local": True, "throwaway": True, "path": FULL}, **kw)
     a.cfg.own_chrome = True
@@ -116,6 +143,62 @@ def test_a_tab_is_given_and_taken_back(make, theirs, site):  # noqa: F811
     t = go(a, call("browser_open", url=site + "/"), give, call("browser_tabs"), lambda t: call("browser_tabs", go_to=next(int(x.split(".")[0]) for x in t[2].text.splitlines() if "/two" in x)), take)
     assert "gave you a tab" in t[1].text and "/two" in t[2].text and "/two" in t[3].text and "Tea shop" in t[4].text, [x.text for x in t]
     assert theirs.tabs()[mine][1:] == ("", False)
+
+
+def test_where_chrome_keeps_aura_out_it_stays_with_its_tab(make, with_vault, site, person):  # noqa: F811
+    """A page with something of another extension on it. Aura took the tab for closed there, and opened a new one each time."""
+    a, theirs = linked(make), with_vault
+
+    def signed_in(_):
+        """They did it themselves, and the page moved on."""
+        tab = next(n for n, (_, g, _) in theirs.tabs().items() if g)
+        theirs.do(f"await chrome.tabs.update({tab},{{url:'{site}/two'}})")
+        theirs.until(lambda: theirs.tabs()[tab][0].endswith("/two"))
+        return call("browser_look")
+    t = go(a, call("browser_open", url=site + "/"), call("browser_open", url=site + "/sign-in"), call("browser_look"), call("browser_tabs"), signed_in, call("browser_open", url=site + "/sign-in"),
+           call("browser_open", url=site + "/"), lambda t: call("browser_type", ref=ref(t[6].text, '"Name"'), text="Ann"))
+    for n in (1, 2, 5):
+        assert not t[n].ok and "still open" in t[n].text and "/sign-in" in t[n].text and "hand_over" in t[n].text and "password manager" in t[n].text, t[n].text
+    assert t[3].text.startswith("1. (here)") and "/sign-in" in t[3].text and len(t[3].text.splitlines()) == 1
+    assert "/two" in t[4].text and "Tea shop" in t[6].text and '"Ann"' in t[7].text, [x.text for x in t]
+    assert len(theirs.tabs()) == 2 and not person.questions
+    said = [r["text"] for r in _rows(a) if r["kind"] == "note"]
+    assert any("let go of the tab" in x for x in said) and any("another extension" in x for x in said) and "took the tab up again" in said, said
+
+
+def test_what_another_extension_shows_for_a_moment_is_waited_out(make, with_vault, site):  # noqa: F811
+    a = linked(make)
+    t = go(a, call("browser_open", url=site + "/brief"), lambda t: call("browser_click", ref=ref(t[0].text, '"Press"')))
+    assert t[1].ok and "it was pressed" in t[1].text, t[1].text
+    assert len(with_vault.tabs()) == 2
+
+
+def test_a_given_tab_with_such_a_page_isnt_lost(make, with_vault, site):  # noqa: F811
+    a, theirs = linked(make), with_vault
+    mine = next(iter(theirs.tabs()))
+    theirs.do(f"await chrome.tabs.update({mine},{{url:'{site}/sign-in'}});await put({mine},(await chrome.tabs.get({mine})).windowId)")
+    theirs.until(lambda: theirs.tabs()[mine][0].endswith("/sign-in"))
+    time.sleep(0.5)
+    t = go(a, call("browser_look"), call("browser_open", url=site + "/two"))
+    assert "/sign-in" in t[0].text and "still open" in t[0].text and "/two" in t[1].text and len(theirs.tabs()) == 1, [x.text for x in t]
+
+
+def test_at_the_end_only_the_page_it_ended_on_stays(make, theirs, site):  # noqa: F811
+    a = linked(make)
+    go(a, call("browser_open", url=site + "/"), lambda t: call("browser_click", ref=ref(t[0].text, '"Second page"')))
+    theirs.until(lambda: sum(bool(g) for _, g, _ in theirs.tabs().values()) == 1)
+    assert sorted(u.rsplit("/", 1)[1] for u, g, _ in theirs.tabs().values()) == ["two", "two"]      # and theirs
+
+
+def test_their_cancel_is_final(make, theirs, site):  # noqa: F811
+    a = linked(make)
+
+    def cancel(_):
+        theirs.do("const t=[...mine.keys()][0];chrome.debugger.onDetach.dispatch({tabId:t},'canceled_by_user')")
+        theirs.until(lambda: not any(g for _, g, _ in theirs.tabs().values()))
+        return call("browser_tabs")
+    t = go(a, call("browser_open", url=site + "/"), cancel)
+    assert t[1].text == "No tabs open."
 
 
 def test_the_button_gives_a_tab_and_the_job_starts_in_it(make, theirs):
