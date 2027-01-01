@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.parse
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -79,11 +80,15 @@ def get(cfg: "Config", url: str) -> Path:
     with _lock:
         if to.exists():
             return to
-        try:
-            r = httpx2.get(url, timeout=120, follow_redirects=True)
-            r.raise_for_status()
-        except httpx2.HTTPError as e:
-            raise RuntimeError(f"couldn't fetch one of OSWorld's files: {e}") from None
+        for wait in (2, 8, 0):                       # the server asks for patience now and then
+            try:
+                r = httpx2.get(url, timeout=120, follow_redirects=True)
+                r.raise_for_status()
+                break
+            except httpx2.HTTPError as e:
+                if not wait:
+                    raise RuntimeError(f"couldn't fetch one of OSWorld's files: {e}") from None
+                time.sleep(wait)
         to.parent.mkdir(parents=True, exist_ok=True)
         part = to.with_name(to.name + ".part")
         part.write_bytes(r.content)
@@ -102,14 +107,30 @@ def _uv() -> str:
     raise RuntimeError("OSWorld's comparing code needs uv, and it wasn't found")
 
 
+def _python(args: list[str], cwd: str) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run([_uv(), "run", "-q", "--no-project", "--no-config", "--python", "3.12", *(x for n in NEEDS for x in ("--with", n)), "python", *args],
+                              cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900, env={**os.environ, "PYTHONUTF8": "1", "VIRTUAL_ENV": ""})
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("OSWorld's comparing code took over 15 minutes") from None
+
+
+def ready(cfg: "Config") -> None:
+    """Everything that is fetched only once, before the first task: nobody should wait for it in the middle of one, or find out after it that it can't be had."""
+    files(cfg)
+    with tempfile.TemporaryDirectory(prefix="aura-osworld-") as t:
+        p = _python(["-c", "import cv2, docx, formulas, openpyxl, pptx, skimage"], t)
+    if p.returncode:
+        raise RuntimeError(f"the Python packages of OSWorld's comparing code couldn't be fetched: {p.stderr.strip()[-400:]}")
+
+
 def compare(cfg: "Config", d: dict[str, Any], folder: Path) -> tuple[float, str]:
     """How right the files are by OSWorld's own code, from 0 to 1, and what it said."""
     want = {u: str(get(cfg, u)) for x in _all(d["evaluator"].get("expected") or {}) if x and x.get("type") == "cloud_file" for u in _all(x["path"])}
     with tempfile.TemporaryDirectory(prefix="aura-osworld-") as t:
         q = Path(t) / "task.json"
         q.write_text(json.dumps({"evaluator": d["evaluator"], "folder": str(folder), "want": want, "code": str(files(cfg))}), encoding="utf-8")
-        p = subprocess.run([_uv(), "run", "-q", "--no-project", "--no-config", "--python", "3.12", *(x for n in NEEDS for x in ("--with", n)), "python", str(Path(__file__).with_name("osworld_score.py")), str(q)],
-                           cwd=t, capture_output=True, text=True, timeout=900, env={**os.environ, "PYTHONUTF8": "1", "VIRTUAL_ENV": ""})
+        p = _python([str(Path(__file__).with_name("osworld_score.py")), str(q)], t)
     last = (p.stdout.strip().splitlines() or [""])[-1]
     try:
         got = json.loads(last)

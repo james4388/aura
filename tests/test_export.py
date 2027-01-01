@@ -109,3 +109,14 @@ def test_saving_the_steps_from_the_window(app, browse, tmp_path, monkeypatch):  
     h.has("Nothing was sent")
     f, = (tmp_path / "home" / "Downloads").iterdir()
     assert f.suffix == ".txt" and "Marigold" not in f.read_text(encoding="utf-8")
+
+
+def test_a_listing_of_files_does_not_give_the_company_away(monkeypatch):
+    """`ls -l` on a company's computer names its network as the group of every file."""
+    from aura import check
+    line = r"-rw-r--r--  1 sam  ACMEINC\Domain Users  39 Jan  1 05:47 inbox, and acmeinc again, by Sam Example"
+    assert "ACME" not in check.scrub(line).split("inbox")[0]
+    monkeypatch.setattr(check, "_ties", lambda: ("ACMEINC", "Sam Example"))
+    for text in (line, json.dumps(line), json.dumps(json.dumps(line))):
+        got = check.scrub(text)
+        assert "acme" not in got.lower() and "Sam Example" not in got and "Jan  1 05:47 inbox" in got

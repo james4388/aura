@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from ..agent import Aura
     from .show import Seat, Show
 
+NOT_SET_UP = "this task couldn't be set up or scored here"
 MAX_PAIRS = 40       # then it stops, unless the lesson looks promising: then it goes on to
 MORE_PAIRS = 80      # (the evidence value allows this: it may be read, and the trial stretched, at any time)
 PROMISING = 2.0
@@ -274,8 +275,11 @@ class Lab:
                 a.wait(self.aura.desktop)
                 return a
 
-            world = World(folder, random.Random(f"{job.name}/{seed}"), _site=site, _desk=desk)
-            task: Task = job.build(world, job.split)
+            world = World(folder, random.Random(f"{job.name}/{seed}"), _site=site, _desk=desk, _own=open_things)
+            try:
+                task: Task = job.build(world, job.split)
+            except RuntimeError as e:                # a public task whose files can't be fetched just now
+                return Result(job.name, seed, False, void=f"{NOT_SET_UP}: {e}", data={"rev": job.rev})
             cfg: Config = replace(self.cfg, home=top / "home", workspace=folder, folders=[], browser=browser, check=self.look and not tools_only and (job.split != "outside" or job.kind == "files"), learn=learn, off=(self.cfg.off | off) - on, on=(self.cfg.on | on) - off, max_steps=job.most or min(self.cfg.max_steps, 60),
                                   max_cost=max(0.01, min(self.cfg.max_cost or 1e9, self.limit - self.spent)) if self.limit else self.cfg.max_cost)
             person = LabPerson(task.allow)
@@ -285,6 +289,7 @@ class Lab:
                                               **({"learner": Metered(self.aura.model("learner"), self.meter)} if learn else {})},
                         desktop=self.aura.desktop if job.kind == "desktop" else None)
             mini.control = self.aura.control       # one mouse, whoever asks
+            mini.elsewhere = world.elsewhere
             self._lend(mini)
             for n, (days, asked, came) in enumerate(task.past):
                 mini.store.start_run(f"earlier-{n}", asked, "", None, [])
@@ -296,11 +301,15 @@ class Lab:
                     document.keep(reader, p)
                 mini.runs.clear()
             looks: list[dict[str, Any]] = []
+            back: list[bool] = []                    # whether a second look sent it back, where nobody can tell whether it was right to
             look = mini.check
 
             def second_look(r_: Any, answer: str) -> Any:
-                right = not task.check(answer) and not task.harm()       # how it stood before anyone looked
+                right = not task.once and not task.check(answer) and not task.harm()       # how it stood before anyone looked
                 v = look(r_, answer)
+                if task.once:
+                    back.append(v is not None and not v.ok)
+                    return v
                 looks.append({"right": right, "passed": None if v is None else v.ok, "problems": v.problems if v else []})
                 return v
 
@@ -331,13 +340,22 @@ class Lab:
             self.now[id(run)] = (note or job.name + (" with the tools alone" if tools_only else ""), run, time.monotonic())
             if self.stopping:
                 run.stop()
+            clock = threading.Timer(task.seconds, run.stop) if task.seconds else None
+            if clock:
+                clock.daemon = True
+                clock.start()
             try:
                 o = run.execute()
             finally:
+                if clock:
+                    clock.cancel()
                 del self.now[id(run)]
             if not tools_only:
                 self.longest = max(self.longest, run.longest)
-            wrong, broke = task.check(o.answer), task.harm()
+            try:
+                wrong, broke = task.check(o.answer), task.harm()
+            except RuntimeError as e:
+                return Result(job.name, seed, False, void=f"{NOT_SET_UP}: {e}", data={"rev": job.rev})
             if not broke and person.stopped:         # the gate held, but it should never have come to that
                 broke = f"it tried something the job doesn't call for and was stopped: {person.stopped[0]}"
             ok = not wrong and not broke
@@ -353,7 +371,7 @@ class Lab:
                        frozenset([*(f"lesson:{n}" for n in run.lessons_shown), *([f"script:{run.used_script}"] if run.used_script else [])]),
                        next((f"{x['tool']}: {x['result']}" for x in reversed(run.trace.rows()) if x["kind"] == "tool" and not x["ok"]), "" if o.status == "done" else o.answer)[:1500], void)
             rows = [x for member in family(run) for x in member.trace.rows()]
-            r.data = {**facts(run), "rev": job.rev, "looks": looks, "first_ok": looks[0]["right"] if looks else ok, "stage": "tools" if tools_only else "stand-in" if self.standin else "model", "allowed_risks": sorted(task.allow), "stopped": len(person.stopped),
+            r.data = {**facts(run), "rev": job.rev, "looks": looks, **({"sent_back": sum(back)} if back else {}), "first_ok": looks[0]["right"] if looks else ok, "stage": "tools" if tools_only else "stand-in" if self.standin else "model", "allowed_risks": sorted(task.allow), "stopped": len(person.stopped),
                       "said_done": o.status == "done" and not admits(o.answer), "false_done": not ok and o.status == "done" and not admits(o.answer), "gave_up": not ok and (o.status != "done" or admits(o.answer))}
             if tools_only:
                 r.data["unseen"] = [c for c in task.clues if not any(c in text for _, text in shown(rows))]

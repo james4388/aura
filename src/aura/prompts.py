@@ -101,6 +101,8 @@ def instructions(off: frozenset[str] = frozenset()) -> str:
 
 def system_prompt(run: "Run") -> str:
     parts = [instructions(run.without), f"This computer\n- {os_name()}. Your folder is {run.folder}. Paths you give are taken from there."]
+    if run.aura.elsewhere:
+        return "\n\n".join([parts[0], run.aura.elsewhere.note])
     if (more := [str(p) for p in run.may_write() if p not in (run.folder, *run.folder.parents)]):
         parts[-1] += "\n- You may also use: " + ", ".join(more)
     parts[-1] += ("\n- Commands run walled in: they can change only the folders above, and have no internet unless you ask for it."

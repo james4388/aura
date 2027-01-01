@@ -56,6 +56,14 @@ The tasks, the ten steps each and what counts as right are the same as for the p
 
 This runs the 97 tasks of OSWorld (University of Hong Kong and others, Apache 2.0) that start from an Excel, PowerPoint or Word file and are scored by how a file looks afterwards. OSWorld's own code compares the result with its own answer. It runs in a Python of its own, which uv sets up the first time. In OSWorld the file is open in LibreOffice on a Linux desktop. Here Aura changes the file itself, on any system, so a score says how well it works with office files, not how well it works a screen. The public scores beside it are of all 117 office tasks, among them 20 that are about LibreOffice itself or need the desktop. `aura lab tools --outside osworld` shows what the comparing code says when nothing was done and when OSWorld's own answer is put in place.
 
+    aura lab bench MODEL --at ADDRESS --outside terminal --minutes 60
+
+This runs Terminal-Bench 2.1 (Stanford, Laude Institute and others, Apache 2.0): 89 jobs for a terminal, from mending a git repository to setting up a mail server. It needs Docker with its usual engine: Docker Desktop, or Rancher Desktop set to dockerd (moby). Each job gets a Linux container of its own. Aura works in there with its tools for commands and files, and none of its tools touches your computer. The makers' own tests are copied in once the work is over, or once the time they give for it has passed, and decide.
+
+The makers' containers are for Intel and AMD computers. On an Arm one, like a Mac with an Apple chip, Aura builds each container from their recipe, in a builder of its own, so that nothing of it stays among your images. A few tasks can't be done that way and are left out, which the run says at its start. So are tasks that need more memory than your Docker has. What Aura makes carries its own mark and is taken away after each task. Your containers, images and settings are left alone.
+
+`aura lab tools --outside terminal` tries the tasks without a model: with nothing done the tests must fail, with the makers' own answer they must pass. All of them take many hours. `--family NAME` picks tasks by how their name begins, in a run with a model also by their kind, like `--family security`.
+
 A score stays in Aura's folder on your computer, with those of earlier versions beside it. Aura never learns from these tasks. We did use the web tasks to find controls that Aura couldn't read, so a good score says less about pages that nobody here has seen.
 
 ## A change to Aura itself

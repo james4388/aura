@@ -8,6 +8,7 @@ their seeds are fixed: every model and every version of Aura gets the same ones.
 from __future__ import annotations
 
 import json
+import platform
 import re
 import time
 from collections import Counter
@@ -134,6 +135,7 @@ def minutes(lab: "Lab", todo: list[tuple[Job, int]]) -> str:
 
 def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "", side: str = "bench") -> list["Result"]:
     """Stage 2. The same jobs and seeds with the model, nothing learned in play."""
+    from .run import NOT_SET_UP
     trial, done = trial or f"bench@{int(time.time())}", lab.restore(trial, jobs)
     most = max((times(j, repeats) for j in jobs), default=0)
     todo = [(j, s) for s in seeds(most) for j in jobs if s in seeds(times(j, repeats))]
@@ -145,13 +147,14 @@ def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "", side: str 
     if lab.show:
         lab.show.stage(lab.model_name, of, had, sum(r.ok for r in out))
     todo.sort(key=lambda x: x[0].kind != "desktop")          # these need the mouse, so they go first and the person gets it back
+    odd = 0                                                  # tasks in a row that couldn't be set up: one says little, many say that nothing can
     hands = sum(j.kind == "desktop" for j, _ in todo)
     lost = 0
     mean = lambda: sum(r.seconds for r in out) / len(out) if out else 0.0                                 # noqa: E731
 
     def one(x: tuple[int, tuple[Job, int]]) -> "Result | None":
         n, (j, s) = x
-        if lab._broke_limit() or lost >= 2 or lab.stopping or not lab.time_for(mean()):
+        if lab._broke_limit() or lost >= 2 or odd >= 4 or lab.stopping or not lab.time_for(mean()):
             return None
         r = lab.once(j, s, Knowledge("none"), note=f"{had + n + 1} of {of}, {j.name}")
         lab._record(trial, "", side, r)
@@ -164,6 +167,11 @@ def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "", side: str 
             lab.cut = True
         if r is None or lab.stopping and r.void:
             continue
+        if r.void and r.void.startswith(NOT_SET_UP):
+            odd += 1
+            lab.say(f"  {j.name:<22} not counted: {r.void}")
+            continue
+        odd = 0
         if r.void:
             lost += 1
             lab.say(f"  {j.name:<22} not counted: {r.void}")
@@ -214,14 +222,18 @@ def at_once(mod: Any, n: int = 3) -> dict[str, float]:
     return {"at_once": n, "alone_s": round(t, 1), "together_s": round(took, 1), "times_as_fast": round((sum(w for _, w in all_of) / max(took, 0.01)) / (max(wrote, 1) / max(t, 0.01)), 1)}
 
 
+def arm() -> bool:
+    return platform.machine().lower() in ("arm64", "aarch64")
+
+
 def outside(lab: "Lab", runs: list["Result"], of: int, which: str = "miniwob") -> str:
     """A public benchmark's score, beside public ones and beside what Aura did before on this computer. For the person's eyes only."""
-    from .outside import miniwob, osworld
+    from .outside import miniwob, osworld, terminal
     n, ok = len(runs), sum(r.ok for r in runs)
     if not n:
         return "Nothing was finished, so there is no score."
     lo, hi = interval(ok, n)
-    out = [f"{'MiniWoB++' if which == 'miniwob' else 'OSWorld, office files'}: right in {ok} of {n}, {100 * ok / n:.0f}%. " + (f"Only {n} of the {of} were done, picked by chance, so" if n < of else "Going by chance alone,")
+    out = [f"{({'miniwob': 'MiniWoB++', 'terminal': 'Terminal-Bench 2.1'}.get(which, "OSWorld, office files"))}: right in {ok} of {n}, {100 * ok / n:.0f}%. " + (f"Only {n} of the {of} were done, picked by chance, so" if n < of else "Going by chance alone,")
            + f" it could be anything from {100 * lo:.0f}% to {100 * hi:.0f}%."]
     if (left := [r for r in runs if not r.ok and r.job.split("/")[0].removeprefix("miniwob-") in miniwob.PASSWORDS]):
         out.append(f"{len(left)} of the misses want a password typed, which Aura leaves to you.")
@@ -236,6 +248,12 @@ def outside(lab: "Lab", runs: list["Result"], of: int, which: str = "miniwob") -
     if which == "miniwob":
         public = miniwob.PUBLIC
         out.append("Beside public scores, percent of all 125 tasks in five variants. Those were given the task in words beforehand, here Aura reads it on the page:")
+    elif which == "terminal":
+        public = {k: v for k, (v, _) in terminal.PUBLIC.items()}
+        cost = sum(r.cost for r in runs) / n
+        out.append("Beside public scores, percent of all 89 tasks, one try each. Those models all worked in the same plain program and on rented Intel computers; here it is Aura with its own tools"
+                   + (f", on the {terminal.ALL - len(terminal.NOT_ON_ARM | terminal.BROKEN)} tasks whose own answer works on a computer like this one" if arm() else "") + ". So this is a rough comparison"
+                   + (f". A task cost ${cost:.2f} here, and there ${min(c for _, c in terminal.PUBLIC.values()):.2f} to ${max(c for _, c in terminal.PUBLIC.values()):.2f}" if cost else "") + ":")
     else:
         kinds = {k: [r.ok for r in runs if r.job.startswith(f"osworld-{k}-")] for k in osworld.KINDS}
         out.append("By kind: " + ", ".join(f"{osworld.KINDS[k][0]} {sum(v)} of {len(v)}" for k, v in kinds.items() if v) + ".")
