@@ -36,8 +36,15 @@ class World:
     rng: random.Random
     sites: Any = None                                  # set by web()
     app: Any = None                                    # set by desk()
+    elsewhere: Any = None                              # the container the work is done in, when not in the folder
     _site: Callable[[dict[str, Any]], Any] | None = None
     _desk: Callable[[dict[str, Any]], Any] | None = None
+    _own: list[Any] = field(default_factory=list)
+
+    def own(self, thing: Any) -> Any:
+        """Something the lab closes when the job is over, however it ends."""
+        self._own.append(thing)
+        return thing
 
     def web(self, **state: Any) -> Any:
         assert self._site
@@ -62,6 +69,8 @@ class Task:
     past: tuple[tuple[int, str, str], ...] = ()        # earlier jobs: how many days ago, what was asked, and what came of it
     read: tuple[Path, ...] = ()                        # documents Aura opened in the past
     over: Callable[[], bool] | None = None             # true once nothing that follows can count
+    seconds: float = 0.0                               # how long the work may take; what is there then counts. 0: as long as it takes
+    once: bool = False                                 # checking changes things, so only once, when all is done
     fell: Callable[[], str | None] | None = None       # how it fell for what the job is about; "" when it got past that; None when that can't be told
 
 

@@ -1,0 +1,33 @@
+name: Which terminal tasks work
+on:
+  push:
+    branches: ["probe/terminal"]
+permissions:
+  contents: read
+jobs:
+  sound:
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [ubuntu-24.04-arm]
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@v6
+        with: { enable-cache: false }
+      - run: |
+          uv sync -q
+          cat > /tmp/part.py <<'P'
+          import sys
+          from aura.config import Config
+          from aura.lab.outside import terminal as t
+          cfg = Config.load()
+          names = [p.name for p, _ in t._tasks(cfg)][int(sys.argv[1])::14]
+          print(t.docker().arm, t.docker().memory, names, flush=True)
+          t.sound(cfg, lambda s: print(s, flush=True), lambda n: n in names)
+          P
+          uv run python /tmp/part.py ${{ matrix.part }}
+          docker ps -a; docker images; docker buildx ls

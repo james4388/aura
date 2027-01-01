@@ -31,6 +31,8 @@ def fetch(url: str, sha256: str, to: Path, keep: tuple[str, ...]) -> Path:
                 continue
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(z.read(info))
+            if info.external_attr >> 16 & 0o100:            # a program stays one
+                out.chmod(0o755)
     (part / "complete").write_text(url + "\n", encoding="utf-8")
     shutil.rmtree(to, ignore_errors=True)
     part.rename(to)

@@ -163,3 +163,24 @@ else:
 
     def run_low(argv: list[str], env: dict[str, str], cwd: str, seconds: float, stop: Any) -> bytes:
         raise OSError("only on Windows")
+
+
+def alive(pid: int) -> bool:
+    """Whether a program with this number is running."""
+    if sys.platform != "win32":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            pass
+        return True
+    k32 = ctypes.WinDLL("kernel32")            # there os.kill ends a program, whatever the signal
+    k32.OpenProcess.restype, k32.OpenProcess.argtypes = ctypes.c_void_p, [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    k32.WaitForSingleObject.argtypes, k32.CloseHandle.argtypes = [ctypes.c_void_p, ctypes.c_uint32], [ctypes.c_void_p]
+    h = k32.OpenProcess(0x00100000, False, pid)
+    if not h:
+        return False
+    there = k32.WaitForSingleObject(h, 0) == 0x102
+    k32.CloseHandle(h)
+    return there
