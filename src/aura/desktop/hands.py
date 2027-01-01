@@ -624,7 +624,9 @@ class Desktop:
             root = self._put(run, w, n, s, text, append)
             now = root.find(s.node)
             said = f'"{s.name}" now reads "{clip(now.value, 300)}".' if now is not None and now.value is not None else f'Typed into "{s.name}".'
-            if enter:
+            if enter and n.role is Role.CELL and Action.SET_VALUE not in n.actions:
+                said += " Pressed Enter."            # that is how it went in
+            elif enter:
                 self._keys_to(run, w, n, s)
                 self.sys.press([], "enter")
                 said += " Pressed Enter."
@@ -649,6 +651,8 @@ class Desktop:
             except (RuntimeError, OSError):
                 pass
             self._said_no[w.window_id] = said_no + 1
+        if n.role is Role.CELL:                      # "select all" would take the whole sheet, and the text would land in its first cell
+            return self._cell(run, w, n, text, append)
         self._keys_to(run, w, n, s)
         if append:
             self.sys.press(["ctrl"] if self.sys.main_mod == "ctrl" else ["cmd"], "end" if self.sys.main_mod == "ctrl" else "down")
@@ -657,6 +661,22 @@ class Desktop:
             if not text:
                 self.sys.press([], "backspace")
         self.sys.type(text)
+        time.sleep(0.1)
+        return self.sys.tree(w.window_id)
+
+    def _cell(self, run: "Run", w: WindowInfo, n: Node, text: str, append: bool) -> Node:
+        """Into a cell of a sheet, as a person does it: click it, type, and Enter, without which it isn't in yet."""
+        if not w.popup:
+            self.sys.focus(w.window_id)
+        self.sys.click(*self._spot(run, w, n, n.node_id))
+        time.sleep(0.1)
+        if append:
+            self.sys.press(["ctrl"], "u") if self.sys.main_mod == "cmd" else self.sys.press([], "f2")
+        if text:
+            self.sys.type(text)
+            self.sys.press([], "enter")
+        else:
+            self.sys.press([], "delete")
         time.sleep(0.1)
         return self.sys.tree(w.window_id)
 
@@ -689,7 +709,7 @@ class Desktop:
                 now = root.find(s.node)
                 reads = now.value if now is not None else None
                 did.append(f'"{s.name}" now reads "{clip(reads, 300)}"' if reads is not None else f'typed into "{s.name}", which doesn\'t say what it reads')
-                if not alike(reads or "", text) and not (picked and reads is None):
+                if not alike(reads or "", text) and not (picked and reads is None) and not (n.role is Role.CELL and text.startswith("=") and reads):     # a cell shows what its formula comes to
                     odd.append(s.name)
             said = "; ".join(did) + "."
             if odd:

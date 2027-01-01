@@ -104,7 +104,7 @@ def test_a_terminal_task_is_done_scored_and_cleared_away(docker, tasks, make):
     try:
         said, seen = [], []
         jobs = {j.family.removeprefix("terminal-"): j for j in terminal.jobs(make().cfg, said.append)}
-        assert set(jobs) == {"good", "no-net"} and "huge (it needs" in said[0]
+        assert set(jobs) == {"good", "no-net"} and "huge: it needs" in said[0]
         there = docker("ps", "-q").split()
         assert foreign in there and left not in there
         answers = iter([[call("run_command", command="cat /tests/* ; echo green > ~/color.txt")], "Done.", [call("run_command", command="echo red > ~/color.txt")], "Done.", "Done."])

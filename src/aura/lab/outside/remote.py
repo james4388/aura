@@ -129,6 +129,7 @@ class Remote(System):
                     return
             except RuntimeError:
                 pass
+            self.close()                        # a hand that came before the desktop did may never see it
             if time.monotonic() > end:
                 raise RuntimeError("the desktop in the container didn't come up")
             time.sleep(0.5)

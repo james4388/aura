@@ -17,4 +17,7 @@ RUN useradd -m -s /bin/bash -u 1000 user && echo 'user:password' | chpasswd && u
     && ln -s /usr/bin/python3 /usr/local/bin/python
 COPY start.sh hand.py pyautogui.py /opt/aura/
 RUN cp /opt/aura/pyautogui.py /usr/lib/python3/dist-packages/
+# LibreOffice without the tip of the day, and without asking about the format at each save
+COPY --chown=1000:1000 office.xcu /home/user/.config/libreoffice/4/user/registrymodifications.xcu
+RUN chown -R 1000:1000 /home/user/.config
 CMD ["bash", "/opt/aura/start.sh"]

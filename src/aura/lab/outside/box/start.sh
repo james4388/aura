@@ -13,7 +13,7 @@ if [ "$(id -u)" = 0 ]; then
 fi
 cd "$HOME"
 export DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=x11 XDG_SESSION_CLASS=user XDG_CURRENT_DESKTOP=ubuntu:GNOME XDG_SESSION_DESKTOP=ubuntu GNOME_SHELL_SESSION_MODE=ubuntu \
-  GNOME_ACCESSIBILITY=1 QT_ACCESSIBILITY=1 SAL_USE_VCLPLUGIN=gtk3 LIBGL_ALWAYS_SOFTWARE=1 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+  GNOME_DESKTOP_SESSION_ID=this-is-deprecated GNOME_ACCESSIBILITY=1 QT_ACCESSIBILITY=1 SAL_USE_VCLPLUGIN=gtk3 LIBGL_ALWAYS_SOFTWARE=1 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
 export -p > /tmp/.session
 Xvfb :0 -screen 0 1920x1080x24 -nolisten tcp > /tmp/x.log 2>&1 &
 dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork
@@ -23,6 +23,7 @@ gsettings set org.gnome.desktop.interface toolkit-accessibility true
 gsettings set org.gnome.desktop.interface enable-animations false
 gsettings set org.gnome.desktop.screensaver lock-enabled false
 gsettings set org.gnome.desktop.session idle-delay 0
+gsettings set org.gnome.desktop.lockdown disable-lock-screen true     # or GNOME tells everyone at the start that it can't
 /usr/libexec/at-spi-bus-launcher --launch-immediately > /dev/null 2>&1 &
 gnome-shell --x11 > /tmp/shell.log 2>&1 &
 /usr/libexec/gsd-xsettings > /dev/null 2>&1 &

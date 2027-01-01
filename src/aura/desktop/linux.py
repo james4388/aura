@@ -92,6 +92,10 @@ class Linux(System):
                 acts |= {Action.EXPAND, Action.COLLAPSE}
             value = None
             ti = el.get_text_iface()
+            bare = role is Role.TEXT and ti and not el.get_name() and not el.get_child_count()      # a paragraph in an office app: its words are only in there
+            words = A.Text.get_text(ti, 0, min(A.Text.get_character_count(ti), 20_000)) if bare else ""
+            if bare and el.get_editable_text_iface() and has("EDITABLE"):
+                role = Role.TEXT_FIELD
             if ti and native != "password text" and role is not Role.TEXT:
                 value = A.Text.get_text(ti, 0, min(A.Text.get_character_count(ti), 20_000))
             if el.get_editable_text_iface() and has("EDITABLE") and native != "password text":
@@ -101,12 +105,17 @@ class Linux(System):
             if has("SELECTABLE") and role in (Role.LIST_ITEM, Role.ROW, Role.TREE_ITEM, Role.TAB):
                 acts.add(Action.SELECT)
             sees = role in (Role.CHECKBOX, Role.RADIO) or "check" in native
-            node = Node(node_id, role, (el.get_name() or "").strip(), value, "password" if native == "password text" else "",
+            node = Node(node_id, role, (el.get_name() or (words if role is Role.TEXT else "")).strip(), value, "password" if native == "password text" else "",
                         State(has("ENABLED") or has("SENSITIVE"), has("FOCUSED"), has("SELECTED"), has("CHECKED") if sees else None,
                               has("EXPANDED") if has("EXPANDABLE") else None, role is Role.TEXT_FIELD and not has("EDITABLE"), not has("SHOWING"), has("IS_DEFAULT")),
                         self._bounds(el), frozenset(acts), native)
             live[node_id] = el
             seen: dict[str, int] = {}
+            if native == "menu" and (k := el.get_child_at_index(0)) is not None and not k.get_state_set().contains(A.StateType.SHOWING):
+                return node                                      # closed: an office app has over a thousand entries in there
+            if native == "table" and el.get_child_count() > 500 and (sheet := el.get_table_iface()):
+                node.children = self._sheet(el, sheet, node_id, read)
+                return node
             for i in range(min(el.get_child_count(), 500)):
                 k = el.get_child_at_index(i)
                 if k is None:
@@ -123,6 +132,29 @@ class Linux(System):
         root = read(top, "w", None)
         self._live[window_id] = live
         return root
+
+    def _sheet(self, el: Any, table: Any, node_id: str, read: Any) -> list[Node]:
+        """The part of a spreadsheet that can be seen, row by row, up to one row and one column past what is filled in."""
+        A, area = self.A, el.get_extents(self.A.CoordType.SCREEN)
+        first = el.get_component_iface().get_accessible_at_point(area.x + 3, area.y + 3, A.CoordType.SCREEN)
+        if first is None:
+            return []
+        row, col = divmod(first.get_index_in_parent(), table.get_n_columns())
+        ends = lambda cell, way: (e := cell.get_extents(A.CoordType.SCREEN)).width <= 0 or (e.x >= area.x + area.width if way else e.y >= area.y + area.height)       # noqa: E731
+        cols = next((c for c in range(col, min(col + 60, table.get_n_columns())) if ends(table.get_accessible_at(row, c), 1)), col + 60)
+        rows = next((r for r in range(row, min(row + 80, table.get_n_rows())) if ends(table.get_accessible_at(r, col), 0)), row + 80)
+
+        def text(r: int, c: int) -> str:
+            t = table.get_accessible_at(r, c).get_text_iface()
+            return A.Text.get_text(t, 0, -1) if t else ""
+        full = [(r, c) for r in range(row, rows) for c in range(col, cols) if text(r, c)]
+        last_r, last_c = max((r for r, _ in full), default=row - 1) + 1, max((c for _, c in full), default=col - 1) + 1
+        out = []
+        for r in range(row, min(last_r + 1, rows)):
+            line = Node(f"{node_id}/r{r}", Role.ROW, native_role="table row")
+            line.children = [read(table.get_accessible_at(r, c), f"{node_id}/r{r}/c{c}", Role.ROW) for c in range(col, min(last_c + 1, cols))]
+            out.append(line)
+        return out
 
     def perform(self, window_id: str, node_id: str, action: Action, value: str | None = None) -> None:
         el = self._live.get(window_id, {}).get(node_id)
