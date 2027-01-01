@@ -28,31 +28,9 @@ jobs:
           from aura.lab.outside.docker import docker
           cfg = Config.load()
           osworld.ready(cfg)
-          IDS = "3a7c8185 af23762e 9ec204e4 bf4e9888 5c1a6c3d ed43c15f 0a0faba3".split()
+          IDS = "15aece23 2b94c692 ac1b39ff 5d901039 3a7c8185 af23762e 9ec204e4 bf4e9888 5c1a6c3d ed43c15f 0a0faba3".split()
           names = [n for n, t in screen._tasks(cfg) if n.split("-")[1] in IDS][int(sys.argv[1])::3]
           away = screen.ready(docker(), print)
-          def keep(cfg, c, t, folder, real=screen.score):
-              got = real(cfg, c, t, folder)
-              lines = [x for x in got.splitlines() if not re.search(r"equal: True|Shapes count|Text shapes|Type:", x)]
-              print("=====", t["id"][:8], "answer" if t["id"] in seen else "nothing done", len(got), flush=True)
-              seen.add(t["id"])
-              print("\n".join(x[:220] for x in lines[-60:]), flush=True)
-              if t["id"][:8] in ("3a7c8185", "5c1a6c3d", "0a0faba3", "bf4e9888"):
-                  for f in folder.rglob("*.*"):
-                      if f.suffix in (".xlsx", ".pptx", ".docx"):
-                          look(f)
-                  for x in osworld._all(t["evaluator"]["expected"]):
-                      print("THEIRS"); look(osworld.get(cfg, x["path"]))
-              return got
-          def look(f):
-              z = zipfile.ZipFile(f)
-              pick = {".xlsx": r"charts/chart\d*.xml$|sheet1.xml$", ".pptx": r"slides/slide1.xml$", ".docx": r"word/document.xml$"}[f.suffix]
-              for n in z.namelist():
-                  if re.search(pick, n):
-                      d = z.read(n).decode()
-                      print("--", f.name, n, len(d), re.sub(r"\s+", " ", d)[:1800 if "0a0faba3" not in str(f) else 3500], flush=True)
-          seen = set()
-          screen.score = keep
           screen.sound(cfg, lambda s: print(s[:330], flush=True), lambda n: n in names)
           P
           uv run python /tmp/part.py ${{ matrix.part }}
