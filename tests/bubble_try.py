@@ -116,6 +116,22 @@ def check(name, ok, more=""):
     print(("ok   " if ok else "WRONG") + f" {name} {more}"[:400], flush=True)
 
 
+class Slower:
+    """The mouse as a person moves it: there for a moment before it presses. Sooner than that, a busy test Mac hasn't heard yet that it is over the bubble."""
+
+    def __init__(self, hands):
+        self._hands = hands
+
+    def __getattr__(self, name):
+        return getattr(self._hands, name)
+
+    def click(self, x, y, *more):
+        if MAC:
+            self._hands.ax.hover(x, y)
+            time.sleep(0.25)
+        self._hands.click(x, y, *more)
+
+
 def person(app, hands):
     """Everything here goes through the plain mouse and keyboard, as a person's would, except where it says Aura."""
     aura = app.aura.desktop.sys                      # Aura's own hands, which know of the bubble
@@ -445,7 +461,7 @@ def main():
 
     def go():
         try:
-            person(app, hands)
+            person(app, Slower(hands))
         except Exception:  # noqa: BLE001
             check("got to the end", False, traceback.format_exc())
             try:
