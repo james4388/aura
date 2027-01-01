@@ -47,6 +47,8 @@ class Stage:
         self._work: Callable[[], Bounds | None] | None = None
         self._shown: Area | None = None
         self._down, self._hover = False, False
+        self._told, self._late = 0.0, 0.0            # when the system last told of an Escape, and one only seen held down so far
+        self.hears = False                           # whether the system itself tells of every Escape
         self.called: Callable[[], bool] = lambda: False      # whether Aura was started again meanwhile
 
     # -- each system's own part ------------------------------------------------------------
@@ -176,10 +178,22 @@ class Stage:
         if inside or self._hover:
             self.tell("mouse", x=round(x) if inside else -1, y=round(y))
         self._hover = inside
-        esc = self.key_down()
-        if esc and not self._down and time.monotonic() > self._own:
-            self.tell("esc", mine=self.has_keys())
+        esc, now = self.key_down(), time.monotonic()
+        if self._late and now - self._late > 0.1:    # the system didn't tell of it, so this is all there is to go by
+            self.escape(self._late)
+        if esc and not self._down:
+            if not self.hears:
+                self.escape(now)
+            elif now - self._told > 0.15:
+                self._late = now
         self._down = esc
+
+    def escape(self, at: float) -> None:
+        """The person pressed Escape, then. When counts, not when it is heard: two quick presses stop Aura, also while the bubble is slow."""
+        self._late = 0.0
+        self._told = time.monotonic()
+        if at > self._own:
+            self.tell("esc", mine=self.has_keys(), at=round(at * 1000))
 
     def follow(self) -> None:
         """Keep the outline on the window Aura works in, while that window is in sight."""

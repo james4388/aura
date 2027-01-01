@@ -175,6 +175,10 @@ class MacStage(Stage):
         # a fast hand presses sooner than the next tick, so every move of the mouse counts too
         see = AppKit.NSEventMaskMouseMoved | AppKit.NSEventMaskLeftMouseDragged
         self._moves = AppKit.NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(see, lambda e: self.tick())
+        # and a tap on Escape can be over before the next tick. Elsewhere macOS tells of it only once Aura may control the computer, so the ticks look as well
+        self._taps = [AppKit.NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(AppKit.NSEventMaskKeyDown, self._tap),
+                      AppKit.NSEvent.addLocalMonitorForEventsMatchingMask_handler_(AppKit.NSEventMaskKeyDown, self._tap)]
+        self.hears = True
         self._hot = _hot_key(lambda: self.tell("toggle"))
         self.web.loadRequest_(NSURLRequest.requestWithURL_(NSURL.URLWithString_(self.url)))
         self.panel.orderFrontRegardless()
@@ -182,6 +186,11 @@ class MacStage(Stage):
         for s in (signal.SIGINT, signal.SIGTERM):    # Ctrl+C in Terminal: Python hears it at the next tick
             signal.signal(s, lambda *_: self.close())
         AppKit.NSApp.run()
+
+    def _tap(self, e: Any) -> Any:
+        if e.keyCode() == 53 and not e.isARepeat():
+            self.escape(time.monotonic() - max(0.0, NSProcessInfo.processInfo().systemUptime() - e.timestamp()))
+        return e
 
     def close(self) -> None:
         self.closed.set()

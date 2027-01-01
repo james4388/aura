@@ -275,6 +275,8 @@ def person(app, hands):
     hands.click(*spot("#say1"))
     time.sleep(0.4)
     for _ in range(2):
+        stage.on_main(lambda: time.sleep(0.3), wait=False)           # the bubble is busy for longer than the key is held
+        time.sleep(0.05)
         press_escape(hands)
     try:
         until(lambda: not app.live, 8)
