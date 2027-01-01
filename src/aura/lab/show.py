@@ -124,6 +124,7 @@ class Seat:
         self.pic, self.size, self.pics = "", (0, 0), 0
         self.spot: tuple[float, float, int] | None = None
         self.camera: Camera | None = None
+        self.screen = False                          # its pictures are of a whole desktop
 
     def take(self, mini: "Aura", run: Any) -> None:
         """The job's world is there, and its run is about to start."""
@@ -132,7 +133,18 @@ class Seat:
             mini.browser.show = self._point
             self.camera = Camera(self, mini, run.id)
             self.camera.start()
+        elif (film := getattr(mini.elsewhere, "film", None)) is not None:          # a desktop somewhere else, which has a picture of its own
+            self.screen = True
+            threading.Thread(target=self._film, args=(film, run), name="aura-camera", daemon=True).start()
         self.show.changed()
+
+    def _film(self, film: Any, run: Any) -> None:
+        try:
+            with film() as shot:
+                while self.show.live.get(self.key) is self and not run.stop_event.wait(0.4):
+                    self.picture(*shot())
+        except Exception:  # noqa: BLE001 - the desktop went away
+            pass
 
     def hear(self, rid: str, row: dict[str, Any]) -> None:
         try:
@@ -162,7 +174,7 @@ class Seat:
     def view(self) -> dict[str, Any]:
         at = dict(self.now.at)
         mine = at.get(self.run_id) or {"line": "", "kind": "think", "busy": False, "since": self.began}
-        return {"key": self.key, "job": self.job.name, "note": self.note, "kind": self.job.kind, "alone": self.alone, "goal": self.goal, "began": self.began, "ready": bool(self.run_id),
+        return {"key": self.key, "job": self.job.name, "note": self.note, "kind": "browser" if self.screen else self.job.kind, "alone": self.alone, "goal": self.goal, "began": self.began, "ready": bool(self.run_id),
                 "line": mine["line"], "icon": mine["kind"], "busy": mine["busy"], "since": mine["since"],
                 "helpers": [n["line"] for rid, n in at.items() if rid != self.run_id and n["line"]], "steps": steps(self.rows), "last": self.last, "spot": self.spot}
 

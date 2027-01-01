@@ -85,7 +85,17 @@ def main() -> None:
     work = Path(sys.argv[1]).parent / "files"
     work.mkdir()
 
+    def text(r):
+        """What the desktop itself said, or a file with that, for what OSWorld keeps in one."""
+        if r["type"] != "cache_file":
+            return r["_text"]
+        f = work / Path(r["path"]).name
+        f.write_text(r["_text"], encoding="utf-8")
+        return str(f)
+
     def result(r):
+        if "_text" in r:
+            return text(r)
         out = []
         for n, p in enumerate(listed(r["path"])):
             f = folder / p.removeprefix("/home/user/")
@@ -107,6 +117,10 @@ def main() -> None:
     def expected(x):
         if x["type"] == "rule":
             return x["rules"]
+        if "_text" in x:
+            return text(x)
+        if x["type"] == "vm_file":
+            return result(x)
         got = [q["want"][p] for n, p in enumerate(listed(x["path"])) if n in x.get("gives", [0])]
         return got[0] if len(got) == 1 else got
 

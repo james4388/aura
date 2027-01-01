@@ -64,6 +64,11 @@ The makers' containers are for Intel and AMD computers. On an Arm one, like a Ma
 
 `aura lab tools --outside terminal` tries the tasks without a model: with nothing done the tests must fail, with the makers' own answer they must pass. All of them take many hours. `--family NAME` picks tasks by how their name begins, in a run with a model also by their kind, like `--family security`.
 
+    aura lab bench MODEL --at ADDRESS --outside desktop --minutes 60
+
+This runs OSWorld's tasks for the system and for office apps on a screen: an Ubuntu desktop with LibreOffice, in a container like those above, built on your computer the first time and taken away at the end (about 2.5 GB; give Docker 4 GB of memory or more). Aura reads its windows, clicks and types there as it does on your own desktop, while your mouse stays free. 18 of the 24 system tasks and 112 of the 117 office tasks can be done on it; the run leaves out the others. OSWorld's own code decides. The same office tasks on the files themselves are `--outside osworld`, so the two together say what working a screen costs. It says nothing about how Aura works the controls of Windows or a Mac.
+
+
 A score stays in Aura's folder on your computer, with those of earlier versions beside it. Aura never learns from these tasks. We did use the web tasks to find controls that Aura couldn't read, so a good score says less about pages that nobody here has seen.
 
 ## A change to Aura itself

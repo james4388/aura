@@ -228,12 +228,12 @@ def arm() -> bool:
 
 def outside(lab: "Lab", runs: list["Result"], of: int, which: str = "miniwob") -> str:
     """A public benchmark's score, beside public ones and beside what Aura did before on this computer. For the person's eyes only."""
-    from .outside import miniwob, osworld, terminal
+    from .outside import miniwob, osworld, screen, terminal
     n, ok = len(runs), sum(r.ok for r in runs)
     if not n:
         return "Nothing was finished, so there is no score."
     lo, hi = interval(ok, n)
-    out = [f"{({'miniwob': 'MiniWoB++', 'terminal': 'Terminal-Bench 2.1'}.get(which, "OSWorld, office files"))}: right in {ok} of {n}, {100 * ok / n:.0f}%. " + (f"Only {n} of the {of} were done, picked by chance, so" if n < of else "Going by chance alone,")
+    out = [f"{({'miniwob': 'MiniWoB++', 'terminal': 'Terminal-Bench 2.1', 'desktop': 'OSWorld on a screen'}.get(which, "OSWorld, office files"))}: right in {ok} of {n}, {100 * ok / n:.0f}%. " + (f"Only {n} of the {of} were done, picked by chance, so" if n < of else "Going by chance alone,")
            + f" it could be anything from {100 * lo:.0f}% to {100 * hi:.0f}%."]
     if (left := [r for r in runs if not r.ok and r.job.split("/")[0].removeprefix("miniwob-") in miniwob.PASSWORDS]):
         out.append(f"{len(left)} of the misses want a password typed, which Aura leaves to you.")
@@ -255,11 +255,16 @@ def outside(lab: "Lab", runs: list["Result"], of: int, which: str = "miniwob") -
                    + (f", on the {terminal.ALL - len(terminal.NOT_ON_ARM | terminal.BROKEN)} tasks whose own answer works on a computer like this one" if arm() else "") + ". So this is a rough comparison"
                    + (f". A task cost ${cost:.2f} here, and there ${min(c for _, c in terminal.PUBLIC.values()):.2f} to ${max(c for _, c in terminal.PUBLIC.values()):.2f}" if cost else "") + ":")
     else:
-        kinds = {k: [r.ok for r in runs if r.job.startswith(f"osworld-{k}-")] for k in osworld.KINDS}
-        out.append("By kind: " + ", ".join(f"{osworld.KINDS[k][0]} {sum(v)} of {len(v)}" for k, v in kinds.items() if v) + ".")
+        kinds = {k: [r.ok for r in runs if r.job.startswith(f"{which}-{k}-")] for k in screen.KINDS}
+        out.append("By kind: " + ", ".join(f"{screen.KINDS[k][0]} {sum(v)} of {len(v)}" for k, v in kinds.items() if v) + ".")
+        if which == "desktop":
+            runs = [r for r in runs if not r.job.startswith("desktop-os-")]
+            if not runs:
+                return "\n".join([*out, "OSWorld gives no public scores for its tasks about the system alone, so there is nothing to put beside it."])
+            here = [(100 * sum(r.ok for r in runs) / len(runs), "this run")]
         public = {k: 100 * sum(v) / sum(n for _, n in osworld.KINDS.values()) for k, v in osworld.PUBLIC.items()}
-        out.append(f"Beside public scores, percent of all {sum(n for _, n in osworld.KINDS.values())} office tasks. Those had the file open in LibreOffice and worked mostly with the mouse; here Aura changes the file itself, "
-                   f"in the {osworld.ALL} tasks where only the file counts. So this is a rough comparison:")
+        out.append(f"Beside public scores, percent of all {sum(n for _, n in osworld.KINDS.values())} office tasks. " + ("Those ran on OSWorld's own virtual machines and some went by pictures alone; this desktop is made after theirs:" if which == "desktop" else
+                   f"Those had the file open in LibreOffice and worked mostly with the mouse; here Aura changes the file itself, in the {osworld.ALL} tasks where only the file counts. So this is a rough comparison:"))
     for p, who in sorted([*here, *((v, k) for k, v in public.items())], reverse=True):
         out.append(f"  {'>' if (p, who) in here else ' '} {p:5.1f}  {who}")
     return "\n".join(out)

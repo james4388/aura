@@ -48,6 +48,7 @@ where = ["src"]
 "aura.desktop" = ["data/*.json"]
 "aura.lab" = ["*.html"]
 "aura.lab.practice_app" = ["*.ps1"]
+"aura.lab.outside" = ["box/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

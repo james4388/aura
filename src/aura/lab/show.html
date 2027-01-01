@@ -81,8 +81,8 @@ function stage(x){const s=$('stage'),web=x&&x.kind=='browser'&&(!over(x)||x.pic)
   s.hidden=false;
   if(web){const p=pics[x.key];
     s.className='web'+(p?' pic':'');
-    if(!p)return set(s,`<div class="hint">${ic('globe')}${over(x)?'This picture wasn’t kept':'The browser is starting'}</div>`);
-    if(!s.querySelector('img')||s.k!=x.key){s.h='';set(s,`<img alt="What Aura’s browser shows"><i id="dot" hidden></i>`);s.k=x.key}
+    if(!p)return set(s,`<div class="hint">${ic('globe')}${over(x)?'This picture wasn’t kept':'The first picture comes in a moment'}</div>`);
+    if(!s.querySelector('img')||s.k!=x.key){s.h='';set(s,`<img alt="What Aura sees"><i id="dot" hidden></i>`);s.k=x.key}
     const im=s.querySelector('img');if(im.at!==p.at){im.src='data:image/jpeg;base64,'+p.data;im.at=p.at}
     const d=$('dot');if(x.spot&&p.size[0]){d.hidden=false;d.style.left=100*x.spot[0]/p.size[0]+'%';d.style.top=100*x.spot[1]/p.size[1]+'%';if(d.n!=x.spot[2]){d.n=x.spot[2];d.classList.remove('hit');void d.offsetWidth;d.classList.add('hit')}}else d.hidden=true;
     return}

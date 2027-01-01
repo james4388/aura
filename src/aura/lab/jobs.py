@@ -36,6 +36,7 @@ class World:
     rng: random.Random
     sites: Any = None                                  # set by web()
     app: Any = None                                    # set by desk()
+    desktop: Any = None                                # a screen to work on that isn't this computer's
     elsewhere: Any = None                              # the container the work is done in, when not in the folder
     _site: Callable[[dict[str, Any]], Any] | None = None
     _desk: Callable[[dict[str, Any]], Any] | None = None
