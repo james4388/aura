@@ -30,4 +30,4 @@ jobs:
       - shell: bash
         run: |
           uv sync --frozen -q
-          for i in 1 2; do AURA_TRY_BUBBLE=1 uv run --frozen pytest -q -s --tb=short tests/test_bubble_real.py -k the_bubble 2>&1 | grep -v "^PICTURE" | cut -c1-300 ; done
+          for i in 1 2; do AURA_TRY_DESKTOP=1 AURA_TRY_PRINT=1 uv run --frozen pytest -q -s --tb=short tests/test_bubble_real.py -k the_bubble 2>&1 | grep -v "^PICTURE" | cut -c1-300 ; done
