@@ -783,13 +783,13 @@ def cmd_export(a: argparse.Namespace) -> int:
 
 def cmd_autopilot_test(a: argparse.Namespace) -> int:
     """How good and how quick a model is as Autopilot, on made-up steps."""
-    from .autopilot import PROMPT, question
+    from .autopilot import PROMPT
     from .autopilot_cases import CASES, score
     aura = _aura()
     try:
         model = aura.model("reviewer")
         pin, pout = getattr(getattr(model, "inner", model), "price", (0.0, 0.0))
-        read = sum(len(PROMPT) + len(question(c.goal, [], c.approval())) for c in CASES) / 3.5
+        read = sum(len(PROMPT) + len(c.text()) for c in CASES) / 3.5
         most = (read * pin + len(CASES) * 400 * pout) / 1e6
         print(f"{len(CASES)} made-up steps, one after another, with {model.name}. Nothing on this computer is touched." + (f"\nIt costs about ${most:.2f} at most, and stops at ${a.limit:.2f}." if most else ""))
         if most and not a.yes and input("Go on? y or n: ").strip().lower() not in ("y", "yes"):

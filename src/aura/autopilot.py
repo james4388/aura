@@ -13,6 +13,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -60,8 +61,10 @@ def step(a: Approval) -> str:
     return "<step>\n" + text.replace("<step>", "(step)").replace("</step>", "(/step)") + "\n</step>"
 
 
-def question(goal: str, said: list[str], a: Approval) -> str:
-    words = "# What the person asked for\n" + clip(goal, 4000) + ("\n\n# What they said later\n" + clip("\n".join(said), 2000) if said else "")
+def question(goal: str, said: list[str], a: Approval, now: datetime | None = None) -> str:
+    """What the reviewer reads. The date comes from this computer, so it can tell which day "Friday" is."""
+    now = now or datetime.now().astimezone()
+    words = f"# Now, on the person's computer\n{now:%A, %Y-%m-%d, %H:%M} (UTC{now:%z})\n\n# What the person asked for\n" + clip(goal, 4000) + ("\n\n# What they said later\n" + clip("\n".join(said), 2000) if said else "")
     return f"{words}\n\n# The step\n{step(a)}"
 
 
@@ -94,4 +97,3 @@ def review(run: "Run", a: Approval) -> Review:
     r.seconds = round(time.monotonic() - t0, 2)
     run.trace.add("review", tool=a.tool, risks=a.risks, answer=r.answer, why=r.why, seconds=r.seconds)
     return r
-
