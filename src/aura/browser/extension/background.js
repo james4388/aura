@@ -92,10 +92,12 @@ const BROWSER = {
   'Target.createTarget': p => turn(async () => {
     const at = group === null ? null : await chrome.tabGroups.get(group).catch(() => null);
     const tab = await chrome.tabs.create({url: 'about:blank', active: !p.background, ...(at ? {windowId: at.windowId} : {})});
-    const x = {target: await targetOf(tab.id), on: false};
-    mine.set(tab.id, x);
-    await put(tab.id, tab.windowId);
-    return {targetId: x.target};
+    try {
+      const x = {target: await targetOf(tab.id), on: false};
+      mine.set(tab.id, x);
+      for (let n = 0; ; n++) try { await put(tab.id, tab.windowId); break; } catch (e) { if (n > 9) throw e; await new Promise(r => setTimeout(r, 300)); }     // not while the person drags a tab
+      return {targetId: x.target};
+    } catch (e) { mine.delete(tab.id); await chrome.tabs.remove(tab.id).catch(() => {}); throw e; }      // or it would stay there, and the next try would open another
   }),
   'Target.attachToTarget': async p => {
     const tab = tabOf(p.targetId), x = mine.get(tab);

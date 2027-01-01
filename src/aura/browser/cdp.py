@@ -23,9 +23,10 @@ class CDP:
         self._ids = itertools.count(1)
         self._wait: dict[int, "queue.Queue[dict[str, Any]]"] = {}
         self._on: list[Callable[[str, dict[str, Any], str], None]] = []
+        self._late: dict[int, Callable[[dict[str, Any]], None]] = {}       # what to do with an answer nobody waits for any more
         self._send_lock = threading.Lock()
         self.closed = False
-        self._events: "queue.Queue[tuple[str, dict[str, Any], str] | None]" = queue.Queue()
+        self._events: "queue.Queue[tuple[Any, dict[str, Any], str] | None]" = queue.Queue()
         threading.Thread(target=self._read, name="aura-cdp", daemon=True).start()
         threading.Thread(target=self._dispatch, name="aura-cdp-events", daemon=True).start()
 
@@ -40,6 +41,8 @@ class CDP:
                     q = self._wait.get(m["id"])
                     if q:
                         q.put(m)
+                    elif (fn := self._late.pop(m["id"], None)) and "result" in m:
+                        self._events.put((fn, m["result"], ""))
                 else:
                     self._events.put((m["method"], m.get("params", {}), m.get("sessionId", "")))
         except (ConnectionClosed, OSError, ValueError):
@@ -52,16 +55,16 @@ class CDP:
     def _dispatch(self) -> None:
         """Handlers may make calls of their own, so they run off the reading thread."""
         while (e := self._events.get()) is not None:
-            for fn in list(self._on):
+            for fn in [lambda *e: e[0](e[1])] if callable(e[0]) else list(self._on):
                 try:
                     fn(*e)
                 except CDPError:
                     pass
 
     def call(self, method: str, params: dict[str, Any] | None = None, session: str = "", timeout: float = 30,
-             until: Callable[[], Any] | None = None) -> dict[str, Any]:
+             until: Callable[[], Any] | None = None, late: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
         """Ask and wait for the answer. ``until`` gives up waiting early once it is true:
-        a click that opens a question box isn't answered before the box is."""
+        a click that opens a question box isn't answered before the box is. ``late`` gets an answer that comes after all."""
         if self.closed:
             raise CDPError("the browser was closed")
         n = next(self._ids)
@@ -87,6 +90,11 @@ class CDP:
                         if time.monotonic() > end:
                             raise
         except queue.Empty:
+            if late is not None:
+                self._late[n] = late
+                self._wait.pop(n, None)
+                if not q.empty() and self._late.pop(n, None) and "result" in (got := q.get()):       # it came in that very moment
+                    return got["result"]
             raise CDPError(f"the browser didn't answer {method} within {timeout:.0f} s") from None
         except (ConnectionClosed, OSError) as e:
             raise CDPError("the browser was closed") from e

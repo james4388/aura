@@ -541,3 +541,34 @@ fill('row');let n=0;go.onclick=()=>fill('again '+(++n));</script>"""
     a = web()
     t = go(a, call("browser_open", url=site + "/busy"), *[lambda t: call("browser_click", ref=ref(t[0].text, '"Go"')), call("browser_look")] * 12)
     assert "again 12 " in t[-1].text and not [r for r in _rows(a) if r["kind"] == "crash"]
+
+
+def test_a_tab_that_comes_too_late_or_cant_be_held_is_closed_again(web, site, monkeypatch):
+    from aura.browser import chrome as C
+    from aura.browser.cdp import CDPError
+    a = web()
+    go(a, call("browser_open", url=site + "/"))
+    b, run = a.browser, a.new_run("x")
+    count = lambda: sum(t["type"] == "page" for t in b.cdp.call("Target.getTargets")["targetInfos"])            # noqa: E731
+    was, real = count(), b.cdp.call
+    monkeypatch.setattr(b.cdp, "call", lambda m, p=None, *x, **kw: real(m, p, *x, **kw | ({"timeout": 0} if m == "Target.createTarget" else {})))
+    for _ in range(3):                               # Chrome answers, but after Aura stopped waiting: each of these left a tab behind
+        try:
+            b.open_tab(run)
+        except CDPError as e:
+            assert "within 0 s" in str(e)
+    monkeypatch.setattr(b.cdp, "call", real)
+    end = time.monotonic() + 5
+    while count() > was + len(b.tabs(run)) and time.monotonic() < end:
+        time.sleep(0.05)
+    assert count() == was + len(b.tabs(run))
+    was = count()
+
+    def broken(*a, **kw):
+        raise CDPError("no")
+    monkeypatch.setattr(C, "Page", broken)
+    with pytest.raises(CDPError):
+        b.open_tab(run)
+    while count() > was and time.monotonic() < end + 5:      # Chrome says yes before the tab is gone
+        time.sleep(0.05)
+    assert count() == was
