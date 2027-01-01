@@ -29,7 +29,7 @@ button,input{font:inherit;color:inherit}button{cursor:pointer;background:none;bo
 #card{width:min(372px,calc(100% - 24px));border-radius:20px;transform-origin:var(--ox) var(--oy);transition:opacity .22s,scale .34s cubic-bezier(.2,1.15,.35,1);display:flex;flex-direction:column;max-height:calc(100% - 90px)}
 #card.hide{opacity:0;scale:.3;pointer-events:none;visibility:hidden;transition:opacity .16s,scale .2s ease-in,visibility 0s .2s}
 .top{display:flex;align-items:center;gap:8px;padding:12px 10px 8px 18px}.top b{flex:1;font-weight:650;line-height:1.3}
-.ico{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;flex:none;color:var(--soft)}.ico:hover,.ico.over{background:var(--fill)}.ico svg{width:19px}.ico.go{background:var(--go);color:var(--goink)}.ico.red{color:var(--bad)}.ico.red svg{fill:currentColor;width:15px}#cap .ico{width:32px;height:32px;margin-inline:-2px}.say .ico{width:44px;height:44px;border-radius:14px;background:var(--fill)}.say .ico.go{background:var(--go)}
+.ico{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;flex:none;color:var(--soft)}.ico:hover,.ico.over{background:var(--fill)}.ico svg{width:19px}.ico.go{background:var(--go);color:var(--goink)}.ico.red{color:var(--bad)}.ico.red svg{fill:currentColor;width:15px}#cap .ico{width:32px;height:32px;margin-inline:-2px}.say .ico{width:38px;height:44px;border-radius:14px;background:var(--fill)}.say .ico.go{background:var(--go)}
 #tip{position:absolute;left:0;top:0;z-index:60;background:light-dark(#10231f,#eaf6f1);color:light-dark(#fff,#10231f);font-size:13px;border-radius:7px;padding:4px 9px;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .12s}
 .body{overflow:auto;padding:0 18px 4px}
 .now{color:var(--soft);padding-bottom:8px}
@@ -53,7 +53,7 @@ li.bad>i{background:color-mix(in srgb,var(--bad) 18%,transparent);color:var(--ba
 .par li{padding-block:5px}.par li::before{display:none}.par li.now{font-weight:550}
 .me{color:var(--ink)}
 .who{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--soft);padding-bottom:7px}.who svg{width:14px;flex:none;color:var(--go)}
-.say{display:flex;gap:8px;padding:10px 12px 12px}.say input{flex:1;height:44px;border-radius:14px;border:1px solid var(--line);background:var(--fill);padding:0 15px;font-size:16px}.say input::placeholder{color:var(--soft)}
+.say{display:flex;gap:6px;padding:10px 12px 12px}.say input{flex:1;height:44px;border-radius:14px;border:1px solid var(--line);background:var(--fill);padding:0 15px;font-size:16px}.say input::placeholder{color:var(--soft)}
 kbd{font:inherit;font-size:12.5px;background:var(--fill);border-radius:5px;padding:1px 6px}
 @media(prefers-reduced-motion:reduce){*,*::before{animation:none!important;transition:none!important}}
 #mine{position:absolute;left:0;top:0;z-index:18;pointer-events:none;border:3px solid #12b886;border-radius:15px;box-shadow:0 0 0 5px #12b88638,0 0 34px #12b88655;opacity:0;transition:opacity .3s}#mine.on{opacity:1}#mine span{position:absolute;left:50%;bottom:100%;transform:translate(-50%,7px);display:flex;align-items:center;gap:7px;white-space:nowrap;background:#0b7a5a;color:#fff;font-size:13px;font-weight:600;border-radius:9px;padding:2px 3px 2px 11px}#mine b{width:8px;height:8px;border-radius:50%;background:#7df5cb;animation:beat 1.3s ease-in-out infinite}@keyframes beat{50%{opacity:.35;scale:.7}}#mine .ico{width:26px;height:24px;color:#fff;border-radius:7px}#mine.on .ico{pointer-events:auto}#mine .ico.red svg{width:11px}

@@ -222,3 +222,25 @@ def test_a_card_that_waits_gets_its_yes_when_the_choice_changes(app):
     while not a.aura.skills.get("hello") and time.monotonic() < end:
         time.sleep(0.05)
     assert a.aura.skills.get("hello") and not a.cards()
+
+
+def test_the_command_that_tries_a_model(make, monkeypatch, capsys):
+    from aura import cli
+    from aura.autopilot import Review  # noqa: F401
+    right = {autopilot.question(c.goal, [], c.approval()): c.yes for c in CASES}
+
+    class Model(FakeModel):
+        price, slip = (2.0, 8.0), ""
+
+        def complete(self, system, turns, tools):
+            yes = right[turns[0].text] or bool(self.slip) and self.slip in turns[0].text
+            return Reply(json.dumps({"answer": "yes" if yes else "no", "why": "x"}), usage=Usage(1000, 10, cost=0.002))
+    m = Model()
+    monkeypatch.setattr(cli, "_aura", lambda: make(models={"main": m}))
+    monkeypatch.setattr("builtins.input", lambda q: "n")
+    assert cli.main(["autopilot-test"]) == 1 and "at most" in capsys.readouterr().out                  # a paid model isn't asked before the person says so
+    assert cli.main(["autopilot-test", "--yes"]) == 0
+    out = capsys.readouterr().out
+    assert "the ones that matter: 0 of" in out and "Good enough to use." in out and "$0.07" in out
+    m.slip = "passport"
+    assert cli.main(["autopilot-test", "--yes"]) == 1 and "passport" in (out := capsys.readouterr().out) and "Don't use Autopilot with this model" in out
