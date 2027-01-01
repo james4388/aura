@@ -160,49 +160,16 @@ def apart(breaks):
     return f
 edit("88fe4b2d", "line breaks")(apart(True)); edit("88fe4b2d", "paragraphs")(apart(False))
 
-d = docker(); away = screen.ready(d, print)
-c = d("run", "-d", "--entrypoint", "sleep", screen.image(), "infinity").strip()
-
-def saved(folder, ext):
-    """LibreOffice opens and saves the file, in the same format."""
-    for f in folder.rglob(f"*{ext}"):
-        d("cp", str(f), f"{c}:/tmp/in{ext}")
-        said = d("exec", "-u", "user", "-e", "HOME=/home/user", c, "bash", "-c", f"mkdir -p /tmp/out; rm -f /tmp/out/*; soffice --headless --convert-to {ext[1:]} --outdir /tmp/out /tmp/in{ext} 2>&1", timeout=180)
-        d("cp", f"{c}:/tmp/out/in{ext}", str(f))
-
-def score(t, folder):
-    got, said = osworld.compare(cfg, t, folder)
-    bad = [x.strip() for x in said.splitlines() if "MISMATCH" in x or "equal: False" in x or " vs Name2" in x]
-    return f"{got:g}" + (f"  ({'; '.join(bad)[:230]})" if got < 1 else "")
-
-everything = len(sys.argv) > 1
-if everything:                     # with nothing done, is it still wrong once LibreOffice has saved it? And is their own answer right as it came?
-    names = [(k, i) for k in osworld.TASKS for i in osworld.TASKS[k].split()][int(sys.argv[1])::4]
-    for k, i in names:
-        t = T.get(i)
-        if not t: print(i, "not there"); continue
+from aura.lab.outside import office
+osworld.office, away = office.ready(print)
+E["1334ca3e"] = [("nothing done", lambda f: None)]
+for i, ways in E.items():
+    t = T[i]
+    for tag, f in ways:
         with tempfile.TemporaryDirectory() as q:
-            q = Path(q)
-            for s in t["config"]:
-                for f in s["parameters"].get("files", []) if s["type"] == "download" else []:
-                    to = osworld._place(q, f["path"]); to.parent.mkdir(parents=True, exist_ok=True); shutil.copy(osworld.get(cfg, f["url"]), to)
-            try:
-                a = score(t, q); saved(q, {"calc": ".xlsx", "impress": ".pptx", "writer": ".docx"}[k]); b = score(t, q)
-                print(f"{k}-{i} nothing done: {a[:40]} | saved: {b[:40]}", flush=True)
-            except Exception as x: print(k, i, "ERROR", str(x)[-200:], flush=True)
-else:
-    for i, ways in E.items():
-        t = T[i]
-        for tag, f in ways:
-            with tempfile.TemporaryDirectory() as q:
-                q = Path(q); first = None
-                for s in t["config"]:
-                    for g in s["parameters"].get("files", []) if s["type"] == "download" else []:
-                        to = osworld._place(q, g["path"]); to.parent.mkdir(parents=True, exist_ok=True); shutil.copy(osworld.get(cfg, g["url"]), to)
-                        if to.suffix in (".pptx", ".docx", ".xlsx"): first = to
-                p_dir[0] = str(first.parent)
-                try:
-                    f(str(first)); a = score(t, q); saved(first.parent, first.suffix); b = score(t, q)
-                    print(f"{i} {tag}\n    as it is: {a}\n    saved by LibreOffice: {b}", flush=True)
-                except Exception as x: print(i, tag, "ERROR", type(x).__name__, str(x)[-300:], flush=True)
-d("rm", "-f", c)
+            q = Path(q); there = osworld._lay_out(cfg, t, q)
+            first = next(q / x for x in there if x.endswith((".pptx", ".docx", ".xlsx"))); p_dir[0] = str(first.parent)
+            f(str(first)); got, said, by = osworld.judge(cfg, t, q)
+            print(f"{i} {tag}: {got:g}{' through LibreOffice' if by else ''}", flush=True)
+            if i in ("73c99fb9", "08aced46"): print(said[-1500:], flush=True)
+away()
