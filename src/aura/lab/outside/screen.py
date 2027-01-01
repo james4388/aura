@@ -230,7 +230,7 @@ def score(cfg: "Config", c: Computer, t: dict[str, Any], folder: Path) -> str:
                         to.parent.mkdir(parents=True, exist_ok=True)
                         with contextlib.suppress(ToolError):
                             to.write_bytes(c.box.sh('cat "$1"', p))
-                elif r and r.get("type") not in ("cloud_file", "rule"):
+                elif r and r.get("type") not in (*osworld.GOLD, "rule"):
                     r["_text"] = c.seen(r)
     except (ToolError, KeyError) as x:
         raise RuntimeError(f"it couldn't be scored: {x}") from None
@@ -249,7 +249,7 @@ def sound(cfg: "Config", say: Callable[[str], None], only: Callable[[str], bool]
         if left_out(name, t) or not only(name):
             continue
         e, t0, got = t["evaluator"], time.monotonic(), []
-        both = [(r, x) for r, x in zip(osworld._all(e.get("result") or []), osworld._all(e.get("expected") or [])) if x and x.get("type") == "cloud_file" and r.get("type") == "vm_file"]
+        both = [(r, x) for r, x in zip(osworld._all(e.get("result") or []), osworld._all(e.get("expected") or [])) if x and x.get("type") in osworld.GOLD and r.get("type") == "vm_file"]
         both = both[:1] if e.get("conj") == "or" else both
         answer = {p: u for r, x in both for p, u in zip(osworld._all(r["path"]), osworld._all(x["path"])) if Path(p).suffix == Path(u).suffix}
         for a in (None, answer)[: 2 if answer else 1]:

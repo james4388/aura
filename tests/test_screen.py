@@ -86,10 +86,10 @@ def test_the_hands_reach_into_the_container(docker):
             time.sleep(0.3)
         box = next(n for n in s.tree(w.window_id).walk() if Action.SET_VALUE in n.actions and n.bounds and n.bounds.height > 100)
         s.click(*box.bounds.center)
-        s.type("Grüße, 42")
+        s.type("Grüße aus Đà Nẵng, 42")
         s.press(["ctrl"], "a")
         time.sleep(0.5)
-        assert any(n.value == "Grüße, 42" for n in s.tree(w.window_id).walk())
+        assert "Grüße aus Đà Nẵng, 42" in [n.value for n in s.tree(w.window_id).walk() if n.value]
         im, area = s.grab(Bounds(10, 10, 300, 200))
         assert im.size == (300, 200) and area.x == 10
         assert any(n.role is Role.BUTTON for n in s.tree(w.window_id).walk())

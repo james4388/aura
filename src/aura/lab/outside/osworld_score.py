@@ -97,12 +97,10 @@ def main() -> None:
         if "_text" in r:
             return text(r)
         out = []
-        for n, p in enumerate(listed(r["path"])):
-            f = folder / p.removeprefix("/home/user/")
-            if n not in r.get("gives", [0]):
-                continue
+        for n, p in enumerate(listed(r["path"])):       # all of them go there: what a sheet looks like printed is looked for beside it
+            f, wanted = folder / p.removeprefix("/home/user/"), n in r.get("gives", [0])
             if not f.is_file():
-                out.append(None)
+                out += [None] if wanted else []
                 continue
             to = work / listed(r["dest"])[n]
             to.write_bytes(f.read_bytes())
@@ -111,7 +109,7 @@ def main() -> None:
                     work_out(to)
                 except Exception as x:
                     logging.info("formulas not worked out: %s", x)
-            out.append(str(to))
+            out += [str(to)] if wanted else []
         return out[0] if len(out) == 1 else out
 
     def expected(x):
@@ -121,7 +119,13 @@ def main() -> None:
             return text(x)
         if x["type"] == "vm_file":
             return result(x)
-        got = [q["want"][p] for n, p in enumerate(listed(x["path"])) if n in x.get("gives", [0])]
+        got = []
+        for n, p in enumerate(listed(x["path"])):
+            f = Path(q["want"][p])
+            if x.get("multi"):
+                f = work / x["dest"][n]
+                f.write_bytes(Path(q["want"][p]).read_bytes())
+            got += [str(f)] if n in x.get("gives", [0]) else []
         return got[0] if len(got) == 1 else got
 
     names = listed(e["func"])
