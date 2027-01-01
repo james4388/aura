@@ -62,6 +62,8 @@ e246f6d8 e528b65e""",
 }
 HOME = "/home/user/"
 GOLD = ("cloud_file", "local_file")
+#: A few tasks are scored by how near a color or a place is, and a right answer that isn't to the hair gets a little under 1.
+RIGHT = 0.9
 _lock = threading.Lock()
 
 
@@ -192,7 +194,7 @@ def _build(cfg: "Config", d: dict[str, Any]) -> Any:
         def check(_: str) -> str:
             nonlocal said
             score, said = compare(cfg, d, w.folder)
-            return "" if score >= 1 else f"OSWorld's code gives it {score:g} of 1" + (f": {said}" if said else "")
+            return "" if score >= RIGHT else f"OSWorld's code gives it {score:g} of 1" + (f": {said}" if said else "")
         opened = there[0]
         return Task(f"{d['instruction'].strip()}\n\nThe file this is about is {opened}, in your folder" + (f", which also has {', '.join(there[1:])}" if there[1:] else "")
                     + ". I had it open in LibreOffice, but it's closed now: change the file itself and save it under the same name, unless I asked for another one. Where I say Desktop or /home/user, I mean that folder. "
