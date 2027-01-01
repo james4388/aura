@@ -34,3 +34,18 @@ jobs:
           screen.sound(cfg, lambda s: print(s[:330], flush=True), lambda n: n in names)
           P
           uv run python /tmp/part.py ${{ matrix.part }}
+  bench:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@v6
+        with: { enable-cache: false }
+      - run: |
+          uv sync -q
+          python3 probe_fake.py &
+          docker image ls -q | wc -l
+          yes y | uv run aura lab bench --report out.json --at 127.0.0.1:8777 m:1 --outside desktop --minutes 12 --watch --yes > said.txt 2>&1 || echo "ENDED $?"
+          cut -c1-260 said.txt | tail -70
+          ls -la *.zip *.json; docker ps -a; docker image ls
