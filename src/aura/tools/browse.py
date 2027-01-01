@@ -113,7 +113,13 @@ def browser_type(run: "Run", ref: str, text: str, enter: bool = False, append: b
     a, target = p.about(ref), p.js("target", ref)
     now = p.type(ref, text, append)
     said = f'"{a["name"]}" now reads "{clip(now, 300)}".'
-    if not append and " ".join(now.split()) != " ".join(text.split()):
+    if a.get("code"):
+        want = text.replace("\r\n", "\n")
+        right = now.endswith(want) if append else now == want
+        said = (f"The code editor now holds exactly your text, {len(now.splitlines())} lines." if right and not append else "Your text is at the end of the code editor now, exactly as you gave it." if right else
+                f"The code editor took your text. I can only see the {len(now.splitlines())} lines on the screen, and those are as you gave them." if now.strip() and now.strip() in want else
+                f"The code editor doesn't show quite what you gave. It shows:\n{clip(now, 2000)}\n")
+    elif not append and " ".join(now.split()) != " ".join(text.split()):
         said += " That is not quite what you typed; the page may have changed it."
     if enter:
         p.press("Enter")
@@ -318,7 +324,7 @@ TOOLS = [
     Tool("browser_look", "Read the current page again: its text, and a ref like [e12] for each control.", {}, browser_look, reads=True),
     Tool("browser_click", "Click a control. You get back what changed.", {"ref": REF, "times": i("2 for a double click"), "right": b("Right click")},
          browser_click, ["ref"], group="ui", risk=_click_risk),
-    Tool("browser_type", "Replace what is in a box, pick a choice in a list (give its words), or set a date (YYYY-MM-DD).",
+    Tool("browser_type", "Replace what is in a box, pick a choice in a list (give its words), or set a date (YYYY-MM-DD). In a code editor your text takes the place of all that is there, exactly as you give it.",
          {"ref": REF, "text": s("What to type or pick"), "enter": b("Press Enter after. In a form that sends it"), "append": b("Add to what is there instead")},
          browser_type, ["ref", "text"], group="ui", risk=_type_risk),
     Tool("browser_fill", "Fill in several boxes and lists of a form in one step, and then click its button if you want. Quicker than one box at a time.",

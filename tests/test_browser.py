@@ -496,3 +496,48 @@ def test_a_page_that_is_open_is_gone_to_and_not_opened_twice(web, site):
     a = web()
     t = go(a, call("browser_open", url=site + "/"), call("browser_open", url=site + "/two", new_tab=True), call("browser_open", url=site + "/"), call("browser_open", url=site + "/two", new_tab=True), call("browser_tabs"))
     assert "open already, in tab 1" in t[2].text and "Tea shop" in t[2].text and "open already, in tab 2" in t[3].text and len(t[4].text.splitlines()) == 2
+
+
+EDITOR = """<title>Problem</title><h1>Problem</h1><div class="monaco-editor" style="position:relative;width:400px;height:200px">
+<textarea class="inputarea" aria-label="Editor content" style="position:absolute;width:1px;height:1px;border:0;padding:0;opacity:.01;top:60px"></textarea>
+<div class="view-lines" style="position:absolute;inset:0"><div class="view-line" style="position:absolute;top:20px;height:20px">  b</div><div class="view-line" style="position:absolute;top:0;height:20px">a {</div></div></div><button>Run</button>
+<script>
+let text = 'a {\\n  b\\n}', root = document.querySelector('.monaco-editor');
+const draw = () => root.querySelector('.view-lines').innerHTML = text.split('\\n').slice(0, 6).map((x, i) => `<div class="view-line" style="position:absolute;top:${i * 20}px;height:20px">${x.replaceAll(' ', '&nbsp;')}</div>`).reverse().join('');
+const model = {getValue: () => text, getFullModelRange: () => 'all'};
+if (location.search !== '?closed') window.monaco = {editor: {getEditors: () => [{getDomNode: () => root, getModel: () => model, getRawOptions: () => ({readOnly: location.search === '?fixed'}), focus() {}, pushUndoStop() {}, executeEdits: (_, [e]) => { text = e.text; draw(); }}]}};
+document.querySelector('textarea').addEventListener('paste', (e) => { text = e.clipboardData.getData('text/plain'); e.preventDefault(); draw(); });
+draw();
+</script>"""
+
+
+def test_a_code_editor_is_read_and_filled_exactly(web, site):
+    PAGES["/code"] = EDITOR
+    code = "def f(x):\n    if x:\n        return [1, (2)]\n\n    return {}\n"
+    box = lambda t: ref(t[0].text, '"Editor content"')                                               # noqa: E731
+    t = go(web(), call("browser_open", url=site + "/code"), lambda t: call("browser_type", ref=box(t), text=code), lambda t: call("browser_type", ref=box(t), text="# end\n", append=True), call("browser_script", code="text"))
+    assert "(code editor):\n  | a {\n  |   b\n  | }" in t[0].text, t[0].text
+    assert "exactly your text, 5 lines" in t[1].text and "+  |         return [1, (2)]" in t[1].text and "exactly as you gave it" in t[2].text, [x.text for x in t]
+    assert code + "# end" in t[3].text
+    t = go(web(), call("browser_open", url=site + "/code?closed"), lambda t: call("browser_type", ref=box(t), text=code), call("browser_script", code="text"), call("browser_open", url=site + "/code?fixed"),
+           lambda t: call("browser_type", ref=ref(t[3].text, '"Editor content"'), text=code))
+    assert "only what is on the screen" in t[0].text and "  | a {\n  |   b\n" in t[0].text and "exactly your text" in t[1].text and code.rstrip() in t[2].text, [x.text for x in t]
+    assert not t[4].ok and "read-only" in t[4].text
+
+
+def test_clicks_are_heard_in_frames_and_closed_off_parts_too(web, site):
+    PAGES["/parts"] = """<title>Parts</title><div id=a>plus one</div><div id=h></div><iframe srcdoc="<p id=c>plus three</p><script>document.getElementById('c').addEventListener('click',()=>{c.textContent='three pressed'})</script>"></iframe>
+<script>a.addEventListener('click',()=>1);const r=h.attachShadow({mode:'open'});r.innerHTML='<p>plus two</p>';r.firstChild.addEventListener('click',()=>{r.firstChild.textContent='two pressed'})</script>"""
+    t = go(web(), call("browser_open", url=site + "/parts"), call("browser_look"), lambda t: call("browser_click", ref=ref(t[1].text, '"plus two"')), lambda t: call("browser_click", ref=ref(t[1].text, '"plus three"')))
+    assert all(f'button "plus {n}"' in t[1].text for n in ("one", "two", "three")), t[1].text
+    assert "two pressed" in t[2].text and "three pressed" in t[3].text
+
+
+def test_looking_again_and_again_doesnt_crash_the_page(web, site):
+    """What a page listens to was asked for in a way that made Chrome's page fall over moments later."""
+    PAGES["/busy"] = """<title>Busy</title><h1>Busy</h1><button id=go>Go</button><div id=list></div><script>
+const fill=(w)=>{list.innerHTML='';for(let i=0;i<700;i++){const d=document.createElement('div');d.textContent=w+' '+i;d.addEventListener('click',()=>{d.title=i});d.addEventListener('pointerdown',()=>{});list.append(d)}};
+fill('row');let n=0;go.onclick=()=>fill('again '+(++n));</script>"""
+    a = web()
+    t = go(a, call("browser_open", url=site + "/busy"), *[lambda t: call("browser_click", ref=ref(t[0].text, '"Go"')), call("browser_look")] * 12)
+    assert "again 12 " in t[-1].text and not [r for r in _rows(a) if r["kind"] == "crash"]

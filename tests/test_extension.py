@@ -282,6 +282,33 @@ def test_after_an_update_of_aura_the_extension_is_the_new_one(make, theirs):
     b.close()
 
 
+def test_it_finds_its_way_back_by_itself(make, theirs, site, person):  # noqa: F811
+    """The program between them went away. The extension starts it again, and Aura waits for that instead of asking."""
+    import signal
+    a = linked(make)
+    f = next(x for x in (theirs.home / "chrome").glob("*.json") if x.stem.isdigit())
+    os.kill(int(f.stem), signal.SIGTERM)
+    time.sleep(0.2)
+    f.unlink(missing_ok=True)
+    t = go(a, call("browser_open", url=site + "/"))
+    assert "Tea shop" in t[0].text and not person.questions
+    rows = _rows(a)
+    assert any(r["kind"] == "note" and "waiting for the extension" in r["text"] for r in rows) and next(r for r in rows if r["kind"] == "browser")["waited"] < 5
+
+
+def test_a_chrome_that_doesnt_answer_doesnt_hold_it_up(make, theirs, site, person):  # noqa: F811
+    from websockets.sync.server import serve
+    with serve(lambda ws: [None for _ in ws], "127.0.0.1", 0) as stuck:
+        import threading
+        threading.Thread(target=stuck.serve_forever, daemon=True).start()
+        a, t0 = linked(make), time.monotonic()
+        (theirs.home / "chrome" / "1.json").write_text(json.dumps({"port": stuck.socket.getsockname()[1], "secret": "x"}))
+        t = go(a, call("browser_open", url=site + "/"))
+        assert "Tea shop" in t[0].text and time.monotonic() - t0 < 15 and not person.questions
+        assert any(r["kind"] == "note" and "gave no answer" in r["text"] for r in _rows(a))
+        stuck.shutdown()
+
+
 def test_the_setting_puts_it_there_and_takes_it_away(tmp_path, monkeypatch):
     from aura.app import setup
     shown = []

@@ -64,6 +64,7 @@
     const doc = el.getRootNode(), by = el.getAttribute('aria-labelledby');
     if (by) { const s = squash(by.split(/\s+/).map((i) => { const x = doc.getElementById && doc.getElementById(i); return x ? x.textContent : ''; }).join(' ')); if (s) return clip(s); }
     if (el.getAttribute('aria-label')) return clip(el.getAttribute('aria-label'));
+    if (editorOf(el)) return 'Code';
     const t = tag(el);
     if (t === 'input' && /^(button|submit|reset)$/.test(el.type)) return clip(el.value || (el.type === 'submit' ? 'Submit' : el.type === 'reset' ? 'Reset' : ''));
     if (/^(input|select|textarea)$/.test(t)) {
@@ -139,6 +140,15 @@
     return all[all.length - 1] || null;
   };
 
+  // A code editor draws only the lines on the screen, and its real box is hidden under them. Aura asks the editor itself for its text; what is drawn is the second best.
+  const EDITORS = '.monaco-editor,.cm-editor,.CodeMirror,.ace_editor';
+  const boxOf = (ed) => [...ed.querySelectorAll('.inputarea,.native-edit-context,.cm-content,.CodeMirror textarea,.ace_text-input,textarea,[role=textbox]')].find((x) => !x.closest('.find-widget,.cm-panel')) || null;
+  const editorOf = (el) => { const ed = el.closest && el.closest(EDITORS); return ed && boxOf(ed) === el ? ed : null; };
+  const drawn = (ed) => {
+    const rows = [...ed.querySelectorAll('.view-line,.cm-line,.CodeMirror-line,.ace_line')].filter((r) => r.getBoundingClientRect().height > 0);
+    return rows.map((r) => [r.getBoundingClientRect().top, (r.textContent || '').replace(/[\u00a0\u200b]/g, (c) => c === '\u200b' ? '' : ' ')]).sort((a, b) => a[0] - b[0]).map((x) => x[1]).join('\n');
+  };
+
   const walk = (root, near) => {
     const lines = []; let buf = '';
     const flush = (pre = '') => { const s = squash(buf); if (s === '-') return; buf = ''; if (s && !/^[|\s]+$/.test(s)) lines.push(pre + clip(s, 600)); };
@@ -149,6 +159,8 @@
       if (/^(script|style|noscript|template|head|link|meta)$/.test(t) || n.getAttribute('aria-hidden') === 'true' && !n.querySelector('input,button,a')) return;
       if (t === 'option' || !visible(n)) return;
       if (near && t !== 'body' && t !== 'html') { const r = n.getBoundingClientRect(); if (r.height > 0 && (r.bottom < -near || r.top > innerHeight + near)) return; }
+      const box = n.matches(EDITORS) && boxOf(n);
+      if (box) { flush(); lines.push(`[${idOf(box)}] textbox "${nameOf(box)}" (code editor)`); return; }
       const role = roleOf(n);
       if (role) {
         flush(); lines.push(lineOf(n, role));
@@ -218,8 +230,15 @@
       const el = get(id); if (!el) return null;
       const role = roleOf(el) || 'text', form = el.form || el.closest('form');
       const send = form && form.querySelector('button:not([type=button]):not([type=reset]),input[type=submit],input[type=image]');
-      return { role, name: nameOf(el), looks: nameOf(el) ? '' : looksOf(el), secret: secret(el), href: el.href || '', type: el.type || '', submit: send ? nameOf(send) : '', ...around(el) };
+      return { role, name: nameOf(el), looks: nameOf(el) ? '' : looksOf(el), secret: secret(el), href: el.href || '', type: el.type || '', submit: send ? nameOf(send) : '', code: !!editorOf(el), ...around(el) };
     },
+    // what a paste does, without touching the person's clipboard
+    paste: (id, text) => {
+      const el = get(id); if (!el) return false; el.focus();
+      const d = new DataTransfer(); d.setData('text/plain', text);
+      return !el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+    },
+    drawn: (id) => { const el = get(id), ed = el && editorOf(el); return ed ? drawn(ed) : ''; },
     under: (x, y) => {
       let el = deepHit(document, x, y); while (el && tag(el) === 'iframe' && el.contentDocument) { const r = el.getBoundingClientRect(); x -= r.left; y -= r.top; el = deepHit(el.contentDocument, x, y); }
       let n = el; while (n && n.nodeType === 1 && !roleOf(n)) n = n.parentElement || (n.getRootNode() || {}).host;
@@ -253,7 +272,13 @@
     // where to click: scrolled into view, and checked that nothing covers it
     spot: (id) => {
       const el = get(id); if (!el) return { gone: true };
-      const c = tag(el) === 'label' ? el.control || el : el;
+      const c = tag(el) === 'label' ? el.control || el : el, ed = editorOf(el);
+      if (ed) {                                    // its box is a dot somewhere under the text: a click on the text is what brings the keyboard there
+        ed.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+        const r = (ed.querySelector('.view-lines,.cm-content,.CodeMirror-lines,.ace_content') || ed).getBoundingClientRect(), e = ed.getBoundingClientRect(), [ox, oy] = offset(ed);
+        const x = (Math.max(r.left, e.left) + Math.min(r.right, e.right)) / 2, y = Math.max(r.top, e.top, 0) + 12, hit = deepHit(ed.ownerDocument, x, y);
+        return hit && contains(ed, hit) ? { x: x + ox, y: y + oy } : { why: hit ? `it is covered by ${tag(hit)} "${clip(textOf(hit), 60)}"` : 'it is outside the visible page' };
+      }
       if (c.disabled || c.getAttribute('aria-disabled') === 'true') return { why: 'it is disabled' };
       el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       const shown = tag(el) === 'input' && el.closest('label') && !(el.checkVisibility && el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) ? el.closest('label') : el;

@@ -186,6 +186,13 @@ class Browser:
         for url in link.places(home):
             try:
                 cdp = CDP(url, 2)
+                try:
+                    cdp.call("Browser.getVersion", timeout=4)      # at once, or something is stuck there; the next one may do
+                except CDPError as e:
+                    if run is not None:
+                        run.trace.add("note", text=f"the extension in the person's Chrome gave no answer: {clip(str(e), 200)}")
+                    cdp.close()
+                    raise
                 self.pages.clear()
                 self.given.clear()
                 self._cdp, self._proc, self.own, self.linked = cdp, None, True, True
@@ -395,6 +402,44 @@ CRASHES = 3                                          # after so many in one job 
 
 #: The page, and the parts of it that are closed off in their own root.
 ROOTS = "(()=>{const out=[document],go=r=>{for(const e of r.querySelectorAll('*'))if(e.shadowRoot){out.push(e.shadowRoot);go(e.shadowRoot)}};go(document);return out})()"
+#: Asks a code editor for its text, or gives it another one, through the editor's own functions: typed in, a text gets indentation and brackets the editor adds.
+CODE = """function(text, add) {
+  // an argument that is null doesn't get through an extension at all, hence == and !=
+  const put = (was) => add ? was + text : text;
+  const mon = this.closest('.monaco-editor'), cm5 = this.closest('.CodeMirror'), cm6 = this.closest('.cm-editor'), ace = this.closest('.ace_editor'), win = this.ownerDocument.defaultView;
+  if (mon && win.monaco && win.monaco.editor) {
+    const all = win.monaco.editor.getEditors ? win.monaco.editor.getEditors() : [], ed = all.find((e) => e.getDomNode && mon.contains(e.getDomNode()) || e.getDomNode && e.getDomNode() && e.getDomNode().contains(mon));
+    const models = win.monaco.editor.getModels ? win.monaco.editor.getModels() : [], m = ed ? ed.getModel() : models.length === 1 ? models[0] : null;
+    if (!m) return null;
+    if (text == null) return [m.getValue(), ''];
+    const want = put(m.getValue());
+    if (ed) {
+      if (ed.getRawOptions && ed.getRawOptions().readOnly) return [m.getValue(), 'it is read-only'];
+      ed.focus(); ed.pushUndoStop(); ed.executeEdits('aura', [{range: m.getFullModelRange(), text: want}]); ed.pushUndoStop();
+    } else m.setValue(want);
+    return [m.getValue(), ''];
+  }
+  if (cm5 && cm5.CodeMirror) {
+    const e = cm5.CodeMirror;
+    if (text != null && e.getOption('readOnly')) return [e.getValue(), 'it is read-only'];
+    if (text != null) { e.focus(); e.setValue(put(e.getValue())); }
+    return [e.getValue(), ''];
+  }
+  if (cm6) {
+    const c = cm6.querySelector('.cm-content'), v = c && (c.cmView && c.cmView.view || c.cmTile && c.cmTile.view);
+    if (!v) return null;
+    if (text != null && v.state.readOnly) return [v.state.doc.toString(), 'it is read-only'];
+    if (text != null) { v.focus(); v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: put(v.state.doc.toString())}}); }
+    return [v.state.doc.toString(), ''];
+  }
+  if (ace && ace.env && ace.env.editor) {
+    const e = ace.env.editor;
+    if (text != null && e.getReadOnly()) return [e.getValue(), 'it is read-only'];
+    if (text != null) { e.focus(); e.setValue(put(e.getValue()), 1); }
+    return [e.getValue(), ''];
+  }
+  return null;
+}"""
 OTHERS = "URL of different extension"                # Chrome's own words, when another extension has a page of its own in the tab
 LET_GO = (OTHERS, "Detached while", "Debugger is not attached", "Chrome let go of that tab")
 NOT_MINE = "isn’t in the Aura group"                 # the extension's
@@ -825,12 +870,39 @@ class Page:
         for line in v["lines"]:
             for m in _CONTROL.finditer(line):
                 self.controls[m[1]] = refs.seen[m[1]] = m[2]
+        if any(x.endswith(" (code editor)") for x in v["lines"]):
+            v["lines"] = [y for x in v["lines"] for y in (self._with_code(x) if x.endswith(" (code editor)") else [x])]
         self.title, self.loaded = v["title"] or v["url"], v.get("born")
         for ref in self.controls:
             refs.where[ref] = self.title
         kinds = list(self.controls.values())
         refs.alone |= {k for k, x in self.controls.items() if kinds.count(x) == 1 and '"' in x and '""' not in x}
         return v
+
+    def _with_code(self, line: str) -> list[str]:
+        """A code editor's line, and the text in it."""
+        ref = (_CONTROL.search(line) or [line, ""])[1]
+        text, whole = self.code(ref), True
+        if text is None:
+            text, whole = str(self.js("drawn", ref) or ""), False
+        rows = text.split("\n")
+        few = clip("\n".join(rows[:150]), 6000).split("\n")
+        more = "" if len(rows) <= 150 and len(text) <= 6000 else f" This is the start; it has {len(rows)} lines."
+        return [line[:-1] + (")" if whole else "; only what is on the screen)") + (":" + more if text.strip() else ", empty"), *(["  | " + x for x in few] if text.strip() else [])]
+
+    def code(self, ref: str, text: str | None = None, append: bool = False) -> str | None:
+        """What is in a code editor, after putting a text in it if there is one. None where the editor can't be asked."""
+        try:
+            there = self.js("element", ref, raw=True).get("objectId")
+            n = self.cmd("DOM.describeNode", {"objectId": there})["node"]["backendNodeId"]
+            own = self.cmd("DOM.resolveNode", {"backendNodeId": n})["object"]["objectId"]      # the same box, as the page's own code has it
+            r = self.cmd("Runtime.callFunctionOn", {"objectId": own, "functionDeclaration": CODE, "arguments": [{"value": text}, {"value": append}], "returnByValue": True, "userGesture": True})
+        except (CDPError, KeyError):
+            return None
+        got = r["result"].get("value") if "exceptionDetails" not in r else None
+        if got and got[1]:
+            raise ToolError(f"that code editor didn't take the text: {got[1]}")
+        return str(got[0]).replace("\r\n", "\n") if got else None
 
     def _hear(self) -> None:
         """Tell page.js what the page's code listens to for clicks. A + that is only a piece of text to anyone who reads the page is a button because of that.
@@ -987,6 +1059,8 @@ class Page:
             raise ToolError("that is a file picker. Use browser_upload")
         if a["role"] in ("button", "link", "checkbox", "radio"):
             raise ToolError(f"{ref} is a {a['role']}, not a box to type in")
+        if a.get("code"):
+            return self._type_code(ref, text, append)
         self.click(ref)
         self.js("end" if append else "focus", ref)
         if not append and not text:
@@ -996,6 +1070,20 @@ class Page:
         time.sleep(0.05)
         now = self.js("value", ref)
         return "" if now is None else str(now)
+
+    def _type_code(self, ref: str, text: str, append: bool) -> str:
+        if (now := self.code(ref, text, append)) is not None:
+            return now
+        if append:
+            raise ToolError("I can't ask that code editor what it holds, so I can't add to it. Give the whole text")
+        self.click(ref)
+        self.press("Control+a")
+        if not text:
+            self.press("Backspace")
+        elif not self.js("paste", ref, text):        # an editor that takes a paste leaves its indentation alone
+            self.input("Input.insertText", {"text": text})
+        time.sleep(0.2)
+        return str(self.js("drawn", ref) or "")
 
     KEYS = {"enter": ("Enter", "Enter", 13, "\r"), "tab": ("Tab", "Tab", 9, ""), "escape": ("Escape", "Escape", 27, ""), "esc": ("Escape", "Escape", 27, ""),
             "backspace": ("Backspace", "Backspace", 8, ""), "delete": ("Delete", "Delete", 46, ""), "space": (" ", "Space", 32, " "),

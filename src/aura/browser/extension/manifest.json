@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Aura",
   "description": "Lets the Aura on this computer work in one group of tabs of this Chrome, and in no other tab.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "minimum_chrome_version": "125",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr5hwV7T4jgzpzeImoofQUvK5ZuhXeVBwXggcfHr1b86awErk5M+pMouBsnN+VcNKfqaGoYxtNqXz/Er69auL6MhDhdIDShyQiAWXtOHVXbZ7MwTy0cFSbUNruouRnktv1NT9COhP+jh5UkYKBPbofDQJReLam4Z8S8nbuRmnppWtt3POGaG3RRBifWzdElbNngx3vyf6Y/rkYeCVaTGND8HOiXhdkqXXeR0PoVD3DObkuFGLx19+8yB08+tvhzE4gx8ZMJc6GsoN8aUz7u2rFPK0hbbct3YdN3ApdVoVjtUg9zCmEQKOKAe7jD++AfYHqTcUHxIH8k2DVTw/o/RabwIDAQAB",
   "permissions": ["debugger", "tabGroups", "nativeMessaging", "storage", "alarms"],
