@@ -118,7 +118,7 @@ def test_it_works_in_a_group_of_its_own_and_asks_nobody(make, theirs, site, pers
     assert "Tea shop" in t[0].text and '"Ann"' in t[1].text and "opened!" in t[2].text and "new tab opened" in t[3].text, [x.text for x in t]
     assert t[4].text.count("/two") == 1 and not person.questions
     now = theirs.tabs()
-    assert sorted((u.rsplit("/", 1)[1], g, on) for u, g, on in now.values()) == [("", "Aura cyan", True), ("two", "", False), ("two", "Aura cyan", True)]
+    assert sorted((u.rsplit("/", 1)[1], g, on) for u, g, on in now.values()) == [("", "Aura cyan", False), ("two", "", False), ("two", "Aura cyan", False)]      # the job is over, so nothing holds them
     assert a.browser.own and a.browser.linked and a.browser.pid == theirs.p.pid and a.browser._proc is None
     assert next(r for r in _rows(a) if r["kind"] == "browser")["group"] is True
     assert "a group called Aura" in a.model().systems[-1]
@@ -164,6 +164,49 @@ def test_where_chrome_keeps_aura_out_it_stays_with_its_tab(make, with_vault, sit
     assert len(theirs.tabs()) == 2 and not person.questions
     said = [r["text"] for r in _rows(a) if r["kind"] == "note"]
     assert any("let go of the tab" in x for x in said) and any("another extension" in x for x in said) and "took the tab up again" in said, said
+
+
+def test_it_works_behind_another_tab(make, theirs, site, person):  # noqa: F811
+    """The person looks at something else meanwhile. Chrome draws nothing in a tab nobody sees, and a picture of it used to take half a minute, or never came."""
+    a = linked(make)
+    mine = next(iter(theirs.tabs()))
+
+    def away(t):
+        theirs.do(f"await chrome.tabs.update({mine},{{active:true}})")
+        time.sleep(1.5)
+        return call("browser_picture")
+    t = go(a, call("browser_open", url=site + "/"), away, lambda t: call("browser_click", ref=ref(t[0].text, '"More info"')), lambda t: call("browser_type", ref=ref(t[0].text, '"Name"'), text="Ann"), call("browser_open", url=site + "/two"), call("browser_picture"), call("browser_tabs"))
+    assert all(x.ok for x in t) and "opened!" in t[2].text and '"Ann"' in t[3].text, [x.text for x in t]
+    took = [r["seconds"] for r in _rows(a) if r["kind"] == "tool"]
+    assert max(took) < 5, took
+    assert len(t[6].text.splitlines()) == 1 and theirs.do(f"return (await chrome.tabs.get({mine})).active") is True      # and it never came to the front by itself
+
+
+def test_the_person_does_their_part_with_aura_off_the_tab(make, theirs, site, person):  # noqa: F811
+    a = linked(make)
+    PAGES["/check"] = """<title>Just a moment...</title><h1>shop.example</h1><p>Checking that you are a person.</p><input type=hidden name=cf-turnstile-response><div id=challenge-stage></div>"""
+    seen = []
+
+    def says(question):
+        now = theirs.tabs()
+        seen.append([(u.rsplit("/", 1)[1], on) for u, g, on in now.values() if g])
+        tab = next(n for n, (_, g, _) in now.items() if g)
+        theirs.do(f"await chrome.tabs.update({tab},{{url:'{site}/two'}})")
+        theirs.until(lambda: theirs.tabs()[tab][0].endswith("/two"))
+        return "Done"
+    person.says = says
+    t = go(a, call("browser_open", url=site + "/check"), call("browser_open", url=site + "/check?again", new_tab=True), call("hand_over", step="Show that you are a person"), call("browser_look"), call("browser_tabs"))
+    assert "theirs to do: use hand_over" in t[0].text and "theirs to do" in t[1].text and seen == [[("check?again", False)]], (seen, [x.text for x in t])
+    assert "/two" in t[3].text and "hand_over" not in t[3].text and len(t[4].text.splitlines()) == 1
+    assert [r["text"] for r in _rows(a) if r["kind"] == "note" and "tab" in r["text"]] == ["opened a tab: it had none"]
+
+
+def test_the_next_job_goes_on_in_the_tab_of_the_last_one(make, theirs, site):  # noqa: F811
+    a = linked(make)
+    go(a, call("browser_open", url=site + "/"))
+    n = len(theirs.tabs())
+    t = go(a, call("browser_open", url=site + "/two"), call("browser_tabs"))
+    assert "/two" in t[0].text and len(t[1].text.splitlines()) == 1 and len(theirs.tabs()) == n
 
 
 def test_what_another_extension_shows_for_a_moment_is_waited_out(make, with_vault, site):  # noqa: F811

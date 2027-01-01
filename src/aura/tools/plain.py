@@ -66,6 +66,8 @@ def ask_person(run: "Run", question: str, options: list[str] | None = None) -> s
 
 def hand_over(run: "Run", step: str) -> str:
     """The person does one step themselves: a password, a payment, a signature, a robot check."""
+    if run.aura._browser is not None and not (run.depth or run.background):
+        run.aura._browser.rest(run)                  # what they do there is between them and the page
     answer = run.gate.ask(run.id, f"This step is yours: {step}\nDo it on the screen, then tell me when it's done.",
                                  ["Done", "I won't do this"])
     run.trace.add("question", question=step, answer=answer)
