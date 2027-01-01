@@ -47,7 +47,9 @@ STEPS = 150
 #: Their containers that were also made for Arm.
 ARM = {"hf-model-inference", "mteb-leaderboard", "mteb-retrieve", "pytorch-model-recovery"}
 #: What its own answer doesn't pass on an Arm computer, or not in time, so a wrong result would say nothing about a model.
-NOT_ON_ARM: dict[str, str] = {}
+NOT_ON_ARM = {"qemu-alpine-ssh": "it needs a program made for Intel only", "qemu-startup": "it needs a program made for Intel only", "fix-git": "it can't be built any more",
+              **dict.fromkeys(("break-filter-js-from-html", "build-cython-ext", "build-pov-ray", "make-doom-for-mips", "make-mips-interpreter", "mcmc-sampling-stan", "portfolio-optimization", "protein-assembly", "rstan-to-pystan"),
+                              "its own answer doesn't pass on an Arm computer")}
 #: The same anywhere: what its own answer doesn't pass any more.
 BROKEN: dict[str, str] = {}
 LABEL = "aura.lab.of"
@@ -231,7 +233,10 @@ def jobs(cfg: "Config", say: Callable[[str], None] = lambda s: None) -> list[Job
         about = setup["metadata"].get("category") or ""
         out.append(Job(f"terminal-{task.name}", "outside", "files", _build(d, task, setup), tags=(about,), about=about, most=STEPS))
     if why:
-        say(f"{len(why)} of the {ALL} tasks are left out here: " + "; ".join(f"{n} ({w})" for n, w in why.items()) + ".")
+        by: dict[str, list[str]] = {}
+        for n, w in why.items():
+            by.setdefault(w, []).append(n)
+        say(f"{len(why)} of the {ALL} tasks are left out here:\n" + "\n".join(f"  {', '.join(ns)}: {w}" for w, ns in by.items()))
     random.Random("terminal").shuffle(out)
     return out
 
