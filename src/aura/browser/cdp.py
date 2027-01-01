@@ -24,6 +24,7 @@ class CDP:
         self._wait: dict[int, "queue.Queue[dict[str, Any]]"] = {}
         self._on: list[Callable[[str, dict[str, Any], str], None]] = []
         self._late: dict[int, Callable[[dict[str, Any]], None]] = {}       # what to do with an answer nobody waits for any more
+        self._answers = threading.Lock()             # an answer goes to who waits for it or to ``_late``, never in between
         self._send_lock = threading.Lock()
         self.closed = False
         self._events: "queue.Queue[tuple[Any, dict[str, Any], str] | None]" = queue.Queue()
@@ -38,11 +39,11 @@ class CDP:
             for raw in self._ws:
                 m = json.loads(raw)
                 if "id" in m:
-                    q = self._wait.get(m["id"])
-                    if q:
-                        q.put(m)
-                    elif (fn := self._late.pop(m["id"], None)) and "result" in m:
-                        self._events.put((fn, m["result"], ""))
+                    with self._answers:
+                        if (q := self._wait.get(m["id"])):
+                            q.put(m)
+                        elif (fn := self._late.pop(m["id"], None)) and "result" in m:
+                            self._events.put((fn, m["result"], ""))
                 else:
                     self._events.put((m["method"], m.get("params", {}), m.get("sessionId", "")))
         except (ConnectionClosed, OSError, ValueError):
@@ -91,10 +92,12 @@ class CDP:
                             raise
         except queue.Empty:
             if late is not None:
-                self._late[n] = late
-                self._wait.pop(n, None)
-                if not q.empty() and self._late.pop(n, None) and "result" in (got := q.get()):       # it came in that very moment
-                    return got["result"]
+                with self._answers:
+                    if q.empty():
+                        self._late[n] = late
+                        self._wait.pop(n, None)
+                    elif "result" in (got := q.get()):       # it came in that very moment
+                        return got["result"]
             raise CDPError(f"the browser didn't answer {method} within {timeout:.0f} s") from None
         except (ConnectionClosed, OSError) as e:
             raise CDPError("the browser was closed") from e
