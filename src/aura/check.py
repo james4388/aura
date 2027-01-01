@@ -8,6 +8,7 @@ names of the person and the computer.
 
 from __future__ import annotations
 
+import functools
 import getpass
 import importlib.metadata as meta
 import json
@@ -28,9 +29,30 @@ from . import __version__
 from .config import Config
 
 
+@functools.cache
+def _ties() -> tuple[str, ...]:
+    """The person's full name, and the company's network this computer belongs to: every listing of files names it as their group."""
+    out = {os.environ.get("USERDOMAIN", ""), os.environ.get("USERDNSDOMAIN", "")}
+    if os.name == "posix":
+        import grp
+        import pwd
+        for look, n in [(pwd.getpwuid, os.getuid()), *((grp.getgrgid, g) for g in {os.getgid(), *os.getgroups()})]:
+            try:
+                name = look(n)[0]
+            except (KeyError, OSError):
+                continue
+            if "\\" in name:
+                out.add(name.split("\\")[0])
+        try:
+            out.add(pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0])
+        except (KeyError, OSError):
+            pass
+    return tuple(x for x in out if len(x) > 3 and x.lower() not in ("workgroup", "root", "user", "admin", "runner", "ubuntu", "system", "administrator"))
+
+
 def scrub(text: str) -> str:
     """Take out what says who and where: home folders, user and computer names, addresses."""
-    names = {getpass.getuser(), socket.gethostname(), socket.gethostname().split(".")[0], os.environ.get("COMPUTERNAME", ""), os.environ.get("USERNAME", ""), Path.home().name}
+    names = {getpass.getuser(), socket.gethostname(), socket.gethostname().split(".")[0], os.environ.get("COMPUTERNAME", ""), os.environ.get("USERNAME", ""), Path.home().name, *_ties()}
     for p in sorted({str(Path.home()), str(Path.home()).replace("\\", "\\\\"), tempfile.gettempdir(), str(Path.cwd()), sys.prefix}, key=len, reverse=True):
         if len(p) > 3:
             text = text.replace(p, "<folder>")
@@ -38,6 +60,7 @@ def scrub(text: str) -> str:
     for n in sorted(names, key=len, reverse=True):
         if len(n) > 2 and n.lower() not in ("root", "user", "admin", "runner", "python"):
             text = re.sub(rf"(?i)\b{re.escape(n)}\b", "<name>", text)
+    text = re.sub(r"(?i)\b[a-z][\w.-]*(?=\\+domain (?:users|admins|computers|guests)\b)", "<network>", text)
     text = re.sub(r"\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))(?:\.\d{1,3}){2,3}\b(?!\.\d)", "<address>", text)      # computers on your own network
     text = re.sub(r"(?i)\b[\w-]+\.(?:local|lan|home\.arpa)\b", "<address>", text)
     return re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "<address>", text)

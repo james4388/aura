@@ -67,6 +67,52 @@ class FakeStage(Stage):
         return Bounds(100, 100, 400, 300)
 
 
+def test_every_escape_counts_once_and_by_when_it_was_pressed():
+    s = FakeStage()
+    s.at, held = (-9, -9), [False]
+    s.key_down = lambda: held[0]
+    told = lambda: [json.loads(x[x.index("{"):x.rindex("}") + 1]) for x in s.log if '"esc"' in x]           # noqa: E731
+
+    def look(down, wait=0.0):
+        held[0] = down
+        time.sleep(wait)
+        s.tick()
+    for down in (True, True, False, True, False):              # only looked at, as on Windows
+        look(down)
+    assert len(told()) == 2
+    s.log.clear()
+    s.hears = True
+    for first in (True, False):                                # told by the system, just before the look or just after it
+        for down in (True, False):
+            if first and down:
+                s.escape(time.monotonic())
+            look(down)
+            if not first and down:
+                s.escape(time.monotonic())
+        look(False, 0.16)
+    assert len(told()) == 2
+    s.log.clear()
+    look(True)                                                 # not told, as long as macOS doesn't let Aura hear it
+    look(False, 0.12)
+    look(False, 0.16)
+    assert len(told()) == 1
+    s.log.clear()
+    now = time.monotonic()                                     # the bubble was busy and hears late of two quick presses, the second still held
+    s.escape(now - 0.6)
+    s.escape(now - 0.3)
+    look(True)
+    look(True, 0.12)
+    look(False)
+    assert [b["at"] - a["at"] for a, b in [told()]] == [300]
+    s.log.clear()
+    with s.quiet():                                            # Aura's own Escape never counts, however late it is heard
+        pressed = time.monotonic()
+    s._own = pressed + 0.01
+    time.sleep(0.02)
+    s.escape(pressed)
+    assert not told()
+
+
 class FakeHands:
     def __init__(self, stage):
         self.stage, self.did = stage, []

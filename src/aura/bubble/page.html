@@ -197,7 +197,7 @@ window.aura={tell(m){
  else if(m.kind=='work'){work=m.w?m:null;if(!work)ptr=null;draw()}
  else if(m.kind=='aim')aim(m.x,m.y,m.ms);
  else if(m.kind=='toggle')act(open?'shut':'open');
- else if(m.kind=='esc')escape(m.mine);
+ else if(m.kind=='esc')escape(m.mine,m.at);
  else if(m.kind=='files')hand(m.files);
  else if(m.kind=='blur'){typing=false;$('say1')?.blur()}},
  state:()=>({mode:mode(),line:words(),open,pos,cur,work,ptr,shapes:JSON.parse(sent||'[]')})};
@@ -235,7 +235,7 @@ stage.addEventListener('submit',e=>{e.preventDefault();const i=$('say1'),v=i.val
  else if(j&&!gone.has(j.id))post('say',{run:j.id,text:v,files});
  else api('run',{goal:v,files,asking:pre}).then(d=>{fresh=false;pre='';cur=d.run;draw()},er=>{say(er.message);$('say1').value=v});
  if(m!='idle'||1)setTyping(false);$('say1')?.blur()});
-let esc1=0,esc1m=false;function escape(mine){const n=Date.now(),j=job();if(n-esc1<900&&j?.live&&(mine||esc1m||j.mouse||work)){post('stop',{run:j.id});esc1=0}else{if(open&&mine)act('shut');esc1=n;esc1m=mine}}
+let esc1=0,esc1m=false;function escape(mine,at){const n=at||Date.now(),j=job();if(n-esc1<900&&j?.live&&(mine||esc1m||j.mouse||work)){post('stop',{run:j.id});esc1=0}else{if(open&&mine)act('shut');esc1=n;esc1m=mine}}
 addEventListener('keydown',e=>{if(e.key=='Escape'){e.preventDefault();if(!window.webkit?.messageHandlers?.shell&&!window.pywebview)escape(true)}});
 // dragging the bubble, and letting it find the nearest edge
 {const g=$('grab');

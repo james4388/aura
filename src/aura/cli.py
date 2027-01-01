@@ -452,11 +452,16 @@ def _outside(a: argparse.Namespace, lab: Any, main: Any, watch: Any) -> int:
         print(f"It stops by itself before ${lab.limit:.2f}.")
         if not a.yes and not _go_on(lab):
             return 1
+    if it is osworld:
+        print("The task files (about 40 MB) and the Python packages of OSWorld's comparing code (about 500 MB) are fetched once and kept away from Aura's own. Fetching what isn't here yet...", flush=True)
+        try:
+            osworld.ready(lab.cfg)
+        except RuntimeError as e:
+            print(str(e)[:1].upper() + str(e)[1:])
+            return 1
+    print(f"\n{BOLD}{title}{OFF} with {lab.model_name}: {len(jobs) * repeats} {what}. Your mouse stays free." + (f" It stops by itself after {a.minutes} minutes." if a.minutes else ""))
     if a.minutes:
         lab.until = time.monotonic() + 60 * a.minutes
-    if it is osworld:
-        print("The task files (about 40 MB) and the Python packages of OSWorld's comparing code (about 500 MB) are fetched once and kept away from Aura's own.")
-    print(f"\n{BOLD}{title}{OFF} with {lab.model_name}: {len(jobs) * repeats} {what}. Your mouse stays free." + (f" It stops by itself after {a.minutes} minutes." if a.minutes else ""))
     with watch.over(lab):
         runs = bench.model(lab, jobs, repeats, notes.trial(a.outside), "outside")
     print(f"\n{bench.outside(lab, runs, len(jobs) * repeats, a.outside)}")

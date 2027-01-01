@@ -134,6 +134,7 @@ def minutes(lab: "Lab", todo: list[tuple[Job, int]]) -> str:
 
 def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "", side: str = "bench") -> list["Result"]:
     """Stage 2. The same jobs and seeds with the model, nothing learned in play."""
+    from .run import NOT_SET_UP
     trial, done = trial or f"bench@{int(time.time())}", lab.restore(trial, jobs)
     most = max((times(j, repeats) for j in jobs), default=0)
     todo = [(j, s) for s in seeds(most) for j in jobs if s in seeds(times(j, repeats))]
@@ -145,13 +146,14 @@ def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "", side: str 
     if lab.show:
         lab.show.stage(lab.model_name, of, had, sum(r.ok for r in out))
     todo.sort(key=lambda x: x[0].kind != "desktop")          # these need the mouse, so they go first and the person gets it back
+    odd = 0                                                  # tasks in a row that couldn't be set up: one says little, many say that nothing can
     hands = sum(j.kind == "desktop" for j, _ in todo)
     lost = 0
     mean = lambda: sum(r.seconds for r in out) / len(out) if out else 0.0                                 # noqa: E731
 
     def one(x: tuple[int, tuple[Job, int]]) -> "Result | None":
         n, (j, s) = x
-        if lab._broke_limit() or lost >= 2 or lab.stopping or not lab.time_for(mean()):
+        if lab._broke_limit() or lost >= 2 or odd >= 4 or lab.stopping or not lab.time_for(mean()):
             return None
         r = lab.once(j, s, Knowledge("none"), note=f"{had + n + 1} of {of}, {j.name}")
         lab._record(trial, "", side, r)
@@ -164,6 +166,11 @@ def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "", side: str 
             lab.cut = True
         if r is None or lab.stopping and r.void:
             continue
+        if r.void and r.void.startswith(NOT_SET_UP):
+            odd += 1
+            lab.say(f"  {j.name:<22} not counted: {r.void}")
+            continue
+        odd = 0
         if r.void:
             lost += 1
             lab.say(f"  {j.name:<22} not counted: {r.void}")

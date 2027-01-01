@@ -3,10 +3,12 @@
 import json
 
 import pytest
+from helpers import FakeModel
 from test_browser import chrome_path
 
 from aura.lab import bench
 from aura.lab.outside import fetch, miniwob
+from aura.lab.jobs import Job, Task
 from aura.lab.run import Lab
 from aura.models import Call, Reply, Usage
 
@@ -105,3 +107,26 @@ def test_office_tasks_get_their_files_and_are_scored(tmp_path, monkeypatch):
     assert t.goal.startswith("Add up the rows.\n\nThe file this is about is Desktop/book.xlsx") and (folder / "Desktop/book.xlsx").exists()
     assert t.check("") == "OSWorld's code gives it 0.5 of 1: half of it" and seen == [folder]
     assert osworld.sound(cfg, lambda s: None) == {"osworld-calc-abcdef12": (0.5, 0.5)}
+
+
+def test_a_task_that_cannot_be_set_up_is_left_out_and_many_end_it(make):
+    """A public task's files come from the net. One that can't be fetched must not take the whole test down with it."""
+    said = []
+    lab = Lab(make(), lambda j, s, k: FakeModel("done"), model_name="m", limit=0, say=said.append)
+
+    def job(n, build=False, check=False):
+        def make_it(w, split):
+            if build:
+                raise RuntimeError("no such file there")
+
+            def look(_):
+                if check:
+                    raise RuntimeError("the scoring code broke")
+                return ""
+            return Task("Do nothing.", look)
+        return Job(f"x-{n}", "outside", "files", make_it)
+    runs = bench.model(lab, [job(1), job(2, build=True), job(3, check=True), job(4)], 1, "x@1", "outside")
+    assert [r.job for r in runs] == ["x-1/outside", "x-4/outside"] and all(r.ok for r in runs) and lab.cut
+    assert sum("not counted" in x for x in said) == 2 and any("no such file there" in x for x in said) and any("the scoring code broke" in x for x in said)
+    said.clear()
+    assert not bench.model(lab, [job(n, build=True) for n in range(10, 20)], 1, "x@2", "outside") and sum("not counted" in x for x in said) in (4, 5)
