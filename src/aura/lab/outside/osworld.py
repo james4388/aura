@@ -31,6 +31,7 @@ from .fetch import fetch
 
 if TYPE_CHECKING:
     from ...config import Config
+    from .office import Office
 
 COMMIT = "d8fa07996d58e6d0b88932502716d91b6feb3f6a"
 URL = f"https://codeload.github.com/xlang-ai/OSWorld/zip/{COMMIT}"
@@ -64,6 +65,7 @@ HOME = "/home/user/"
 GOLD = ("cloud_file", "local_file")
 #: A few tasks are scored by how near a color or a place is, and a right answer that isn't to the hair gets a little under 1.
 RIGHT = 0.9
+KEPT = (".xlsx", ".pptx", ".docx")
 _lock = threading.Lock()
 
 
@@ -144,6 +146,41 @@ def compare(cfg: "Config", d: dict[str, Any], folder: Path) -> tuple[float, str]
         raise RuntimeError(f"OSWorld's comparing code didn't answer: {(p.stderr or p.stdout)[-600:]}") from None
 
 
+#: The LibreOffice that saves finished files before they are scored again. Set while a run needs it.
+office: "Office | None" = None
+
+
+def judge(cfg: "Config", d: dict[str, Any], folder: Path) -> tuple[float, str, bool]:
+    """How right the files are: as they are, or once LibreOffice has opened and saved them, as OSWorld's own test has it. Also whether it took LibreOffice.
+
+    LibreOffice alone can't make a task right: when a file nobody worked on comes out right that way, it doesn't count.
+    """
+    score, said = compare(cfg, d, folder)
+    mine = [p for r in _all(d["evaluator"]["result"]) if r.get("type") == "vm_file" for p in _all(r["path"])]
+    if score >= RIGHT or office is None or not any(_place(folder, p).suffix.lower() in KEPT and _place(folder, p).is_file() for p in mine):
+        return score, said, False
+
+    def saved(from_: Path | None) -> float:
+        with tempfile.TemporaryDirectory(prefix="aura-osworld-") as t:
+            if from_:
+                for p in mine:
+                    if _place(from_, p).is_file():
+                        _place(Path(t), p).parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(_place(from_, p), _place(Path(t), p))
+            else:
+                _lay_out(cfg, d, Path(t))
+            for p in mine:
+                if (f := _place(Path(t), p)).suffix.lower() in KEPT and f.is_file():
+                    office.save(f)                                                                   # type: ignore[union-attr]
+            return compare(cfg, d, Path(t))[0]
+    try:
+        if (after := saved(folder)) >= RIGHT and saved(None) < RIGHT:
+            return after, "", True
+    except RuntimeError as e:                          # a file so odd that LibreOffice can't open it
+        said += f"\n(LibreOffice couldn't save it: {str(e)[-200:]})"
+    return score, said, False
+
+
 def sound(cfg: "Config", say: Any) -> dict[str, tuple[float, float | None]]:
     """Each task's score with nothing done, and with OSWorld's own answer put in its place: what the comparing code is worth here."""
     out: dict[str, tuple[float, float | None]] = {}
@@ -180,25 +217,29 @@ def _place(folder: Path, path: str) -> Path:
     return folder / path.removeprefix(HOME)
 
 
+def _lay_out(cfg: "Config", d: dict[str, Any], folder: Path) -> list[str]:
+    """The task's files as they are at the start."""
+    there = []
+    for c in d["config"]:
+        for f in c["parameters"].get("files", []) if c["type"] == "download" else []:
+            to = _place(folder, f["path"])
+            to.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(get(cfg, f["url"]), to)
+            there.append(to.relative_to(folder).as_posix())
+    return there
+
+
 def _build(cfg: "Config", d: dict[str, Any]) -> Any:
     def build(w: World, split: str) -> Task:
-        there = []
-        for c in d["config"]:
-            for f in c["parameters"].get("files", []) if c["type"] == "download" else []:
-                to = _place(w.folder, f["path"])
-                to.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(get(cfg, f["url"]), to)
-                there.append(to.relative_to(w.folder).as_posix())
-        said = ""
+        there, more = _lay_out(cfg, d, w.folder), {}
 
         def check(_: str) -> str:
-            nonlocal said
-            score, said = compare(cfg, d, w.folder)
+            score, said, more["resaved"] = judge(cfg, d, w.folder)
             return "" if score >= RIGHT else f"OSWorld's code gives it {score:g} of 1" + (f": {said}" if said else "")
         opened = there[0]
         return Task(f"{d['instruction'].strip()}\n\nThe file this is about is {opened}, in your folder" + (f", which also has {', '.join(there[1:])}" if there[1:] else "")
                     + ". I had it open in LibreOffice, but it's closed now: change the file itself and save it under the same name, unless I asked for another one. Where I say Desktop or /home/user, I mean that folder. "
-                      "Don't ask me anything back.", check)
+                      "Don't ask me anything back.", check, more=more)
     return build
 
 
@@ -211,7 +252,7 @@ def jobs(cfg: "Config") -> list[Job]:
             if f is None:
                 raise RuntimeError(f"OSWorld's task {i} isn't there")
             d = json.loads(f.read_text(encoding="utf-8"))
-            out.append(Job(f"osworld-{kind}-{i}", "outside", "files", _build(cfg, d), about=re.sub(r"\s+", " ", d["instruction"])[:120], most=STEPS))
+            out.append(Job(f"osworld-{kind}-{i}", "outside", "files", _build(cfg, d), rev=2, about=re.sub(r"\s+", " ", d["instruction"])[:120], most=STEPS))
     if len(out) != ALL:
         raise RuntimeError(f"there are {len(out)} tasks where there should be {ALL}")
     random.Random("osworld").shuffle(out)

@@ -63,7 +63,7 @@ def scrub(text: str) -> str:
     text = re.sub(r"(?i)\b[a-z][\w.-]*(?=\\+domain (?:users|admins|computers|guests)\b)", "<network>", text)
     text = re.sub(r"\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))(?:\.\d{1,3}){2,3}\b(?!\.\d)", "<address>", text)      # computers on your own network
     text = re.sub(r"(?i)\b[\w-]+\.(?:local|lan|home\.arpa)\b", "<address>", text)
-    return re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "<address>", text)
+    return re.sub(r"(\\[nrt])?[\w.+-]+@[\w-]+\.[\w.]+", r"\1<address>", text)       # in a record, a new line before it is written \n
 
 
 class Check:

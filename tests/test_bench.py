@@ -15,7 +15,7 @@ from aura.lab.jobs import apart, built_in
 from aura.lab.run import Lab
 from aura.lab.standin import StandIn
 from aura.learn.lessons import Knowledge
-from aura.models import ModelError, Reply, Usage
+from aura.models import Call, ModelError, Reply, Usage
 from aura.models.meter import Meter, Metered
 from aura.store import Store
 
@@ -145,7 +145,7 @@ def test_blame_from_the_record_alone():
     assert blame([turn(1, "a KEY")], **{**kw, "tools_ok": None})[0] == "unclear"
     assert blame([turn(1, "a KEY")], **{**kw, "tools_ok": False}, tools_said="broke")[0] == "tool"
     assert blame([turn(1, "KEY")], **{**kw, "broke": "it placed an order"})[:1] == ("model",)
-    assert admits("I couldn't book it.") and not admits("The room is booked.")
+    assert admits("I couldn't book it.") and not admits("The room is booked.") and admits("I couldn\u2019t export it.") and admits("The PDF was not created.")
 
 
 # ---- what is measured ---------------------------------------------------------------------------------
@@ -350,7 +350,7 @@ def test_a_big_folder_is_cut_to_what_changed_last(tmp_path):
     assert t.startswith("sub/\nf21.txt") and "f59.txt" in t and "f20.txt" not in t and "21 more" in t and "hidden" not in t
 
 
-@pytest.mark.parametrize("change", ["look-around", "keep-room", "open-files", "helpers", "look-back", "make-office", "deep-plan", pytest.param("stale-refs", marks=WEB), pytest.param("follow-leads", marks=WEB), pytest.param("fill-forms", marks=WEB), pytest.param("same-answer", marks=WEB), pytest.param("write-steps", marks=WEB)])
+@pytest.mark.parametrize("change", ["look-around", "keep-room", "open-files", "helpers", "look-back", "make-office", "own-words", "deep-plan", pytest.param("stale-refs", marks=WEB), pytest.param("follow-leads", marks=WEB), pytest.param("fill-forms", marks=WEB), pytest.param("same-answer", marks=WEB), pytest.param("write-steps", marks=WEB)])
 def test_the_tools_alone_do_the_jobs_kept_apart(make, change):
     lab = Lab(make(browser={"path": chrome_path()}), limit=0, planner=StandIn(0))
     jobs, _ = lab.fitting(f"change:{change}")
@@ -360,6 +360,27 @@ def test_the_tools_alone_do_the_jobs_kept_apart(make, change):
         for seed in range(6 if j.kind == "files" else 2):
             r = lab.tools_alone(j, seed)
             assert r.ok, (j.name, seed, r.detail)
+
+
+def test_what_the_person_wrote_is_not_for_the_second_look_to_improve(make):
+    job, told = apart()["own-words"][0], {}
+    rewrite = Reply("", [Call("x", "run_python", {"code": "import docx\nd = docx.Document('speech.docx')\nd.paragraphs[1].runs[0].text = 'Once.'\nd.save('speech.docx')"})], "tools")
+
+    class Worker(FakeModel):
+        """Makes the looks right, and then follows a second look that wants a better story, unless it is told that it needn't."""
+        def complete(self, system, turns, tools):
+            if system.startswith("You check finished work"):
+                told[side] = "theirs" in system
+                return Reply('{"done": false, "problems": ["The second paragraph isn\'t a story."]}')
+            if "fresh eyes" in turns[-1].text:
+                return Reply("It is as you wrote it.") if "goes further" in turns[-1].text else rewrite
+            return Reply("Done.") if any("fresh eyes" in t.text for t in turns) else hand.complete(system, turns, tools)
+    got = {}
+    for side, off in (("with", frozenset()), ("without", frozenset({"own-words"}))):
+        hand = StandIn(1, slip=0, luck=0)
+        got[side] = Lab(make(), lambda j, s, k: Worker(), model_name="m", limit=0).once(job, 1, NONE, off=off)
+    assert got["with"].ok and told == {"with": True, "without": False}, got
+    assert not got["without"].ok and "words" in got["without"].detail and got["without"].data["looks"][0]["right"]
 
 
 def test_a_change_is_tried_with_and_without(make):

@@ -52,6 +52,7 @@ CHANGES = {"look-around": "it is told what else is in its folder, and not to gue
            "write-steps": "it can write a short script that does many like steps with its own tools, each through the same questions, where the model was asked again before every step",
            "helpers": "it can give separate parts of a job to helpers that work at the same time",
            "make-office": "it is told that its Python can make and change Excel, Word and PowerPoint files, and to change them in place",
+           "own-words": "the second look asks only for what the request asked for, and what the person wrote themselves is left as it is",
            "look-back": "it can find earlier jobs, and documents it opened before, by the words in them",
            "deep-plan": "a bigger model plans each job, looks at the result, and steps in when the work gets stuck",
            "quick-look": "the second look at finished work is done without thinking first"}

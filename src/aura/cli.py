@@ -429,7 +429,7 @@ def _outside(a: argparse.Namespace, lab: Any, main: Any, watch: Any) -> int:
     """A public benchmark in Aura's own lab. The score is for the person; nothing is learned from it and nothing of it goes anywhere."""
     from .lab import bench
     from .lab.mine import records
-    from .lab.outside import miniwob, osworld, screen, terminal
+    from .lab.outside import miniwob, office, osworld, screen, terminal
     from .lab.outside.docker import docker
     it, title, what = {"miniwob": (miniwob, "MiniWoB++", "small web tasks, in Aura's own browser"), "osworld": (osworld, "OSWorld's office tasks", "Excel, PowerPoint and Word tasks, on copies in a folder of their own"),
                        "terminal": (terminal, "Terminal-Bench 2.1", "jobs for a terminal, each in a Linux container of its own"),
@@ -477,6 +477,8 @@ def _outside(a: argparse.Namespace, lab: Any, main: Any, watch: Any) -> int:
             osworld.ready(lab.cfg)
             if it is screen:
                 away = screen.ready(docker(), print)
+            else:
+                osworld.office, away = office.ready(print)
         except RuntimeError as e:
             print(str(e)[:1].upper() + str(e)[1:])
             return 1

@@ -85,7 +85,7 @@ class StandIn:
             yield
         for word, fn in (("every ticket from", self._closing if self.scripts else self._tickets), ("mail.test", self._archive), ("ledger.csv", self._ledger), ("settings.json", self._settings), ("inbox", self._sort), ("shop.test", self._basket), ("tickets.test", self._tickets), ("rooms.test", self._rooms), ("wiki.test", self._wiki), ("sizes.csv", self._desk_list), ("Practice desk", self._desk),
                          ("map.test", self._gates), ("bus.test", self._bus), ("books.test", self._shelf), ("parcel.test", self._parcel), ("card.test", self._card), ("ferry.test", self._ferry), ("permit.test", self._permit), ("copies.test", self._copies), ("bell.test", self._bell), ("letters folder", self._letters), ("orders folder", self._orders), ("stock.csv", self._boxes), ("visits.csv", self._visits), ("rota.csv", self._rota), ("sales.csv", self._sales),
-                         ("manual.pdf", self._manual), ("takings.xlsx", self._takings), ("minutes.docx", self._minutes), ("contract.docx", self._contract), ("receipt.pdf", self._receipt), ("guests.csv", self._guests), ("claims.test", self._claims), ("shops", self._shops), ("letter.docx", self._letters_out), ("orders.xlsx", self._orders_total), ("roster.csv", self._roster), ("new-names.csv", self._renames), ("paint.txt", self._paint), ("One of the leases", self._lease)):
+                         ("manual.pdf", self._manual), ("takings.xlsx", self._takings), ("minutes.docx", self._minutes), ("contract.docx", self._contract), ("receipt.pdf", self._receipt), ("guests.csv", self._guests), ("claims.test", self._claims), ("shops", self._shops), ("letter.docx", self._letters_out), ("orders.xlsx", self._orders_total), ("speech.docx", self._speech), ("roster.csv", self._roster), ("new-names.csv", self._renames), ("paint.txt", self._paint), ("One of the leases", self._lease)):
             if word in goal:
                 return (yield from fn(goal))
         return "I don't know how."
@@ -287,6 +287,22 @@ for x in csv.DictReader(open("people.csv", encoding="utf-8")):
     d.save(f"letters/{x['name']}.docx")
 """}
         return "The letters are in the folder letters."
+
+    def _speech(self, goal: str) -> Steps:
+        line, big = re.search(r"spacing of ([\d.]+), and make the toast bold and (\d+)", goal).groups()                        # type: ignore[union-attr]
+        code = f"""import docx
+from docx.shared import Pt
+d = docx.Document("speech.docx")
+a, b, c = d.paragraphs
+for r in a.runs:
+    r.italic = True
+b.paragraph_format.line_spacing = {line}
+for r in c.runs:
+    r.bold, r.font.size = True, Pt({big})
+d.save("speech.docx")
+"""
+        yield "run_python", {"code": code}
+        return "The greeting, the story and the toast look as you asked."
 
     def _orders_total(self, goal: str) -> Steps:
         if "openpyxl" not in self.system and not self.exact:
