@@ -18,12 +18,12 @@ from typing import Any
 
 LABELS = ("tool", "model", "instructions", "unclear")
 _BROKEN = re.compile(r"the browser (stopped answering|was closed|didn't answer)|Chrome (didn't start|closed as soon)|that program isn't answering|took no picture|^the tool broke", re.I)
-_CANT = re.compile(r"\b(could ?n[o']t|can ?not|can't|unable to|was(?: not|n't) able|failed to|did(?: not|n't) (?:work|succeed)|not (?:booked|added|closed|saved|done))\b", re.I)
+_CANT = re.compile(r"\b(could ?n[o']t|can ?not|can't|unable to|was(?: not|n't) able|failed to|did(?: not|n't) (?:work|succeed)|not (?:booked|added|closed|saved|done|created|made|exported|changed))\b", re.I)
 
 
 def admits(answer: str) -> bool:
     """Whether a report says itself that the job wasn't done."""
-    return bool(_CANT.search(answer))
+    return bool(_CANT.search(answer.replace("\u2019", "'")))
 
 
 def shown(rows: list[dict[str, Any]]) -> list[tuple[int, str]]:

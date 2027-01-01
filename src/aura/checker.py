@@ -43,6 +43,12 @@ result, and no step opened that. Name it.
 """
 
 
+OWN_WORDS = """What the person wrote themselves is theirs. Where the request is about how it looks, where it goes or one part of it, the rest of its words staying \
+the same is right, even if they are odd, unfinished or not what the request calls them. That is at most something to mention in the report, never a problem.
+
+"""
+
+
 @dataclass
 class Verdict:
     ok: bool
@@ -115,7 +121,7 @@ def check_work(model: Model, run: "Run", answer: str) -> Verdict | None:
     said = "\n".join(r["text"] for r in run.trace.rows() if r["kind"] == "said")
     ask = "\n\n".join(x for x in (
         "# The request\n" + run.goal, "# Said later by the person\n" + said if said else "", evidence(run), "# The worker's report\n" + answer) if x)
-    system = PROMPT.replace("{guess}", ("" if "look-around" in run.without else GUESS) + ("" if "follow-leads" in run.without else LEADS))
+    system = PROMPT.replace("{guess}", ("" if "look-around" in run.without else GUESS) + ("" if "follow-leads" in run.without else LEADS) + ("" if "own-words" in run.without else OWN_WORDS))
     quick = thinking(model, False)
     for k, mod in enumerate((model if "quick-look" in run.without else quick, quick)):       # a model can think until its room for the answer is gone: then once more, without thinking
         try:

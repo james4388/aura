@@ -186,7 +186,7 @@ def model(lab: "Lab", jobs: list[Job], repeats: int, trial: str = "", side: str 
 
 
 KEEP = ("watched", "steps", "tools_steps", "model_calls", "input", "output", "cached", "written", "cost", "model_seconds", "tool_seconds", "waited_seconds", "tool_errors", "tool_retries", "bad_calls", "peak_context",
-        "pictures", "fresh_starts", "asked", "risky", "blocked", "stopped", "false_done", "gave_up", "model_retries", "rev", "first_ok", "looks", "off", "without")
+        "pictures", "fresh_starts", "asked", "risky", "blocked", "stopped", "false_done", "gave_up", "model_retries", "rev", "first_ok", "looks", "off", "without", "resaved")
 
 
 def second_look(runs: list[dict[str, Any]]) -> dict[str, int]:
@@ -257,6 +257,8 @@ def outside(lab: "Lab", runs: list["Result"], of: int, which: str = "miniwob") -
     else:
         kinds = {k: [r.ok for r in runs if r.job.startswith(f"{which}-{k}-")] for k in screen.KINDS}
         out.append("By kind: " + ", ".join(f"{screen.KINDS[k][0]} {sum(v)} of {len(v)}" for k, v in kinds.items() if v) + ".")
+        if (by := sum(bool(r.data.get("resaved")) for r in runs if r.ok)):
+            out.append(f"{by} of the right ones count as right because LibreOffice saved the file once before it was compared, as it does in OSWorld's own test. Without that it would be {ok - by} of {n}.")
         if which == "desktop":
             runs = [r for r in runs if not r.job.startswith("desktop-os-")]
             if not runs:

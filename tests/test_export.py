@@ -120,3 +120,4 @@ def test_a_listing_of_files_does_not_give_the_company_away(monkeypatch):
     for text in (line, json.dumps(line), json.dumps(json.dumps(line))):
         got = check.scrub(text)
         assert "acme" not in got.lower() and "Sam Example" not in got and "Jan  1 05:47 inbox" in got
+    assert json.loads(check.scrub(json.dumps("Call us\nsam@example.test\n\tor ruth@example.test"))) == "Call us\n<address>\n\tor <address>"

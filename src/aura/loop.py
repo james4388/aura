@@ -434,7 +434,8 @@ class Run:
                 checks += 1
                 if verdict is not None and not verdict.ok and checks < 3:
                     self._add(Turn("user", "Someone looked over your work with fresh eyes and found:\n" + "\n".join(
-                        f"- {p}" for p in verdict.problems) + "\n\nFix what is right in this. If a point is wrong, say why in your report."))
+                        f"- {p}" for p in verdict.problems) + "\n\nFix what is right in this. If a point is wrong, say why in your report." + ("" if "own-words" in self.without else
+                        " They don't know more than you do about what the person wants: when a point goes further than the request, leave that as it is and only mention it. Never rewrite or remove what the person wrote unless they asked for that.")))
                     continue
                 if verdict is not None:
                     self.outcome = Outcome(self.id, "done", reply.text, ok=verdict.ok, by="checker")

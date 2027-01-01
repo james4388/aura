@@ -109,6 +109,31 @@ def test_office_tasks_get_their_files_and_are_scored(tmp_path, monkeypatch):
     assert osworld.sound(cfg, lambda s: None) == {"osworld-calc-abcdef12": (0.5, 0.5)}
 
 
+def test_a_file_is_also_right_once_libreoffice_has_saved_it(tmp_path, monkeypatch):
+    """OSWorld's answers went through LibreOffice, which changes some things by itself. What it can do alone doesn't count."""
+    from aura.lab.outside import osworld
+    d = {"config": [{"type": "download", "parameters": {"files": [{"url": "u", "path": "/home/user/a.pptx"}]}}], "evaluator": {"func": "f", "result": {"type": "vm_file", "path": "/home/user/a.pptx"}, "expected": {}}}
+    start, mine = tmp_path / "start", tmp_path / "a.pptx"
+    start.write_bytes(b"start")
+    right = set()
+    monkeypatch.setattr(osworld, "get", lambda cfg, url: start)
+    monkeypatch.setattr(osworld, "compare", lambda cfg, d, folder: (float((folder / "a.pptx").read_bytes() in right), "no"))
+
+    class Saves:
+        def save(self, f):
+            if f.read_bytes() == b"odd":
+                raise RuntimeError("no such format")
+            f.write_bytes(f.read_bytes() + b", saved")
+    for work, good, office, want in ((b"done", b"done", Saves(), (1, "no", False)), (b"done", b"done, saved", Saves(), (1, "", True)), (b"done", b"done, saved", None, (0, "no", False)), (b"start", b"start, saved", Saves(), (0, "no", False)), (b"odd", b"x", Saves(), (0, None, False))):
+        mine.write_bytes(work)
+        right.clear()
+        right.add(good)
+        monkeypatch.setattr(osworld, "office", office)
+        got = osworld.judge(None, d, tmp_path)
+        assert got[0] == want[0] and got[2] == want[2] and (want[1] is None and "no such format" in got[1] or got[1] == want[1])
+        assert mine.read_bytes() == work                         # the file itself stays as Aura left it
+
+
 def test_a_task_that_cannot_be_set_up_is_left_out_and_many_end_it(make):
     """A public task's files come from the net. One that can't be fetched must not take the whole test down with it."""
     said = []

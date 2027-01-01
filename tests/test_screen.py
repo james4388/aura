@@ -149,3 +149,23 @@ def test_office_apps_are_read_and_worked(docker, make, tmp_path):
         assert "in June" in use("desktop_type", ref=at("opens in May"), text="The garden opens in June.")
     finally:
         c.close()
+
+
+def test_libreoffice_saves_a_finished_file(docker, tmp_path):
+    import openpyxl
+
+    from aura.lab.outside import office
+    had = docker("image", "ls", "-q")
+    o, away = office.ready(print)
+    try:
+        wb = openpyxl.Workbook()
+        wb.active["A1"], wb.active["A2"] = 2, "=A1*21"
+        wb.save(tmp_path / "my sums.xlsx")
+        o.save(tmp_path / "my sums.xlsx")
+        assert openpyxl.load_workbook(tmp_path / "my sums.xlsx", data_only=True).active["A2"].value == 42
+        (tmp_path / "odd.pptx").write_bytes(b"this is no deck")
+        with pytest.raises(RuntimeError):
+            o.save(tmp_path / "odd.pptx")
+    finally:
+        away()
+    assert not docker("ps", "-aq", "--filter", f"label={dockers.LABEL}={os.getpid()}") and sorted(docker("image", "ls", "-q")) == sorted(had)

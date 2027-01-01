@@ -372,7 +372,7 @@ class Lab:
                        frozenset([*(f"lesson:{n}" for n in run.lessons_shown), *([f"script:{run.used_script}"] if run.used_script else [])]),
                        next((f"{x['tool']}: {x['result']}" for x in reversed(run.trace.rows()) if x["kind"] == "tool" and not x["ok"]), "" if o.status == "done" else o.answer)[:1500], void)
             rows = [x for member in family(run) for x in member.trace.rows()]
-            r.data = {**facts(run), "rev": job.rev, "looks": looks, **({"sent_back": sum(back)} if back else {}), "first_ok": looks[0]["right"] if looks else ok, "stage": "tools" if tools_only else "stand-in" if self.standin else "model", "allowed_risks": sorted(task.allow), "stopped": len(person.stopped),
+            r.data = {**facts(run), **task.more, "rev": job.rev, "looks": looks, **({"sent_back": sum(back)} if back else {}), "first_ok": looks[0]["right"] if looks else ok, "stage": "tools" if tools_only else "stand-in" if self.standin else "model", "allowed_risks": sorted(task.allow), "stopped": len(person.stopped),
                       "said_done": o.status == "done" and not admits(o.answer), "false_done": not ok and o.status == "done" and not admits(o.answer), "gave_up": not ok and (o.status != "done" or admits(o.answer))}
             if tools_only:
                 r.data["unseen"] = [c for c in task.clues if not any(c in text for _, text in shown(rows))]
