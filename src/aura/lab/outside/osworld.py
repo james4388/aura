@@ -61,6 +61,7 @@ b8adbc24 bf4e9888 c82632a4 ce88f674 e4ef0baf ed43c15f edb61b14 f23acfd2""",
 e246f6d8 e528b65e""",
 }
 HOME = "/home/user/"
+GOLD = ("cloud_file", "local_file")
 _lock = threading.Lock()
 
 
@@ -70,11 +71,13 @@ def root(cfg: "Config") -> Path:
 
 def files(cfg: "Config") -> Path:
     top = f"OSWorld-{COMMIT}/"
-    return fetch(URL, SHA, root(cfg) / f"{COMMIT[:12]}-2", tuple(top + x for x in ("LICENSE", "desktop_env/evaluators/", "evaluation_examples/test_all.json", "evaluation_examples/examples/os/", *(f"evaluation_examples/examples/libreoffice_{k}/" for k in KINDS)))) / top
+    return fetch(URL, SHA, root(cfg) / f"{COMMIT[:12]}-3", tuple(top + x for x in ("LICENSE", "desktop_env/evaluators/", "evaluation_examples/test_all.json", "evaluation_examples/examples/os/", "evaluation_examples/hf_patches/libreoffice_calc/30e3e107", *(f"evaluation_examples/examples/libreoffice_{k}/" for k in KINDS)))) / top
 
 
 def get(cfg: "Config", url: str) -> Path:
-    """One of their files, fetched once and kept."""
+    """One of their files, fetched once and kept. Some came with their code."""
+    if not url.startswith("https://"):
+        return files(cfg) / url
     url = url.replace("/resolve/main/", f"/resolve/{FILES}/")
     to = root(cfg) / "files" / hashlib.sha256(url.encode()).hexdigest()[:24] / Path(urllib.parse.unquote(url.rsplit("/", 1)[-1])).name
     with _lock:
@@ -126,7 +129,7 @@ def ready(cfg: "Config") -> None:
 
 def compare(cfg: "Config", d: dict[str, Any], folder: Path) -> tuple[float, str]:
     """How right the files are by OSWorld's own code, from 0 to 1, and what it said."""
-    want = {u: str(get(cfg, u)) for x in _all(d["evaluator"].get("expected") or {}) if x and x.get("type") == "cloud_file" for u in _all(x["path"])}
+    want = {u: str(get(cfg, u)) for x in _all(d["evaluator"].get("expected") or {}) if x and x.get("type") in GOLD for u in _all(x["path"])}
     with tempfile.TemporaryDirectory(prefix="aura-osworld-") as t:
         q = Path(t) / "task.json"
         q.write_text(json.dumps({"evaluator": d["evaluator"], "folder": str(folder), "want": want, "code": str(files(cfg))}), encoding="utf-8")
@@ -145,7 +148,7 @@ def sound(cfg: "Config", say: Any) -> dict[str, tuple[float, float | None]]:
     for j in jobs(cfg):
         got, said, e = [], "", _task(cfg, j)["evaluator"]
         both = list(zip(_all(e["result"]), _all(e.get("expected") or [])))
-        ways = [w for w in ([[x] for x in both] if e.get("conj") == "or" else [both]) if any(x and x.get("type") == "cloud_file" for _, x in w)]      # with "or", any one of their answers will do
+        ways = [w for w in ([[x] for x in both] if e.get("conj") == "or" else [both]) if any(x and x.get("type") in GOLD for _, x in w)]      # with "or", any one of their answers will do
         for answer in [[], *ways]:
             with tempfile.TemporaryDirectory(prefix="aura-osworld-") as t:
                 j.build(World(Path(t), random.Random(0)), "outside")
