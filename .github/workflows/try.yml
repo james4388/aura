@@ -4,7 +4,7 @@ name: Try on Windows and Mac
 on:
   workflow_dispatch:
   push:
-    branches: ["try/**"]
+    branches: ["try/**", "!try/group"]        # what goes there was tried on another branch
 permissions:
   contents: read
 concurrency:
