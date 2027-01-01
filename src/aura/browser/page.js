@@ -208,6 +208,13 @@
 
   globalThis.__aura = {
     state: () => ({ ready: document.readyState, changes, quiet: performance.now() - lastChange, url: location.href }),
+    // whether the site is asking for proof of a person, and that isn't given yet
+    check: () => {
+      const text = ((document.body || {}).innerText || '').trim();
+      if (text.length < 900 && (/^(just a moment|attention required|einen moment|un momento|un instant)/i.test(document.title) || document.querySelector('#challenge-form,#challenge-running,#challenge-stage,script[src*="/cdn-cgi/challenge-platform/"]') && document.querySelector('[name=cf-turnstile-response]'))) return 'page';
+      const shown = (e) => { let p = e; for (let k = 0; k < 4 && p; k++, p = p.parentElement) { const r = p.getBoundingClientRect(); if (r.width > 150 && r.height > 50) return styleOf(p).position !== 'fixed'; } return false; };
+      return [...document.querySelectorAll('[name=cf-turnstile-response],[name=h-captcha-response],[name=g-recaptcha-response]')].some((e) => !e.value && (e.closest('.cf-turnstile,.h-captcha,.g-recaptcha') ? shown(e.closest('.cf-turnstile,.h-captcha,.g-recaptcha')) && e.closest('[data-size=invisible]') === null : shown(e.parentElement || e))) ? 'box' : '';
+    },
     view: (max, from) => {
       next = Math.max(next, from || 1);           // refs go on counting from page to page, so an old one can never mean something else
       const d = openDialog();

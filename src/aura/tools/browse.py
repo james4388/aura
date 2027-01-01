@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from ..gate import BLIND, READ_OUTSIDE, SEND, STATEMENT, WORDS, button_risks, code_risks, icon_risks, inside, key_risks, signs
-from ..browser.chrome import CRASHES, too_many
+from ..browser.chrome import CRASHES, too_many, RESTING
 from .base import Out, Tool, ToolError, alike, b, clip, fields_of, i, s
 from .files import resolve
 
@@ -68,8 +68,12 @@ def browser_open(run: "Run", url: str, new_tab: bool = False) -> str:
         raise ToolError(too_many(run, site, n))
     br, url = run.aura.browser, _address(url)
     here = br.page(run) if br.tabs(run) else None
-    if here is not None and here.url.split("#")[0] != url.split("#")[0] and (n := next((n for n, p in enumerate(sorted(br.tabs(run), key=lambda p: p.born), 1) if same_page(p.url, url) and not (p.cut or p.crashed or p.left)), 0)):
+    if here is not None and here.url.split("#")[0] != url.split("#")[0] and (n := next((n for n, p in enumerate(sorted(br.tabs(run), key=lambda p: p.born), 1) if same_page(p.url, url) and not (p.cut and p.cut != RESTING or p.crashed or p.left)), 0)):
         return f"This page was open already, in tab {n}, so I went there. It wasn't loaded again; to do that, open it once more.\n{br.use(run, n).look()}"
+    if here is None and not (run.depth or run.background):
+        br.adopt(run, site)
+    if new_tab and here is not None and here.site == site and (here.cut and here.cut != RESTING or here.check == "page" or here.slow):
+        new_tab = False                              # a second tab on a site that is in the way there doesn't get round it; it only leaves the person with more tabs
     if new_tab:
         page = br.open_tab(run)
         page.asked = True
@@ -77,7 +81,7 @@ def browser_open(run: "Run", url: str, new_tab: bool = False) -> str:
         page = _page(run, anew=True)
     page.goto(url)
     many = len(br.tabs(run))
-    return (f"(You have {many} tabs open. Close the ones you don't need any more with browser_tabs.)\n" if many > 3 else "") + page.look()
+    return (f"(You have {many} tabs open. Close the ones you don't need any more with browser_tabs.)\n" if many > 2 else "") + page.look()
 
 
 def browser_look(run: "Run") -> str:
@@ -319,7 +323,7 @@ def browser_script(run: "Run", code: str) -> str:
 
 REF = s("The control's ref from the page, like e12")
 TOOLS = [
-    Tool("browser_open", "Open a web address in Aura's own browser window and read the page.", {"url": s("Address"), "new_tab": b("Keep the current page and use a new tab")},
+    Tool("browser_open", "Open a web address in Aura's own browser window and read the page.", {"url": s("Address"), "new_tab": b("Only when you need the current page as well at the same time, or the person wants several pages open")},
          browser_open, ["url"], group="ui", risk=_open_risk),
     Tool("browser_look", "Read the current page again: its text, and a ref like [e12] for each control.", {}, browser_look, reads=True),
     Tool("browser_click", "Click a control. You get back what changed.", {"ref": REF, "times": i("2 for a double click"), "right": b("Right click")},

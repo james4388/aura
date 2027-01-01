@@ -6,7 +6,7 @@
 const HOST = 'app.aura.chrome', NAME = 'Aura', COLOR = 'cyan';
 // What Aura may ask of a page. Nothing here reads cookies, saved passwords, other tabs or the browser's own settings.
 const MAY = new Set(['Page.enable', 'Page.navigate', 'Page.reload', 'Page.getFrameTree', 'Page.getLayoutMetrics', 'Page.captureScreenshot', 'Page.createIsolatedWorld', 'Page.getNavigationHistory',
-  'Page.navigateToHistoryEntry', 'Page.handleJavaScriptDialog', 'Page.bringToFront', 'Page.stopLoading', 'Inspector.enable', 'Runtime.enable', 'Runtime.disable', 'Runtime.evaluate', 
+  'Page.navigateToHistoryEntry', 'Page.handleJavaScriptDialog', 'Page.bringToFront', 'Page.stopLoading', 'Page.startScreencast', 'Inspector.enable', 'Runtime.enable', 'Runtime.disable', 'Runtime.evaluate', 
   'Runtime.callFunctionOn', 'Runtime.releaseObject', 'Runtime.releaseObjectGroup', 'Network.enable', 'Network.disable', 'DOM.enable', 'DOM.getDocument', 'DOM.resolveNode', 'DOM.describeNode', 'DOM.setFileInputFiles', 'DOM.scrollIntoViewIfNeeded',
   'DOM.getBoxModel', 'DOM.requestNode', 'DOMDebugger.getEventListeners', 'Emulation.setFocusEmulationEnabled', 'Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Input.insertText', 'Input.dispatchDragEvent',
   'Input.setInterceptDrags']);
