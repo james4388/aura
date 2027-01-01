@@ -5,13 +5,13 @@ on:
 permissions:
   contents: read
 jobs:
-  sound:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 120
+  fix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2]
+        part: ["", "0", "1", "2", "3"]
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -20,32 +20,4 @@ jobs:
       - run: |
           uv sync -q
           sed -i 's/said.getvalue()\[-300:\]/said.getvalue()/' src/aura/lab/outside/osworld_score.py
-          cat > /tmp/part.py <<'P'
-          import re, sys, zipfile
-          from pathlib import Path
-          from aura.config import Config
-          from aura.lab.outside import screen, osworld
-          from aura.lab.outside.docker import docker
-          cfg = Config.load()
-          osworld.ready(cfg)
-          IDS = "15aece23 2b94c692 ac1b39ff 5d901039 3a7c8185 af23762e 9ec204e4 bf4e9888 5c1a6c3d ed43c15f 0a0faba3".split()
-          names = [n for n, t in screen._tasks(cfg) if n.split("-")[1] in IDS][int(sys.argv[1])::3]
-          away = screen.ready(docker(), print)
-          screen.sound(cfg, lambda s: print(s[:330], flush=True), lambda n: n in names)
-          P
-          uv run python /tmp/part.py ${{ matrix.part }}
-  bench:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - uses: astral-sh/setup-uv@v6
-        with: { enable-cache: false }
-      - run: |
-          uv sync -q
-          python3 probe_fake.py &
-          docker image ls -q | wc -l
-          yes y | uv run aura lab bench --report out.json --at 127.0.0.1:8777 m:1 --outside desktop --minutes 12 --watch --yes > said.txt 2>&1 || echo "ENDED $?"
-          cut -c1-260 said.txt | tail -70
-          ls -la *.zip *.json; docker ps -a; docker image ls
+          uv run --with python-pptx --with python-docx --with openpyxl python probe_fix.py ${{ matrix.part }}
