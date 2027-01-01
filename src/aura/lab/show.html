@@ -25,7 +25,7 @@ main{display:flex;flex-direction:column;padding:16px 18px;gap:12px;overflow:auto
 .b{display:inline-flex;align-items:center;gap:7px;border-radius:10px;padding:0 13px;height:34px;font-weight:600;font-size:14px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);white-space:nowrap}.b:hover{background:var(--fill)}
 #stage{position:relative;border-radius:12px;overflow:hidden;background:var(--panel);box-shadow:0 0 0 1px var(--line);flex:none}
 #stage img{display:block;width:100%;height:auto}#stage.web{aspect-ratio:1280/860}#stage.web.pic{aspect-ratio:auto}
-#dot{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:3px solid #0fb487;background:#0fb48733;pointer-events:none;transition:left .15s,top .15s}#dot.hit{animation:hit .5s ease-out}@keyframes hit{0%{scale:.4}60%{scale:1.5}100%{scale:1}}
+#dot{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:3px solid #0fb487;background:#0fb48733;pointer-events:none;transition:left .15s,top .15s}#dot.hit{animation:hit .5s ease-out,away .5s 1.5s forwards}@keyframes away{to{opacity:0}}@keyframes hit{0%{scale:.4}60%{scale:1.5}100%{scale:1}}
 .hint{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:8px;color:var(--soft);text-align:center;padding:20px}.hint svg{width:26px;height:26px}
 .blk{padding:12px 16px}.blk+.blk{border-top:1px solid var(--line)}.blk b{display:flex;gap:8px;align-items:center;font-weight:600;font-size:14.5px}.blk b svg{color:var(--soft)}.blk.bad b,.blk.bad b svg{color:var(--bad)}
 pre{font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px;max-height:230px;overflow:auto}pre.in{background:var(--fill);border-radius:9px;padding:8px 11px}pre.out{color:var(--soft);padding:0 11px}
@@ -36,7 +36,7 @@ aside{border-left:1px solid var(--line);background:var(--side);display:flex;flex
 .step{display:grid;grid-template-columns:20px 1fr auto;gap:9px;padding:5px 6px;font-size:14px;align-items:start}.step svg{width:15px;height:15px;margin-top:3px;color:var(--soft)}.step.bad{color:var(--bad)}.step.bad svg{color:var(--bad)}.step time{color:var(--soft);font-size:12.5px;font-variant-numeric:tabular-nums}.step span{overflow-wrap:anywhere}.step em{font-style:normal;color:var(--soft)}
 @media(max-width:1080px){body{grid-template:auto minmax(0,1fr) 34vh/210px minmax(0,1fr)}nav{grid-row:2/4}aside{border-left:0;border-top:1px solid var(--line)}}
 @media(max-width:720px){body{display:block;height:auto}nav{max-height:30vh;border-right:0}#steps{max-height:50vh}}
-@media(prefers-reduced-motion:reduce){*{animation-duration:2.5s!important;transition:none!important}#dot.hit{animation:none}}
+@media(prefers-reduced-motion:reduce){*{animation-duration:2.5s!important;transition:none!important}#dot.hit{animation:away .1s 2s forwards!important}}
 </style></head><body>
 <header><i class="orb"></i><span id="part">Getting ready</span><div id="bar" role="progressbar" aria-label="How far the test is"><i></i></div><div class="nums" id="nums"></div><div id="says" role="status" hidden></div></header>
 <nav id="jobs" aria-label="Jobs"></nav>
