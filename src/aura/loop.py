@@ -22,6 +22,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .autopilot import review
 from .planner import plan, step_in
 from .context import DOWN_TO, STILL_TOO_MUCH, Room, persons_words, put_away
 from .gate import Denied, Gate, Theirs
@@ -110,7 +111,13 @@ class Run:
         self.without: frozenset[str] = frozenset(c for c in CHANGES if not self._uses(c))        # the changes to Aura's ways that this run goes without
         self._worker = thinking(self.model, "think-less" in self.without, "keep-thoughts" not in self.without)
         self.sandbox = aura.sandbox
-        self.gate: Gate = parent.gate if parent else Gate(aura.person, aura.policy)
+        self.permission = (self.store.get_run(self.id) or {}).get("permission", "") if run_id and not parent else ""      # the person's choice for this one job, before the one for all
+        if parent:
+            self.gate: Gate = parent.gate
+        else:
+            self.gate = Gate(aura.person, aura.policy)
+            self.gate.mode = lambda: self.permission or self.cfg.permission
+            self.gate.reviewer = lambda a: review(self, a)
         self.trace = Trace(self.cfg.home / "runs" / self.id, aura.listener)
         self.folder = (folder or self.cfg.workspace).resolve()
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -361,7 +368,7 @@ class Run:
     def _go(self) -> tuple[str, str]:
         resumed = bool(self.turns)
         if not resumed:
-            self.store.start_run(self.id, self.goal, self.model.name, self.parent.id if self.parent else None, [])
+            self.store.start_run(self.id, self.goal, self.model.name, self.parent.id if self.parent else None, [], self.permission)
             self.trace.add("start", goal=self.goal, model=self.model.name, folder=str(self.folder), parent=self.parent.id if self.parent else None, background=self.background, given=[str(p) for p in self.given] if self.root is self else [])
         self._system = system_prompt(self)
         if not resumed:

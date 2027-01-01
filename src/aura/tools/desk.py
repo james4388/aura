@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..gate import BLIND, READ_OUTSIDE, button_risks, inside
 from .base import Out, Tool, ToolError, b, fields_of, i, s
-from .files import resolve
+from .files import guarded, resolve
 
 if TYPE_CHECKING:
     from ..loop import Run
@@ -53,7 +53,7 @@ def desktop_open(run: "Run", what: str) -> str:
 
 def _open_risk(run: "Run", a: dict[str, Any]) -> tuple[str, set[str], str]:
     f = _as_file(run, a["what"])
-    return f"Open {f or a['what']}", {READ_OUTSIDE} if f and not inside(f, run.may_read()) else set(), ""
+    return f"Open {f or a['what']}", {READ_OUTSIDE} | guarded(run, f) if f and not inside(f, run.may_read()) else set(), ""
 
 
 def desktop_click(run: "Run", ref: str, times: int = 1, right: bool = False, mouse: bool = False) -> Out:

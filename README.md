@@ -59,7 +59,7 @@ On a Mac there is also a script that needs nothing set up first: `bash scripts/a
 
 ### The bubble
 
-`aura bubble` puts Aura at the edge of your screen. Click it, or press Option+Space (Ctrl+Alt+Space on Windows), and say what to do. While it works, one line says what it is about to do, the ring is its checklist, and the window it works in has an outline with a Stop button. Its own pointer shows where it is going to press. It asks you yes or no right there. Escape twice stops it.
+`aura bubble` puts Aura at the edge of your screen. Click it, or press Option+Space (Ctrl+Alt+Space on Windows), and say what to do. While it works, one line says what it is about to do, the ring is its checklist, and the window it works in has an outline with a Stop button. Its own pointer shows where it is going to press. It asks you yes or no right there. Escape twice stops it. The shield beside the box sets how much it asks.
 
 The bubble isn't in the pictures Aura takes, Aura's own clicks go through it, and what Aura types never lands in it, so it can't answer its own questions. Only one job at a time has the mouse, the keyboard and your apps. Helpers read web pages, work with files and run commands in the background.
 

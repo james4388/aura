@@ -19,16 +19,27 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterator, Protocol
+from typing import Any, Callable, Iterator, Protocol
 
 MONEY, SEND, DELETE, SIGN_IN, TERMS = "money", "send", "delete", "sign_in", "terms"
 INSTALL, SETTINGS = "install", "settings"
 HAND_IN, STATEMENT, CODE_ACTS, OPENS_BROWSER = "hand_in", "statement", "code_acts", "opens_browser"
 READ_OUTSIDE, WRITE_OUTSIDE, COMMAND, NETWORK = "read_outside", "write_outside", "command", "network"
 PAGE_CODE, BLIND, ADDON, SKILL = "page_code", "blind_click", "add_on", "skill"
+OWN, SECRETS = "aura_itself", "secrets"
 
 #: These always need the person, every time. No setting changes that.
-ALWAYS_ASK = frozenset({MONEY, SEND, DELETE, SIGN_IN, TERMS, INSTALL, SETTINGS, HAND_IN, STATEMENT, CODE_ACTS, OPENS_BROWSER})
+ALWAYS_ASK = frozenset({MONEY, SEND, DELETE, SIGN_IN, TERMS, INSTALL, SETTINGS, HAND_IN, STATEMENT, CODE_ACTS, OPENS_BROWSER, OWN, SECRETS})
+
+#: How much the person wants to be asked. Only they set it, in Aura's own window or its settings file.
+#:   ask     every step that could matter
+#:   task    the same, but this one job goes ahead with what can be put right afterwards
+#:   auto    a quick second model looks at those steps first
+#:   always  every job goes ahead with them
+MODES = ("ask", "task", "auto", "always")
+#: The kinds those modes are about. Every other kind asks in every mode: what is paid, sent, handed in or deleted can't be taken back.
+#: So does a click on a spot with no name: nobody can say what it does.
+FOLLOWS = frozenset({READ_OUTSIDE, WRITE_OUTSIDE, COMMAND, NETWORK, PAGE_CODE, ADDON, SKILL, SETTINGS, "local_site"})
 
 WORDS = {
     MONEY: "spends money", SEND: "sends or posts something as you", DELETE: "deletes, overwrites or cancels something",
@@ -39,6 +50,7 @@ WORDS = {
     READ_OUTSIDE: "reads outside the folders you gave me", WRITE_OUTSIDE: "writes outside the folders you gave me",
     COMMAND: "runs a command with no sandbox around it", NETWORK: "lets a command use the internet",
     PAGE_CODE: "runs its own code in the page", BLIND: "clicks a spot I can't put a name to",
+    OWN: "reads or changes Aura's own settings and keys", SECRETS: "opens a place where passwords or keys are kept",
     "local_site": "opens a page inside your own network",
     ADDON: "uses a tool add-on that can change things", SKILL: "saves a skill for later runs",
 }
@@ -195,6 +207,54 @@ def command_risks(command: str, *, confined: bool, network: bool) -> set[str]:
     return found | {COMMAND}
 
 
+#: Places where passwords and keys live. Nothing but the person's own yes opens them.
+_SECRET = re.compile(r"(^|[/\\\s'\"=])\.(ssh|aws|gnupg|kube|docker|netrc|env|npmrc|pypirc|git-credentials)\b|\bid_(rsa|ed25519|ecdsa)\b|\.(pem|p12|pfx|keychain(-db)?|kdbx)\b|/Keychains/|"
+                     r"[/\\](User Data|Chrome|Chromium|Edge|BraveSoftware|Firefox|Safari|Vivaldi|Arc)[/\\]|\b(Login Data|Cookies|Local State|key4\.db|logins\.json)\b|\bsecurity\s+(find|dump|export)|\b(passwords?|credentials?|secrets?|recovery.?(codes?|phrase))\.(txt|csv|json|md|docx?|xlsx?)\b", _I)
+#: Settings that are hard to put right, or that guard the computer.
+_GUARDS = re.compile(r"\b(passwords?|passcode|touch ?id|face ?id|hello|pin|filevault|bitlocker|firewall|encrypt\w*|defender|antivirus|security|privacy|accessibility|permission|remote|sharing|vpn|proxy|dns|profile|account|sign out|log ?out|administrator|"
+                     r"erase|reset|restore|format|recovery|startup disk|boot|update|wallet|payment|two.factor|backup|time machine)\b", _I)
+#: Code and tools of others that take something away or send something out.
+_LASTS = re.compile(r"\bos\.(remove|unlink|rmdir|kill)|\brmtree\b|\.unlink\(|\bsend2trash\b|\bsmtplib\b|\b(requests|httpx2?|session|client)\.(post|put|patch|delete)\(|\bmethod\s*=\s*['\"](POST|PUT|PATCH|DELETE)|\b(kill|pkill|killall|taskkill|Stop-Process)\b|"
+                    r"\bsubprocess\b|\bos\.system\b|\bossaudiodev\b|\bosascript\b|\bssh\b|\bscp\b|\brsync\b|\baura\s+(key|setup|config|chrome)\b|\.aura\b", _I)
+_TOOL_LASTS = re.compile(r"(^|[^a-z])(delete|remove|drop|destroy|purge|send|post|publish|upload|forward|e?mail|message|notify|reply|comment|invite|share|overwrite|replace|pay|buy|order|book|transfer|submit|approve|merge|close|cancel|revoke|grant|archive|deploy|execute|run)", _I)
+
+
+#: Code that writes over things. Outside the wall there is no copy to go back to.
+_WRITES = re.compile(r"\bopen\([^)]*['\"](w|a|x|r\+)[bt+]*['\"]|\.write(_text|_bytes|lines)?\(|\.to_(csv|excel|json|parquet|sql|pickle)\(|\.(save|savefig|dump|extractall|execute|commit|rename|replace|touch)\(|\bshutil\.|\bos\.(rename|replace|chmod|truncate|link|symlink)|\b(exec|eval|compile|__import__|getattr)\(|\bctypes\b|\bwinreg\b|\bimportlib\b|\bsocket\b|\burlopen\(", _I)
+#: Commands that only look, or make an empty place. Of every other command, and of one that hides another, Aura can't tell.
+_LOOKS = re.compile(r"(ls|dir|pwd|cd|echo|cat|type|head|tail|grep|egrep|rg|findstr|wc|sort|uniq|cut|tr|date|whoami|hostname|uname|which|where|file|stat|du|df|tree|ps|tasklist|mkdir|md|jq|diff|cmp|md5|md5sum|shasum|sha256sum|sw_vers|ver|systeminfo|"
+                    r"Get-(ChildItem|Content|Item|ItemProperty|Location|Date|Process|Service|FileHash|Volume|ComputerInfo|Command|Help|Member)|Select-(Object|String)|Sort-Object|Measure-Object|Format-(Table|List|Wide)|Out-String|Test-Path|Resolve-Path|"
+                    r"git (status|log|diff|show|ls-files|blame|rev-parse|describe)|(python3?|node|uv|git|npm|java|ruby|go) (--version|-V|-v|version))(\.exe)?(\s|$)", _I)
+
+
+def only_looks(command: str) -> bool:
+    """Whether every part of a command is one that changes nothing."""
+    text = re.sub(r"\d?>\s*(/dev/null|&\d|\$null|nul\b)", " ", command)
+    return not re.search(r"[>`{]|\$\(|<\(|(^|\s)(-exec|-o|--output|--ext-diff)\b", text) and all(_LOOKS.match(x) for p in re.split(r"\|\|?|&&?|;|\n", text) if (x := p.strip()))
+
+
+def secret_place(text: str) -> bool:
+    return bool(_SECRET.search(text))
+
+
+def asks_anyway(a: "Approval") -> bool:
+    """Whether the person decides this step in every mode. In doubt it is yes."""
+    risks, text = set(a.risks), f"{a.summary}\n{a.details}"
+    if risks - FOLLOWS:
+        return True
+    if SETTINGS in risks and (a.tool.startswith(("run_", "start_")) or _GUARDS.search(a.summary)):
+        return True
+    if risks & {COMMAND, NETWORK, ADDON, PAGE_CODE} and secret_place(text):
+        return True
+    if COMMAND in risks and a.tool.startswith("desktop_"):
+        return True                                  # Enter in a terminal window: what it runs isn't known here
+    if risks & {COMMAND, NETWORK} and (_LASTS.search(text) or any(p.search(text) for p in _COMMANDS.values())):
+        return True
+    if COMMAND in risks and not (_WRITES.search(a.details) is None if "Python" in a.summary else only_looks(a.details)):
+        return True
+    return ADDON in risks and bool(_TOOL_LASTS.search(re.sub(r"(?<=[a-z])(?=[A-Z])|_", " ", a.summary.partition(": ")[2] or a.summary)))
+
+
 # ---- the person -------------------------------------------------------------------------------
 
 
@@ -207,6 +267,7 @@ class Approval:
     summary: str
     risks: list[str]
     details: str = ""
+    pilot: str = ""                                  # what Autopilot said, when it left the step to the person
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
 
     @property
@@ -262,6 +323,11 @@ class Gate:
         self.policy = policy or {}
         self.asked = 0
         self.waited = 0.0                    # seconds spent waiting for the person
+        self.mode: Callable[[], str] = lambda: "ask"      # the person's choice, looked up at each step: they can change it while a job is at work
+        self.reviewer: Callable[[Approval], Any] | None = None
+        self.reviews = 0
+        self.review_seconds = 0.0
+        self._seen: set[tuple[Any, ...]] = set()     # steps of this job that the reviewer has let through, by what makes them alike
         self._remembered: set[tuple[str, str]] = set()
         self._lock = threading.Lock()        # one card at a time
 
@@ -302,6 +368,12 @@ class Gate:
         if not open_risks:
             return None
         a = Approval(run, tool, summary, open_risks, details)
+        mode = self.mode()
+        if mode != "ask" and not asks_anyway(a):
+            if mode in ("task", "always"):
+                return Decision(True, by=f"mode:{mode}")
+            if mode == "auto" and self.reviewer is not None and (d := self._review(a)) is not None:
+                return d
         with self._lock:
             self.asked += 1
             t0 = time.monotonic()
@@ -313,6 +385,22 @@ class Gate:
         if d.remember and a.can_remember:
             self._remembered |= {(tool, r) for r in open_risks}
         return d
+
+
+    def _review(self, a: Approval) -> Decision | None:
+        """A yes of the second model, or None and the card says why the person is asked."""
+        from .autopilot import like
+        key = like(a)
+        if key in self._seen:
+            return Decision(True, by="autopilot")
+        r = self.reviewer(a)                         # type: ignore[misc]
+        self.reviews += 1
+        self.review_seconds += r.seconds
+        if r.answer == "yes":
+            self._seen.add(key)
+            return Decision(True, by="autopilot")
+        a.pilot = (("Autopilot advises against it" if r.answer == "no" else "Autopilot isn't sure") + (f": {r.why}" if r.why else "")).rstrip(".") + "."
+        return None
 
 
 def inside(path: Path, folders: list[Path]) -> bool:

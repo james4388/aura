@@ -23,8 +23,8 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from ..agent import Aura
-from ..config import Config
-from ..gate import Approval, Decision
+from ..config import Config, set_top
+from ..gate import MODES, Approval, Decision, asks_anyway
 from ..local_server import LocalServer
 from ..models import ModelError
 from ..tools.base import ToolError
@@ -94,7 +94,7 @@ class Window:
             self.answer(c, {"ok": False, "note": "the window was closed", "text": ""})
 
     def approve(self, a: Approval) -> Decision:
-        got = self._card({"id": a.id, "type": "approve", "run": a.run, "summary": a.summary, "tool": a.tool, "why": a.why(), "details": a.details, "remember": a.can_remember})
+        got = self._card({"id": a.id, "type": "approve", "run": a.run, "summary": a.summary, "tool": a.tool, "why": a.why(), "details": a.details, "remember": a.can_remember, "pilot": a.pilot, "follows": not asks_anyway(a)})
         return Decision(bool(got.get("ok")), str(got.get("note", ""))[:2000], bool(got.get("remember")) and a.can_remember)
 
     def ask(self, run: str, question: str, options: list[str]) -> str:
@@ -224,6 +224,26 @@ class App:
         return {**j, "steps": steps(rows), "files": [] if run else setup.made(rows), "folder": folder, "started": row["started"], "seconds": round((ended or time.time()) - row["started"]) if row["started"] else 0,
                 "cost": spent, "count": run.steps if run else row["steps"] or 0, "model": row["model"], "note": row["note"] or "", "by": row["outcome_by"] or ""}
 
+    def asking(self, run_id: str, mode: str, run: Any = None) -> None:
+        """How much the person wants to be asked from now on. Only this window calls it, so only they can change it."""
+        if mode not in MODES or mode == "task" and not run_id:
+            raise ValueError("There is no such choice.")
+        own = "task" if mode == "task" else ""
+        if mode != "task":
+            if not (self.aura.cfg.home / "config.toml").exists():
+                raise ValueError("Connect a model first.")
+            set_top(self.aura.cfg.home, "permission", mode)
+            self.aura.reload()
+        if run_id:
+            self.aura.store.set_run(run_id, permission=own)
+            if run is not None:
+                run.root.permission = own
+        if mode in ("task", "always"):               # what is waiting for a yes of that kind has it now
+            for c in self.cards():
+                if c.get("follows") and (mode == "always" or c["root"] == run_id):
+                    self.window.answer(c["id"], {"ok": True})
+        self.window.push("changed")
+
     # -- trying lessons ----------------------------------------------------------------------------------
 
     def test_lessons(self, sure: bool) -> dict[str, Any]:
@@ -287,6 +307,8 @@ class App:
             self.aura.model("main")                  # a missing model or key shows at once
             new = self.aura.new_run(goal, background=bool(d.get("background")))
             new.given += files
+            if d.get("asking") == "task":            # picked before the job began
+                new.permission = "task"
             return {"run": self.start(new)}
         if what == "say":
             files = self.handed(d.get("files"))
@@ -308,6 +330,9 @@ class App:
         if what in ("pause", "go_on"):
             if run:
                 run.pause(what == "pause")
+            return {}
+        if what == "asking":
+            self.asking(str(d.get("run") or ""), str(d["mode"]), run)
             return {}
         if what == "control":                        # the person gives the mouse to this job
             if not run:

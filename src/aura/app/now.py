@@ -194,8 +194,8 @@ def view(app: "App", only: list[str] | None = None) -> dict[str, Any]:
         jobs.append({
             "id": rid, "goal": row["goal"], "title": row["title"] or row["goal"], "live": run is not None, "status": row["status"], "answer": (row["answer"] or "") if run is None else "", "outcome": row["outcome"],
             "paused": bool(run and run.paused.is_set()), "background": bool(run and run.background), "mouse": control["holder"] == rid, "waits": rid in control["waiting"],
-            "line": now.get("line", ""), "kind": now.get("kind", "think"), "busy": bool(now.get("busy")),
+            "line": now.get("line", ""), "kind": now.get("kind", "think"), "busy": bool(now.get("busy")), "asking": row["permission"],
             "helpers": len(helpers),
             "tasks": [{"id": r["id"], "title": r["title"], "status": r["status"], "note": r["note"] or "", "parent": r["parent"], "waits": waits_for(r, rows) if r["status"] == "todo" else [],
                        "helper": helpers.get(r["id"])} for r in rows]})
-    return {"jobs": jobs, "cards": cards, "elsewhere": bool(control["elsewhere"]), "at": len(app.window.events), "home": str(app.aura.cfg.workspace)}
+    return {"jobs": jobs, "cards": cards, "asking": app.aura.cfg.permission, "elsewhere": bool(control["elsewhere"]), "at": len(app.window.events), "home": str(app.aura.cfg.workspace)}

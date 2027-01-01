@@ -159,12 +159,23 @@ def test_a_job_through_the_bubble(make, tmp_path):
         js("document.querySelector('#card [data-do=right]').click()")
         until(lambda: a.aura.store.get_run(a.session[0])["outcome"] == "ok")
         until(lambda: state()["mode"] == "idle")
+        # how much it asks: picked for the next job only, then for all
+        (a.aura.cfg.home / "config.toml").write_text("")
+        js("aura.tell({kind:'toggle'});document.querySelector('#card [data-do=modes]').click()")
+        assert "Autopilot" in js("document.getElementById('card').innerText") and "can’t be undone" in js("document.getElementById('card').innerText")
+        (tmp_path / "modes.jpg").write_bytes(p.picture().data)
+        js("document.querySelector('#card [data-k=task]').click()")
+        assert "Allow all in this job" in js("document.querySelector('#card [data-do=modes]').ariaLabel") and a.aura.cfg.permission == "ask"
+        js("document.querySelector('#card [data-do=modes]').click();document.querySelector('#card [data-k=auto]').click()")
+        until(lambda: a.aura.cfg.permission == "auto" and "Autopilot" in js("document.querySelector('#card [data-do=modes]').ariaLabel"))
+        js("document.querySelector('#card [data-do=modes]').click();document.querySelector('#card [data-k=task]').click();document.querySelector('#card [data-do=shut]').click()")
         # another job: pause, go on, and Escape twice
         js("aura.tell({kind:'toggle'});document.getElementById('say1').value='Look around';document.querySelector('.say').requestSubmit()")
         until(lambda: a.live and state()["mode"] in ("work", "think"))
         js("document.querySelector('#card [data-do=hold]').click()")
         until(lambda: state()["mode"] == "held")
         run = next(iter(a.live.values()))
+        assert run.permission == "task" and a.aura.cfg.permission == "auto"
         time.sleep(0.9)
         n = run.steps
         time.sleep(0.9)
