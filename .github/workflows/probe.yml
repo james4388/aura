@@ -1,0 +1,25 @@
+name: Probe
+on:
+  push:
+    branches: ["probe/page"]
+permissions:
+  contents: read
+jobs:
+  page:
+    strategy:
+      fail-fast: false
+      matrix: { old: ["1", "0"], what: [made-up, public] }
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@v6
+      - shell: bash
+        env: { OLD: "${{ matrix.old }}", PYTHONUTF8: "1", CHROME_PATH: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" }
+        run: |
+          uv sync --frozen -q
+          npm pack monaco-editor@0.52.2 --silent && tar xzf monaco-editor-*.tgz
+          export MONACO=$PWD/package/min
+          if [ ${{ matrix.what }} = made-up ]; then SECOND=/ uv run --frozen python -u stress.py made-up 40 none; else
+          SECOND=/problems/two-sum/ PRESS="Solutions|Description|Editorial|Submissions" uv run --frozen python -u stress.py https://leetcode.com/problemset/ 25 none; fi
