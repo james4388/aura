@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5]
+        part: [0, 1, 2]
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -20,14 +20,34 @@ jobs:
       - run: |
           uv sync -q
           cat > /tmp/part.py <<'P'
-          import sys
+          import json, shutil, sys
+          from pathlib import Path
           from aura.config import Config
           from aura.lab.outside import screen, osworld
           from aura.lab.outside.docker import docker
           cfg = Config.load()
           osworld.ready(cfg)
-          names = [n for n, t in screen._tasks(cfg) if not screen.left_out(n, t)][int(sys.argv[1])::6]
+          IDS = "4f07fbe9 0bf05a7d a01fbce3 21df9241 6e99a1ad 30e3e107 3a7c8185 af23762e 9ec204e4 bf4e9888 5c1a6c3d ed43c15f 0a0faba3".split()
+          names = [n for n, t in screen._tasks(cfg) if n.split("-")[1] in IDS][int(sys.argv[1])::3]
           away = screen.ready(docker(), print)
+          real = screen.score
+          def keep(cfg, c, t, folder):
+              got = real(cfg, c, t, folder)
+              to = Path("/tmp/kept") / t["id"][:8] / f"{len(list((Path('/tmp/kept') / t['id'][:8]).glob('*')))}"
+              shutil.copytree(folder, to)
+              (to / "said.txt").write_text(got)
+              return got
+          screen.score = keep
+          for n, t in screen._tasks(cfg):
+              if n in names:
+                  to = Path("/tmp/kept") / t["id"][:8] / "theirs"
+                  urls = [f["url"] for s in t["config"] if s["type"] == "download" for f in s["parameters"]["files"]] + [u for x in osworld._all(t["evaluator"].get("expected")) if x.get("type") in osworld.GOLD for u in osworld._all(x["path"])]
+                  to.mkdir(parents=True)
+                  for u in urls:
+                      shutil.copy(osworld.get(cfg, u), to)
           screen.sound(cfg, lambda s: print(s[:330], flush=True), lambda n: n in names)
           P
           uv run python /tmp/part.py ${{ matrix.part }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "kept-${{ matrix.part }}", path: /tmp/kept, retention-days: 1 }
