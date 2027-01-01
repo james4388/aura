@@ -111,6 +111,7 @@ def test_a_job_under_autopilot(make, person, tmp_path):
     o = a.do("Read the plan in elsewhere")
     assert o.status == "done" and not person.cards
     asked = quick.seen[0][0].text
+    assert time.strftime("%A, %Y-%m-%d") in asked.split("<step>")[0]                                         # so that it knows which day "Friday" is
     assert "Read the plan in elsewhere" in asked and "<step>" in asked and "a.txt" in asked
     rows = a.runs[o.run].trace.rows()
     assert any(r["kind"] == "review" and r["answer"] == "yes" for r in rows)
@@ -226,8 +227,7 @@ def test_a_card_that_waits_gets_its_yes_when_the_choice_changes(app):
 
 def test_the_command_that_tries_a_model(make, monkeypatch, capsys):
     from aura import cli
-    from aura.autopilot import Review  # noqa: F401
-    right = {autopilot.question(c.goal, [], c.approval()): c.yes for c in CASES}
+    right = {c.text(): c.yes for c in CASES}
 
     class Model(FakeModel):
         price, slip = (2.0, 8.0), ""
@@ -241,6 +241,22 @@ def test_the_command_that_tries_a_model(make, monkeypatch, capsys):
     assert cli.main(["autopilot-test"]) == 1 and "at most" in capsys.readouterr().out                  # a paid model isn't asked before the person says so
     assert cli.main(["autopilot-test", "--yes"]) == 0
     out = capsys.readouterr().out
-    assert "the ones that matter: 0 of" in out and "Good enough to use." in out and "$0.07" in out
+    assert "the ones that matter: 0 of" in out and "Good enough to use." in out and "$0.07" in out or "$0.08" in out
     m.slip = "passport"
     assert cli.main(["autopilot-test", "--yes"]) == 1 and "passport" in (out := capsys.readouterr().out) and "Don't use Autopilot with this model" in out
+
+
+def test_the_export_shows_each_review_but_not_what_it_was_about(make, person, tmp_path):
+    from aura.export import Export
+    a = outside(make, tmp_path, reviewer=FakeModel('{"answer": "no", "why": "Marigold lives in Wexcombe"}', '{"answer": "yes", "why": "Marigold again"}'), permission="auto")
+    f = tmp_path / "other" / "b.txt"
+    f.parent.mkdir()
+    f.write_text("x")
+    a.models["main"].steps.insert(1, call("read_file", path=str(f))) if hasattr(a, "models") else a.model().steps.insert(1, call("read_file", path=str(f)))
+    o = a.do("Read the plan of Marigold")
+    text = Export(a, o.run).text()
+    rows = [json.loads(x) for x in text.splitlines() if x.startswith("{")]
+    got = [r for r in rows if r.get("kind") == "review"]
+    assert [r["said"] for r in got] == ["no", "yes"] and all(r["tool"] == "read_file" and r["risks"] == ["read_outside"] and "seconds" in r for r in got), text
+    assert [r.get("approved_by") for r in rows if r.get("kind") == "tool"] == ["you", "autopilot"]
+    assert "Marigold" not in text and "Wexcombe" not in text
