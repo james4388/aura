@@ -44,6 +44,21 @@ jobs:
         run: |
           yes y | bash scripts/try-model-mac.sh --standin --yes --repeats 1 --prove --minutes 3
           ls aura-bench-*.json
+  containers:                            # work in a container, on a computer with the kind of chip newer Macs have
+    if: ${{ !startsWith(github.ref_name, 'try/mac') && !startsWith(github.ref_name, 'try/windows') && !endsWith(github.ref_name, 'bubble') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --frozen pytest -q --tb=short tests/test_terminal.py tests/test_screen.py
+        env: { AURA_TEST_DESKTOP: "1" }
+      - name: Nothing of it is left
+        if: ${{ !cancelled() }}
+        run: |
+          docker ps -a; docker images; docker buildx ls; docker volume ls
+          test -z "$(docker ps -aq --filter label=aura.lab.of)$(docker images -q 'aura-lab/*')"
   bubble:                                # the bubble over a real desktop, with pictures of the screen
     strategy:
       fail-fast: false

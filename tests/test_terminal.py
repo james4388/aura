@@ -9,6 +9,7 @@ from helpers import FakeModel, call
 
 from aura.container import Container
 from aura.lab import bench
+from aura.lab.outside import docker as dockers
 from aura.lab.outside import terminal
 from aura.lab.run import Lab
 from aura.tools.base import ToolError
@@ -18,9 +19,9 @@ IMAGE = "debian:bookworm-slim"
 
 @pytest.fixture(scope="module")
 def docker():
-    terminal.docker.cache_clear()
+    dockers.docker.cache_clear()
     try:
-        d = terminal.docker()
+        d = dockers.docker()
         if not d.has("image", IMAGE):
             d("pull", "-q", IMAGE, timeout=300)
     except RuntimeError as e:
@@ -30,7 +31,7 @@ def docker():
 
 @pytest.fixture
 def box(docker):
-    i = docker("run", "-d", "--init", "--label", f"{terminal.LABEL}={os.getpid()}", "-w", "/work", IMAGE, "sleep", "600")[:12]
+    i = docker("run", "-d", "--init", "--label", f"{dockers.LABEL}={os.getpid()}", "-w", "/work", IMAGE, "sleep", "600")[:12]
     yield Container(docker.exe, i, "/work", "Debian")
     docker("rm", "-f", i)
 
@@ -99,7 +100,7 @@ def tasks(docker, tmp_path, monkeypatch):
 
 def test_a_terminal_task_is_done_scored_and_cleared_away(docker, tasks, make):
     foreign = docker("run", "-d", IMAGE, "sleep", "300")[:12]
-    left = docker("run", "-d", "--label", f"{terminal.LABEL}=99999999", IMAGE, "sleep", "300")[:12]           # from a run that was cut off
+    left = docker("run", "-d", "--label", f"{dockers.LABEL}=99999999", IMAGE, "sleep", "300")[:12]           # from a run that was cut off
     try:
         said, seen = [], []
         jobs = {j.family.removeprefix("terminal-"): j for j in terminal.jobs(make().cfg, said.append)}
@@ -119,7 +120,7 @@ def test_a_terminal_task_is_done_scored_and_cleared_away(docker, tasks, make):
         assert [(r.ok, r.detail) for r in runs] == [(False, "its tests didn't pass: test_color")]
         assert not bench.model(lab, [jobs["no-net"]], 1, "t@3", "outside") and any("its tests never began" in x for x in said)
         assert docker("ps", "-q").split() == [foreign] or foreign in docker("ps", "-q").split()
-        assert not docker("ps", "-aq", "--filter", f"label={terminal.LABEL}={os.getpid()}") and docker.has("image", IMAGE)        # an image that was there before stays
+        assert not docker("ps", "-aq", "--filter", f"label={dockers.LABEL}={os.getpid()}") and docker.has("image", IMAGE)        # an image that was there before stays
         assert "Terminal-Bench 2.1: right in 0 of 1" in bench.outside(lab, runs, 3, "terminal")
     finally:
         docker("rm", "-f", foreign)
@@ -137,15 +138,15 @@ def test_what_is_missing_is_said_plainly(have, says, tmp_path, monkeypatch):
     for n, body in have.items():
         (tmp_path / n).write_text(f"#!/bin/sh\n{body}\n")
         (tmp_path / n).chmod(0o755)
-    monkeypatch.setattr(terminal, "find", lambda n: str(tmp_path / n) if n in have else "")
-    terminal.docker.cache_clear()
+    monkeypatch.setattr(dockers, "find", lambda n: str(tmp_path / n) if n in have else "")
+    dockers.docker.cache_clear()
     try:
         if says:
             with pytest.raises(RuntimeError, match=says):
-                terminal.docker()
+                dockers.docker()
         else:
-            d = terminal.docker()
+            d = dockers.docker()
             assert d.arm and d.memory == 5722 and d.cpus == 4
             assert terminal.left_out("x", {"environment": {"memory_mb": 8192}}, d) == "it needs 8 GB of memory and Docker here has 5.6"
     finally:
-        terminal.docker.cache_clear()
+        dockers.docker.cache_clear()

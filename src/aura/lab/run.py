@@ -287,8 +287,9 @@ class Lab:
             mini = Aura(cfg, person, models={"main": Narrow(model, job.room) if job.room and not tools_only else model,
                                               **(dict.fromkeys(("planner", "checker"), Metered(self.planner, self.meter)) if self.planner and "deep-plan" in on else {}),
                                               **({"learner": Metered(self.aura.model("learner"), self.meter)} if learn else {})},
-                        desktop=self.aura.desktop if job.kind == "desktop" else None)
-            mini.control = self.aura.control       # one mouse, whoever asks
+                        desktop=self.aura.desktop if job.kind == "desktop" else world.desktop)
+            if world.desktop is None:
+                mini.control = self.aura.control       # one mouse, whoever asks
             mini.elsewhere = world.elsewhere
             self._lend(mini)
             for n, (days, asked, came) in enumerate(task.past):

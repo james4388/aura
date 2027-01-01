@@ -70,7 +70,7 @@ def root(cfg: "Config") -> Path:
 
 def files(cfg: "Config") -> Path:
     top = f"OSWorld-{COMMIT}/"
-    return fetch(URL, SHA, root(cfg) / COMMIT[:12], tuple(top + x for x in ("LICENSE", "desktop_env/evaluators/", *(f"evaluation_examples/examples/libreoffice_{k}/" for k in KINDS)))) / top
+    return fetch(URL, SHA, root(cfg) / f"{COMMIT[:12]}-2", tuple(top + x for x in ("LICENSE", "desktop_env/evaluators/", "evaluation_examples/test_all.json", "evaluation_examples/examples/os/", *(f"evaluation_examples/examples/libreoffice_{k}/" for k in KINDS)))) / top
 
 
 def get(cfg: "Config", url: str) -> Path:
