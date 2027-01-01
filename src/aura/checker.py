@@ -110,6 +110,8 @@ def unopened(run: "Run", rows: list[dict[str, Any]]) -> str:
 
 def check_work(model: Model, run: "Run", answer: str) -> Verdict | None:
     """None when no clear verdict came back; that counts as unknown, never as a pass."""
+    if run.aura.elsewhere:
+        run.aura.elsewhere.refresh(run)
     said = "\n".join(r["text"] for r in run.trace.rows() if r["kind"] == "said")
     ask = "\n\n".join(x for x in (
         "# The request\n" + run.goal, "# Said later by the person\n" + said if said else "", evidence(run), "# The worker's report\n" + answer) if x)
