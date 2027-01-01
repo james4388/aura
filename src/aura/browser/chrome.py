@@ -100,6 +100,7 @@ class Browser:
         self.rough: dict[str, int] = {}              # and in all of them, which says how much Aura leaves off there
         self.fell: dict[str, tuple[float, str]] = {}  # when one last did, and in which tab
         self.linked = False                          # not by way of an extension
+        self.went: dict[str, str] = {}               # why the last tab of a job went
         self.waited = 0.0                            # seconds until the person's Chrome was there
 
     # -- starting and stopping ---------------------------------------------------------
@@ -222,9 +223,30 @@ class Browser:
             self.kept.discard(run.id)
             tabs = [p for p in self.pages.get(run.id, []) if not p.gone]
             self.pages[run.id] = tabs
-            return tabs[-1] if tabs else self.open_tab(run)
+            went = self.went.pop(run.id, "")
+            return tabs[-1] if tabs else self.open_tab(run, f"the one before is gone: {went}" if went else "it had none")
 
-    def open_tab(self, run: "Run") -> "Page":
+    def rest(self, run: "Run") -> None:
+        """Hands off while the person does something in that tab themselves. It comes to the front, and the next step takes it up again."""
+        with self._lock:
+            p = next((p for p in reversed(self.pages.get(run.id, [])) if not p.gone), None)
+            if p is not None:
+                p.rest(show=True)
+
+    def adopt(self, run: "Run", site: str) -> "Page | None":
+        """A tab an earlier job left open on the same site, with nothing typed in it: the next job goes on in that one."""
+        with self._lock:
+            for old in [r for r in reversed(list(self.pages)) if r in self.kept]:
+                for p in reversed(self.pages[old]):
+                    if p.site == site and not (p.gone or p.given or p.typed or p.left or p.crashed):
+                        self.pages[old].remove(p)
+                        p.run, p.news, p.lines = run, [], []
+                        self.pages.setdefault(run.id, []).append(p)
+                        run.trace.add("note", text="went on in a tab that an earlier job left open")
+                        return p
+        return None
+
+    def open_tab(self, run: "Run", why: str = "the model asked for one") -> "Page":
         self._be_guest(run)
         with self._lock:
             quiet = bool(run.depth or run.background)       # a helper's tab never comes to the front
@@ -236,6 +258,7 @@ class Browser:
             if run.id not in self.pages:
                 run.trace.add("browser", browser=self.version, own_window=not self.own, waited=round(self.waited, 1), off=sorted(page.off))
             self.pages.setdefault(run.id, []).append(page)
+            run.trace.add("note", text=f"opened a tab: {why}")      # how many there are, and why, is the first thing to know when there are too many
             return page
 
     def tabs(self, run: "Run") -> list["Page"]:
@@ -264,9 +287,12 @@ class Browser:
             for p in self.pages[run_id]:
                 if p not in keep:
                     p.close()
-            for p in [p for p in keep[:-1] if not (p.given or p.asked or p.typed)]:
+            wanted = bool(WANTS_TABS.search(keep[-1].run.goal))
+            for p in [p for p in keep[:-1] if not (p.given or p.typed or p.asked and wanted)]:
                 p.close()                            # one it only came through on its way
                 keep.remove(p)
+            for p in keep:
+                p.rest()                             # nothing of Aura's holds a page once its job is over
             self.pages[run_id] = keep
             self.kept.add(run_id)
             if not self.own:                         # its own window doesn't fill up: only the last few jobs keep theirs
@@ -281,8 +307,9 @@ class Browser:
             for tabs in self.pages.values():
                 opener = next((t for t in tabs if t.target == info["openerId"]), None)
                 if opener is not None and all(t.target != info["targetId"] for t in tabs):
-                    page = Page(self, info["targetId"], opener.run)
+                    page = Page(self, info["targetId"], opener.run, rest=opener.cut == RESTING)
                     page.fresh = True
+                    opener.run.trace.add("note", text="a tab came up by itself: the page opened it")
                     tabs.append(page)
                     opener.news.append("A new tab opened, and you are in it now.")
                     return
@@ -303,6 +330,7 @@ class Browser:
                             t.run.trace.add("crash", count=t.crashes, status=str(p.get("status", "")), code=p.get("errorCode"), off=t.had)
                         else:
                             t.gone = True
+                            self.went[t.run.id] = str(p.get("why") or "it was closed").replace("_", " ")
         elif session:
             for tabs in list(self.pages.values()):
                 for t in tabs:
@@ -316,6 +344,12 @@ ONCE = 2.0                                           # seconds: tabs of one site
 CRASHES = 3                                          # after so many in one job Aura lets go of the tab
 
 
+#: Said about a site's check that a person is there. It is never Aura's to pass.
+ROBOT = {"page": "This site first wants to see that a person is there. That is theirs to do: use hand_over, and then look at this same tab again. Don't load it again, don't open it in another tab, and don't look for a way round it.",
+         "box": "On this page is a check that a person is there, which isn't done yet. It is theirs: when everything else is ready, use hand_over for it."}
+#: Words of a request that is about the tabs themselves, so that they stay after the job.
+WANTS_TABS = re.compile(r"\b(tabs?|open|opened|leave|keep|show me|m\u1edf)\b", re.I)
+RESTING = "the person is working in it"
 #: The page, and the parts of it that are closed off in their own root.
 ROOTS = "(()=>{const out=[document],go=r=>{for(const e of r.querySelectorAll('*'))if(e.shadowRoot){out.push(e.shadowRoot);go(e.shadowRoot)}};go(document);return out})()"
 #: Asks a code editor for its text, or gives it another one, through the editor's own functions: typed in, a text gets indentation and brackets the editor adds.
@@ -377,7 +411,7 @@ def too_many(run: "Run", site: str, n: int) -> str:
 
 
 class Page:
-    def __init__(self, browser: Browser, target: str, run: "Run") -> None:
+    def __init__(self, browser: Browser, target: str, run: "Run", rest: bool = False) -> None:
         self.browser, self.target, self.run = browser, target, run
         self.born = time.monotonic()
         self.gone = False
@@ -386,6 +420,8 @@ class Page:
         self.posted = False                          # this page is the answer to a form that was sent
         self.left = False                            # it crashed too often, so Aura let go of the tab
         self.had: list[str] = []                     # what was left off when it crashed
+        self.slow = False                            # something got no answer from it, and nothing has since
+        self.check = ""                              # the site wants to see that a person is there: "page" when nothing else is on it, "box" when it is one part of a form
         self.cut = ""                                # Chrome took the tab out of Aura's hands, and why; it is still open
         self.asked = False                           # a tab the model wanted beside the others, not one a link opened
         self.given = False                           # the person's own tab, which they put into Aura's group
@@ -410,6 +446,9 @@ class Page:
         c = browser._cdp
         assert c is not None
         self.c = c
+        if rest:
+            self.session, self.cut = "", RESTING
+            return
         try:
             self.session = c.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
         except CDPError as e:
@@ -418,8 +457,6 @@ class Page:
             self.session, self.cut = "", str(e)
             return
         self._begin()
-        if browser.set.get("headless"):
-            self.cmd("Emulation.setDeviceMetricsOverride", {"width": VIEW[0], "height": VIEW[1], "deviceScaleFactor": 1, "mobile": False})
         down = run.folder / "downloads"
         try:
             if not browser.own:                      # there it would move the person's own downloads too
@@ -431,14 +468,34 @@ class Page:
         self.cmd("Page.enable")
         self.cmd("Inspector.enable")
         self._features()
+        if self.browser.set.get("headless"):
+            self.cmd("Emulation.setDeviceMetricsOverride", {"width": VIEW[0], "height": VIEW[1], "deviceScaleFactor": 1, "mobile": False})
+        elif "awake" not in self.off:                # Chrome draws nothing in a tab nobody looks at, and a picture of it takes half a minute or never comes. Who watches it, if only as a stamp, keeps it drawn
+            try:
+                self.cmd("Page.startScreencast", {"format": "jpeg", "quality": 1, "maxWidth": 16, "maxHeight": 16, "everyNthFrame": 1000})
+            except CDPError:
+                if self.cut:
+                    raise
 
     def where(self) -> str:
         """The address of a tab Aura can't ask itself."""
         return next((str(t.get("url", "")) for t in self.c.call("Target.getTargets")["targetInfos"] if t["targetId"] == self.target), "")
 
+    def rest(self, show: bool = False) -> None:
+        """Let go of the tab until it is needed again."""
+        if self.gone or self.left or self.crashed or self.dialog or self.cut:
+            return
+        try:
+            if show:
+                self.c.call("Aura.front", {"targetId": self.target}, timeout=5) if self.browser.linked else self.cmd("Page.bringToFront", timeout=5)
+            self.cut = RESTING
+            self.c.call("Target.detachFromTarget", {"sessionId": self.session}, timeout=5)
+        except CDPError:
+            pass
+
     def rejoin(self, wait: float = 4.0) -> None:
         """Chrome let go of this tab while it stayed open. Take it up again, in the same tab, as soon as Chrome lets Aura."""
-        end, why = time.monotonic() + wait, ""
+        end, why, was = time.monotonic() + wait, "", self.cut
         while self.cut and not self.gone:
             try:
                 self.session = self.c.call("Target.attachToTarget", {"targetId": self.target, "flatten": True})["sessionId"]
@@ -447,7 +504,8 @@ class Page:
                 self._begin()
                 if self.cut:                         # and it is gone again already
                     continue
-                self.run.trace.add("note", text="took the tab up again")
+                if was != RESTING:
+                    self.run.trace.add("note", text="took the tab up again")
                 return
             except CDPError as e:
                 why = str(e)
@@ -485,6 +543,7 @@ class Page:
         try:
             return self.c.call(method, params, self.session, timeout, until=until)
         except CDPError as e:
+            self.slow = self.slow or "didn't answer" in str(e)
             if self.browser.linked and not self.gone and any(x in str(e) for x in LET_GO):
                 self.cut = self.cut or str(e)        # the answer can be here before the word that Chrome let go, or come without one
             raise
@@ -566,8 +625,10 @@ class Page:
         if not self.dialog and not self.gone and not self.crashed and not self.cut:
             try:
                 self._ask(method, params, 30, lambda: self.dialog or self.gone or self.crashed or self.cut)
-            except CDPError:
+            except CDPError as e:
                 if not self.gone and not self.cut:   # a click can close its own tab, or bring up something Chrome keeps Aura away from
+                    if self.slow:
+                        raise ToolError("The page hasn't answered for half a minute. It is still open in the same tab: look at it again with browser_look before you do anything else, and don't open it a second time.") from e
                     raise
 
     def close(self) -> None:
@@ -697,6 +758,14 @@ class Page:
         self.settle()
         if self.dialog:
             return self._news()
+        end = time.monotonic() + 8
+        while (check := str(self.js("check"))) == "page" and time.monotonic() < end and not self.run.stop_event.is_set():
+            time.sleep(0.4)                          # most of these let a page through by themselves after a moment
+        if check != self.check and check:
+            self.run.trace.add("note", text="the page asks to show that a person is there")
+        self.check, self.slow = check, False
+        if check != "page":
+            self.settle()
         v = self._view(size)
         self.lines, self.url = v["lines"], v["url"]
         self._tag()
@@ -705,7 +774,7 @@ class Page:
             head += f"\n(A long page: this is the part around where you are, {min(100, v.get('at', 0))}% down. Scroll for more, or browser_read for all its text.)"
         body = clip("\n".join(self.lines) or "(an empty page)", size + 4000)
         news = self._news()
-        return (news + "\n" if news else "") + self.run.outside(v["url"], head + "\n\n" + body)
+        return (news + "\n" if news else "") + (ROBOT[check] + "\n" if check else "") + self.run.outside(v["url"], head + "\n\n" + body)
 
     def changed(self, did: str) -> str:
         """What is different after a step. Much shorter than the whole page again."""
@@ -888,6 +957,8 @@ class Page:
     # -- acting -----------------------------------------------------------------------------------
 
     def goto(self, url: str) -> None:
+        if self.cut == RESTING:
+            self.rejoin()
         if self.cut:                                 # Chrome still lets another page be opened in that tab, and mostly lets Aura in again with it
             try:
                 self.c.call("Aura.open", {"targetId": self.target, "url": url}, timeout=10)
