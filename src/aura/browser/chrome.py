@@ -98,6 +98,9 @@ class Browser:
         self.instead = False                         # they said to use Aura's window after all, until Aura starts again
         self.kept: set[str] = set()                  # jobs that have ended and whose page is still open
         self.rough: dict[str, int] = {}              # and in all of them, which says how much Aura leaves off there
+        self.fell: dict[str, tuple[float, str]] = {}  # when one last did, and in which tab
+        self.linked = False                          # not by way of an extension
+        self.waited = 0.0                            # seconds until the person's Chrome was there
 
     # -- starting and stopping ---------------------------------------------------------
 
@@ -130,6 +133,7 @@ class Browser:
             return
         if self._cdp is not None and not self._cdp.closed:
             self.close()                             # the setting was changed, and nothing of Aura's is open any more
+        start = time.monotonic()
         while want:
             url = _port_of(self.set.get("profile", ""))
             why = NOT_OPEN
@@ -140,10 +144,12 @@ class Browser:
                     self.pages.clear()
                     self._cdp, self._proc, self.own = cdp, None, True
                     self._ready()
+                    self.waited = time.monotonic() - start
                     return
                 except (OSError, TimeoutError, WebSocketException, CDPError):
                     why = NOT_ALLOWED
                     self._cdp = None
+            run.trace.add("note", text=f"asked the person about their Chrome: {'it did not let me in' if why == NOT_ALLOWED else 'it is not open for me'}")
             said = run.gate.ask(run.id, why, ["Try again", "Use Aura's own window"])
             if said.lower().startswith("use"):
                 self.instead = True
@@ -228,7 +234,7 @@ class Browser:
             t = self.cdp.call("Target.createTarget", {"url": "about:blank", "background": quiet, **({"newWindow": True} if self.own and (mine is None or quiet) else {})})["targetId"]
             page = Page(self, t, run)
             if run.id not in self.pages:
-                run.trace.add("browser", browser=self.version, own_window=not self.own, off=sorted(page.off))
+                run.trace.add("browser", browser=self.version, own_window=not self.own, waited=round(self.waited, 1), off=sorted(page.off))
             self.pages.setdefault(run.id, []).append(page)
             return page
 
@@ -258,6 +264,9 @@ class Browser:
             for p in self.pages[run_id]:
                 if p not in keep:
                     p.close()
+            for p in [p for p in keep[:-1] if not (p.given or p.asked or p.typed)]:
+                p.close()                            # one it only came through on its way
+                keep.remove(p)
             self.pages[run_id] = keep
             self.kept.add(run_id)
             if not self.own:                         # its own window doesn't fill up: only the last few jobs keep theirs
@@ -281,6 +290,10 @@ class Browser:
     def _event(self, method: str, p: dict[str, Any], session: str) -> None:
         if method == "Target.targetCreated":
             self._follow(p["targetInfo"])
+        elif method == "Aura.lost":
+            for t in [t for tabs in list(self.pages.values()) for t in tabs if t.target == p["targetId"] and not t.left and not t.gone]:
+                t.cut = str(p.get("why") or "no reason given")
+                t.run.trace.add("note", text=f"Chrome let go of the tab: {t.cut.replace('_', ' ')}")
         elif method in ("Target.targetDestroyed", "Target.targetCrashed"):
             for tabs in list(self.pages.values()):
                 for t in tabs:
@@ -299,7 +312,61 @@ class Browser:
 
 #: What Aura leaves off on a site after its first and its second crash, in case one of these is the cause. The settings can leave them off everywhere: browser.off.
 GENTLER = ({"hear", "focus"}, {"hear", "focus", "network", "runtime"})
+ONCE = 2.0                                           # seconds: tabs of one site often share one program, so what ends it ends them all
 CRASHES = 3                                          # after so many in one job Aura lets go of the tab
+
+
+#: The page, and the parts of it that are closed off in their own root.
+ROOTS = "(()=>{const out=[document],go=r=>{for(const e of r.querySelectorAll('*'))if(e.shadowRoot){out.push(e.shadowRoot);go(e.shadowRoot)}};go(document);return out})()"
+#: Asks a code editor for its text, or gives it another one, through the editor's own functions: typed in, a text gets indentation and brackets the editor adds.
+CODE = """function(text, add) {
+  // an argument that is null doesn't get through an extension at all, hence == and !=
+  const put = (was) => add ? was + text : text;
+  const mon = this.closest('.monaco-editor'), cm5 = this.closest('.CodeMirror'), cm6 = this.closest('.cm-editor'), ace = this.closest('.ace_editor'), win = this.ownerDocument.defaultView;
+  if (mon && win.monaco && win.monaco.editor) {
+    const all = win.monaco.editor.getEditors ? win.monaco.editor.getEditors() : [], ed = all.find((e) => e.getDomNode && mon.contains(e.getDomNode()) || e.getDomNode && e.getDomNode() && e.getDomNode().contains(mon));
+    const models = win.monaco.editor.getModels ? win.monaco.editor.getModels() : [], m = ed ? ed.getModel() : models.length === 1 ? models[0] : null;
+    if (!m) return null;
+    if (text == null) return [m.getValue(), ''];
+    const want = put(m.getValue());
+    if (ed) {
+      if (ed.getRawOptions && ed.getRawOptions().readOnly) return [m.getValue(), 'it is read-only'];
+      ed.focus(); ed.pushUndoStop(); ed.executeEdits('aura', [{range: m.getFullModelRange(), text: want}]); ed.pushUndoStop();
+    } else m.setValue(want);
+    return [m.getValue(), ''];
+  }
+  if (cm5 && cm5.CodeMirror) {
+    const e = cm5.CodeMirror;
+    if (text != null && e.getOption('readOnly')) return [e.getValue(), 'it is read-only'];
+    if (text != null) { e.focus(); e.setValue(put(e.getValue())); }
+    return [e.getValue(), ''];
+  }
+  if (cm6) {
+    const c = cm6.querySelector('.cm-content'), v = c && (c.cmView && c.cmView.view || c.cmTile && c.cmTile.view);
+    if (!v) return null;
+    if (text != null && v.state.readOnly) return [v.state.doc.toString(), 'it is read-only'];
+    if (text != null) { v.focus(); v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: put(v.state.doc.toString())}}); }
+    return [v.state.doc.toString(), ''];
+  }
+  if (ace && ace.env && ace.env.editor) {
+    const e = ace.env.editor;
+    if (text != null && e.getReadOnly()) return [e.getValue(), 'it is read-only'];
+    if (text != null) { e.focus(); e.setValue(put(e.getValue()), 1); }
+    return [e.getValue(), ''];
+  }
+  return null;
+}"""
+OTHERS = "URL of different extension"                # Chrome's own words, when another extension has a page of its own in the tab
+LET_GO = (OTHERS, "Detached while", "Debugger is not attached", "Chrome let go of that tab")
+NOT_MINE = "isn’t in the Aura group"                 # the extension's
+
+
+def kept_out(run: "Run", url: str, others: bool) -> str:
+    hands = run.aura.desktop is not None and not run.depth and not run.background and not run.aura.browser.set.get("headless")
+    return (f"The tab is still open at {url or 'its page'}, but Chrome doesn't let me read or press anything in it now" +
+            (", because another extension, most likely a password manager, has something of its own on this page" if others else "") +
+            ". Stay with this tab: don't open the page again, in this tab or a new one. If this is where someone signs in, use hand_over and let the person do that; after it, browser_look works again once the page has moved on. "
+            + ("For anything else here, use desktop_look on the browser's window, and desktop_click and desktop_type there. " if hands else "") + "To leave the page, open another address with browser_open.")
 
 
 def too_many(run: "Run", site: str, n: int) -> str:
@@ -319,6 +386,9 @@ class Page:
         self.posted = False                          # this page is the answer to a form that was sent
         self.left = False                            # it crashed too often, so Aura let go of the tab
         self.had: list[str] = []                     # what was left off when it crashed
+        self.cut = ""                                # Chrome took the tab out of Aura's hands, and why; it is still open
+        self.asked = False                           # a tab the model wanted beside the others, not one a link opened
+        self.given = False                           # the person's own tab, which they put into Aura's group
         self.fresh = False                           # opened by a link and not looked at yet
         self.news: list[str] = []                    # things that happened since the model last looked
         self.dialog: dict[str, Any] | None = None    # an alert/confirm/prompt that is open now
@@ -334,15 +404,20 @@ class Page:
         self.answers: set[str] = set()               # what came back each time one was
         self._world = 0
         self._heard: tuple[int, set[int]] = (0, set())
+        self._places: dict[int, str] = {}            # the worlds the page's own code runs in, and the frame of each
         self._loading: dict[str, float] = {}         # what is being fetched, and since when
         self._leaving = 0.0                          # since when this page is on its way to another
         c = browser._cdp
         assert c is not None
         self.c = c
-        self.session = c.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
-        self.cmd("Page.enable")
-        self.cmd("Inspector.enable")
-        self._features()
+        try:
+            self.session = c.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
+        except CDPError as e:
+            if not (browser.linked and OTHERS in str(e)):
+                raise
+            self.session, self.cut = "", str(e)
+            return
+        self._begin()
         if browser.set.get("headless"):
             self.cmd("Emulation.setDeviceMetricsOverride", {"width": VIEW[0], "height": VIEW[1], "deviceScaleFactor": 1, "mobile": False})
         down = run.folder / "downloads"
@@ -352,16 +427,67 @@ class Page:
         except CDPError:
             pass
 
+    def _begin(self) -> None:
+        self.cmd("Page.enable")
+        self.cmd("Inspector.enable")
+        self._features()
+
+    def where(self) -> str:
+        """The address of a tab Aura can't ask itself."""
+        return next((str(t.get("url", "")) for t in self.c.call("Target.getTargets")["targetInfos"] if t["targetId"] == self.target), "")
+
+    def rejoin(self, wait: float = 4.0) -> None:
+        """Chrome let go of this tab while it stayed open. Take it up again, in the same tab, as soon as Chrome lets Aura."""
+        end, why = time.monotonic() + wait, ""
+        while self.cut and not self.gone:
+            try:
+                self.session = self.c.call("Target.attachToTarget", {"targetId": self.target, "flatten": True})["sessionId"]
+                self.cut, self._world, self.dialog, self._leaving = "", 0, None, 0.0
+                self._loading.clear()
+                self._begin()
+                if self.cut:                         # and it is gone again already
+                    continue
+                self.run.trace.add("note", text="took the tab up again")
+                return
+            except CDPError as e:
+                why = str(e)
+                self.cut = self.cut or why
+                if NOT_MINE in why:
+                    self.gone = True
+            if time.monotonic() > end:
+                break
+            time.sleep(0.2)
+        if self.gone:
+            raise ToolError("that tab was closed, or taken out of the Aura group. browser_tabs shows what you have")
+        try:
+            self.url = self.where() or self.url
+            if not (self.run.depth or self.run.background):
+                self.c.call("Aura.front", {"targetId": self.target}, timeout=5)
+        except CDPError:
+            pass
+        self.run.trace.add("note", text=f"Chrome keeps the tab closed to me: {'another extension has something on the page' if OTHERS in why else clip(why, 200)}")
+        raise ToolError(kept_out(self.run, self.url, OTHERS in why))
+
     def _features(self) -> None:
         for what, m, a in (("runtime", "Runtime.", {}), ("network", "Network.", {})):
             self.c.call(m + ("disable" if what in self.off else "enable"), a, self.session)
         self.c.call("Emulation.setFocusEmulationEnabled", {"enabled": "focus" not in self.off}, self.session)
 
     def cmd(self, method: str, params: dict[str, Any] | None = None, timeout: float = 30) -> dict[str, Any]:
-        got = self.c.call(method, params, self.session, timeout, until=lambda: self.crashed)
+        got = self._ask(method, params, timeout, lambda: self.crashed or self.cut)
         if self.crashed:                             # nothing answers from a page that isn't there: don't wait for it
             raise CDPError("the page crashed")
+        if self.cut and not got:
+            raise CDPError("Detached while it was under way")
         return got
+
+    def _ask(self, method: str, params: dict[str, Any] | None, timeout: float, until: Any) -> dict[str, Any]:
+        try:
+            return self.c.call(method, params, self.session, timeout, until=until)
+        except CDPError as e:
+            if self.browser.linked and not self.gone and any(x in str(e) for x in LET_GO):
+                self.cut = self.cut or str(e)        # the answer can be here before the word that Chrome let go, or come without one
+            raise
 
     # -- a page that crashes ------------------------------------------------------------------
 
@@ -383,9 +509,15 @@ class Page:
         """Only noted here: this runs where Chrome's messages come in."""
         if self.crashed or self.left:
             return
-        self.crashed, self.back, self._world, self.dialog, self.had = True, False, 0, None, sorted(self.off)
-        self.browser.crashes[self.run.root.id, self.site] = self.crashes + 1
-        self.browser.rough[self.site] = self.browser.rough.get(self.site, 0) + 1
+        b, now = self.browser, time.monotonic()
+        when, tab = b.fell.get(self.site, (-ONCE, ""))
+        same = now - when < ONCE and tab != self.target
+        self.crashed, self.back, self._world, self.dialog = True, False, 0, None
+        if not same:                                 # the first tab of it that says so; the others went with it
+            b.fell[self.site] = now, self.target
+            self.had = sorted(self.off)
+            b.crashes[self.run.root.id, self.site] = self.crashes + 1
+            b.rough[self.site] = b.rough.get(self.site, 0) + 1
 
     def _loaded_again(self) -> None:
         if self.crashed:
@@ -431,11 +563,11 @@ class Page:
             pass
 
     def input(self, method: str, params: dict[str, Any]) -> None:
-        if not self.dialog and not self.gone and not self.crashed:
+        if not self.dialog and not self.gone and not self.crashed and not self.cut:
             try:
-                self.c.call(method, params, self.session, 30, until=lambda: self.dialog or self.gone or self.crashed)
+                self._ask(method, params, 30, lambda: self.dialog or self.gone or self.crashed or self.cut)
             except CDPError:
-                if not self.gone:                    # a click can close its own tab
+                if not self.gone and not self.cut:   # a click can close its own tab, or bring up something Chrome keeps Aura away from
                     raise
 
     def close(self) -> None:
@@ -457,8 +589,15 @@ class Page:
                 self.dialog = p
         elif method == "Page.javascriptDialogClosed":
             self.dialog = None
+        elif method == "Runtime.executionContextCreated":
+            about = p["context"].get("auxData") or {}
+            if about.get("isDefault"):               # the page's own world, in each of its frames
+                self._places[p["context"]["id"]] = about.get("frameId", "")
+        elif method == "Runtime.executionContextDestroyed":
+            self._places.pop(p["executionContextId"], None)
         elif method == "Runtime.executionContextsCleared":
             self._world = 0
+            self._places.clear()
         elif method == "Inspector.targetCrashed":
             self.crash()
         elif method == "Inspector.targetReloadedAfterCrash":
@@ -490,6 +629,8 @@ class Page:
         """Call one of page.js's functions. Tries again when the page changed under it."""
         if self.crashed or self.back or self.left:
             self.revive()
+        if self.cut:
+            self.rejoin()
         if self.dialog:
             raise ToolError(f'the page is waiting for an answer to: "{clip(self.dialog["message"], 300)}". Use browser_dialog')
         for attempt in range(4):
@@ -509,6 +650,8 @@ class Page:
             except CDPError as e:
                 if self.crashed:
                     self.revive()
+                if self.cut:
+                    self.rejoin()
                 if attempt == 3 or "closed" in str(e) and "navigated" not in str(e):
                     raise ToolError(f"the browser stopped answering: {e}") from None
                 self._world = 0
@@ -522,6 +665,8 @@ class Page:
         end, start = time.monotonic() + longest, time.monotonic()
         time.sleep(0.06)
         while time.monotonic() < end and not self.dialog and not self.gone:
+            if self.cut:
+                self.rejoin()
             s = self.js("state")
             now = time.monotonic()                   # a fetch that stays open is the page waiting for news, not loading
             busy = now - start < longest / 2 and any(now - t < 2.5 for t in list(self._loading.values()))
@@ -638,6 +783,8 @@ class Page:
         for line in v["lines"]:
             for m in _CONTROL.finditer(line):
                 self.controls[m[1]] = refs.seen[m[1]] = m[2]
+        if any(x.endswith(" (code editor)") for x in v["lines"]):
+            v["lines"] = [y for x in v["lines"] for y in (self._with_code(x) if x.endswith(" (code editor)") else [x])]
         self.title, self.loaded = v["title"] or v["url"], v.get("born")
         for ref in self.controls:
             refs.where[ref] = self.title
@@ -645,24 +792,63 @@ class Page:
         refs.alone |= {k for k, x in self.controls.items() if kinds.count(x) == 1 and '"' in x and '""' not in x}
         return v
 
+    def _with_code(self, line: str) -> list[str]:
+        """A code editor's line, and the text in it."""
+        ref = (_CONTROL.search(line) or [line, ""])[1]
+        text, whole = self.code(ref), True
+        if text is None:
+            text, whole = str(self.js("drawn", ref) or ""), False
+        rows = text.split("\n")
+        few = clip("\n".join(rows[:150]), 6000).split("\n")
+        more = "" if len(rows) <= 150 and len(text) <= 6000 else f" This is the start; it has {len(rows)} lines."
+        return [line[:-1] + (")" if whole else "; only what is on the screen)") + (":" + more if text.strip() else ", empty"), *(["  | " + x for x in few] if text.strip() else [])]
+
+    def code(self, ref: str, text: str | None = None, append: bool = False) -> str | None:
+        """What is in a code editor, after putting a text in it if there is one. None where the editor can't be asked."""
+        try:
+            there = self.js("element", ref, raw=True).get("objectId")
+            n = self.cmd("DOM.describeNode", {"objectId": there})["node"]["backendNodeId"]
+            own = self.cmd("DOM.resolveNode", {"backendNodeId": n})["object"]["objectId"]      # the same box, as the page's own code has it
+            r = self.cmd("Runtime.callFunctionOn", {"objectId": own, "functionDeclaration": CODE, "arguments": [{"value": text}, {"value": append}], "returnByValue": True, "userGesture": True})
+        except (CDPError, KeyError):
+            return None
+        got = r["result"].get("value") if "exceptionDetails" not in r else None
+        if got and got[1]:
+            raise ToolError(f"that code editor didn't take the text: {got[1]}")
+        return str(got[0]).replace("\r\n", "\n") if got else None
+
     def _hear(self) -> None:
-        """Tell page.js what the page's code listens to for clicks. A + that is only a piece of text to anyone who reads the page is a button because of that."""
+        """Tell page.js what the page's code listens to for clicks. A + that is only a piece of text to anyone who reads the page is a button because of that.
+
+        Asked frame by frame in the page's own world, and never with "pierce": that also hands out what other worlds listen to,
+        and with Aura's or another extension's among them Chrome's page falls over a moment later (seen in Chrome 158 and 159)."""
         try:
             world = self._ready()
-            doc = self.cmd("Runtime.evaluate", {"expression": "document", "contextId": world})["result"].get("objectId")
-            got = self.cmd("DOMDebugger.getEventListeners", {"objectId": doc, "depth": -1, "pierce": True}, timeout=5)["listeners"] if doc else []
             if self._heard[0] != world:
                 self._heard = (world, set())
+            got: list[dict[str, Any]] = []
+            for place in [{}, *({"contextId": n} for n, f in list(self._places.items()) if f != self.target)][:12]:
+                try:
+                    all_ = self.cmd("Runtime.evaluate", {"expression": ROOTS, **place})["result"]
+                    for n in range(min(40, int(re.sub(r"\D", "", all_.get("description", "")) or 0))):
+                        root = self.cmd("Runtime.callFunctionOn", {"functionDeclaration": "function(n){return this[n]}", "objectId": all_["objectId"], "arguments": [{"value": n}]})["result"]["objectId"]
+                        got += self.cmd("DOMDebugger.getEventListeners", {"objectId": root, "depth": -1}, timeout=5)["listeners"]
+                        self.cmd("Runtime.releaseObject", {"objectId": root})
+                    self.cmd("Runtime.releaseObject", {"objectId": all_["objectId"]})
+                except (CDPError, KeyError):
+                    if self.crashed or self.cut:
+                        raise
             new = list(dict.fromkeys(x["backendNodeId"] for x in got if x["type"] in ("click", "mousedown", "pointerdown", "dblclick") and x.get("backendNodeId") and x["backendNodeId"] not in self._heard[1]))[:400]
             ids = []
             for n in new:
                 self._heard[1].add(n)
                 try:
-                    ids.append(self.cmd("DOM.resolveNode", {"backendNodeId": n, "executionContextId": world})["object"]["objectId"])
+                    ids.append(self.cmd("DOM.resolveNode", {"backendNodeId": n, "executionContextId": world, "objectGroup": "aura"})["object"]["objectId"])
                 except (CDPError, KeyError):
                     pass
             if ids:
                 self.cmd("Runtime.callFunctionOn", {"functionDeclaration": "function(...els){__aura.hears(...els)}", "executionContextId": world, "arguments": [{"objectId": i} for i in ids]})
+                self.cmd("Runtime.releaseObjectGroup", {"objectGroup": "aura"})
         except (CDPError, KeyError):
             pass                                     # it reads the page without
 
@@ -702,14 +888,26 @@ class Page:
     # -- acting -----------------------------------------------------------------------------------
 
     def goto(self, url: str) -> None:
+        if self.cut:                                 # Chrome still lets another page be opened in that tab, and mostly lets Aura in again with it
+            try:
+                self.c.call("Aura.open", {"targetId": self.target, "url": url}, timeout=10)
+            except CDPError as e:
+                raise ToolError(f"couldn't open {url}: {e}") from None
+            time.sleep(0.3)
+            self.lines = []
+            self.rejoin(10)
+            self.settle(20)
+            return self.shown()
         self.dialog = None
         self._world = 0
+        self.typed = False
         old_off = self.off
-        was, self.crashed, self.back, self.posted = self.crashed, False, False, False        # a crashed tab gets a page of its own again
+        was, self.crashed, self.back, self.posted, went = self.crashed, False, False, False, False        # a crashed tab gets a page of its own again
         doc = lambda: self.cmd("Page.getFrameTree")["frameTree"]["frame"]["loaderId"]               # noqa: E731
         try:
             old = "" if was else doc()               # a page that crashed can't say
             r = self.cmd("Page.navigate", {"url": url}, timeout=45)
+            went = True
             end = time.monotonic() + 10              # the answer can come just before the new page takes the old one's place
             while r.get("loaderId") and not r.get("errorText") and not self.dialog and doc() == old and time.monotonic() < end:
                 time.sleep(0.02)
@@ -717,6 +915,13 @@ class Page:
             if was or self.off != old_off:
                 self._features()
         except CDPError as e:
+            if self.cut and not went and "Detached while" not in str(e):
+                return self.goto(url)
+            if self.cut:                             # the page opened, and something on it isn't Aura's to see
+                self.lines = []
+                self.rejoin()
+                self.settle(20)
+                return self.shown()
             raise ToolError(f"couldn't open {url}: {e}") from None
         if r.get("errorText") and "ERR_ABORTED" not in r["errorText"]:
             raise ToolError(f"couldn't open {url}: {r['errorText'].replace('net::', '')}")
@@ -756,6 +961,7 @@ class Page:
         a = self.about(ref)
         if a["secret"]:
             raise ToolError("that box takes a password, code or card number, which I never type. Use hand_over so the person fills it in")
+        self.typed = True
         if a["role"] == "combobox" and a["type"].startswith("select") or a["type"] in ("date", "time", "datetime-local", "month", "week", "color", "range"):
             wrong, now = self.js("set", ref, text)   # told at once: the choice can send the page away
             if wrong:
@@ -766,16 +972,31 @@ class Page:
             raise ToolError("that is a file picker. Use browser_upload")
         if a["role"] in ("button", "link", "checkbox", "radio"):
             raise ToolError(f"{ref} is a {a['role']}, not a box to type in")
+        if a.get("code"):
+            return self._type_code(ref, text, append)
         self.click(ref)
         self.js("end" if append else "focus", ref)
         if not append and not text:
             self.press("Backspace")
         elif text:
             self.input("Input.insertText", {"text": text})
-        self.typed = True
         time.sleep(0.05)
         now = self.js("value", ref)
         return "" if now is None else str(now)
+
+    def _type_code(self, ref: str, text: str, append: bool) -> str:
+        if (now := self.code(ref, text, append)) is not None:
+            return now
+        if append:
+            raise ToolError("I can't ask that code editor what it holds, so I can't add to it. Give the whole text")
+        self.click(ref)
+        self.press("Control+a")
+        if not text:
+            self.press("Backspace")
+        elif not self.js("paste", ref, text):        # an editor that takes a paste leaves its indentation alone
+            self.input("Input.insertText", {"text": text})
+        time.sleep(0.2)
+        return str(self.js("drawn", ref) or "")
 
     KEYS = {"enter": ("Enter", "Enter", 13, "\r"), "tab": ("Tab", "Tab", 9, ""), "escape": ("Escape", "Escape", 27, ""), "esc": ("Escape", "Escape", 27, ""),
             "backspace": ("Backspace", "Backspace", 8, ""), "delete": ("Delete", "Delete", 46, ""), "space": (" ", "Space", 32, " "),
@@ -897,9 +1118,20 @@ class Page:
 
     def run_code(self, code: str) -> str:
         """The model's own code, in the page itself. An expression gives its value, as in a browser's console; anything longer needs a return."""
-        whole = f"(async () => {{ return (\n{code.strip().rstrip(';')}\n) }})()"
-        single = "exceptionDetails" not in self.cmd("Runtime.compileScript", {"expression": whole, "sourceURL": "", "persistScript": False})
-        r = self.cmd("Runtime.evaluate", {"expression": whole if single else f"(async () => {{ {code}\n }})()", "awaitPromise": True, "returnByValue": True, "userGesture": True}, timeout=30)
+        try:
+            return self._run_code(code)
+        except CDPError as e:
+            if self.crashed:
+                self.revive()
+            raise ToolError(f"the code didn't come back with anything: {e}. Look at the page before you run it again, because a part of it may have run") from None
+
+    def _run_code(self, code: str) -> str:
+        run = lambda x: self.cmd("Runtime.evaluate", {"expression": x, "awaitPromise": True, "returnByValue": True, "userGesture": True}, timeout=30)               # noqa: E731
+        r = run(f"(async () => {{ return (\n{code.strip().rstrip(';')}\n) }})()")
+        bad = r.get("exceptionDetails", {})          # code that doesn't parse that way hasn't run at all; what goes wrong while it runs is said "in promise"
+        single = not ((bad.get("exception") or {}).get("className") == "SyntaxError" and "in promise" not in bad.get("text", ""))
+        if not single:
+            r = run(f"(async () => {{ {code}\n }})()")
         if "exceptionDetails" in r:
             e = r["exceptionDetails"]
             raise ToolError(f"the code failed: {clip((e.get('exception') or {}).get('description') or e.get('text', ''), 1000)}")

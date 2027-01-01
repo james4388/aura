@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 #: Fields that are Aura's own words or a number, whatever kind of row they are in.
 _PLAIN = ("n", "t", "kind", "step", "seconds", "stop", "served", "tool", "ok", "status", "steps", "usage", "retries", "role", "what", "pictures", "denied", "fault", "risks", "count", "code", "off", "line", "waits",
-          "state", "background", "stuck", "approved_by", "by", "before", "after", "holds", "sent", "cut_at", "drops_thoughts", "holds_more", "browser", "own_window", "times")
+          "state", "background", "stuck", "approved_by", "by", "before", "after", "holds", "sent", "cut_at", "drops_thoughts", "holds_more", "browser", "own_window", "times", "waited")
 _REF = re.compile(r"[ed]\d{1,6}$")
 _MADE = {"run_python", "run_command", "run_steps", "new_tool", "read_process", "start_process"}
 _HARMLESS = {"button", "times", "seconds", "screens", "part", "nth", "depth", "network", "enter", "append", "right", "mouse", "new_tab", "up", "whole_screen", "gone", "full", "id", "status", "timeout"}
