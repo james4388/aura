@@ -138,7 +138,7 @@ def test_a_tab_is_given_and_taken_back(make, theirs, site):  # noqa: F811
 
     def take(_):
         theirs.do(f"await chrome.tabs.ungroup({mine})")
-        theirs.until(lambda: not theirs.tabs()[mine][2])
+        theirs.until(lambda: not theirs.tabs()[mine][2] and not any(p.given for x in a.browser.pages.values() for p in x))         # Aura hears of it a moment later
         return call("browser_look")
     t = go(a, call("browser_open", url=site + "/"), give, call("browser_tabs"), lambda t: call("browser_tabs", go_to=next(int(x.split(".")[0]) for x in t[2].text.splitlines() if "/two" in x)), take)
     assert "gave you a tab" in t[1].text and "/two" in t[2].text and "/two" in t[3].text and "Tea shop" in t[4].text, [x.text for x in t]
