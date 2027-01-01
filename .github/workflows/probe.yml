@@ -1,0 +1,33 @@
+name: Which desktop tasks work
+on:
+  push:
+    branches: ["probe/desktop"]
+permissions:
+  contents: read
+jobs:
+  sound:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@v6
+        with: { enable-cache: false }
+      - run: |
+          uv sync -q
+          cat > /tmp/part.py <<'P'
+          import sys
+          from aura.config import Config
+          from aura.lab.outside import screen, osworld
+          from aura.lab.outside.docker import docker
+          cfg = Config.load()
+          osworld.ready(cfg)
+          names = [n for n, t in screen._tasks(cfg) if not screen.left_out(n, t)][int(sys.argv[1])::6]
+          away = screen.ready(docker(), print)
+          screen.sound(cfg, lambda s: print(s[:330], flush=True), lambda n: n in names)
+          P
+          uv run python /tmp/part.py ${{ matrix.part }}
