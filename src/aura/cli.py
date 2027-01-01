@@ -406,6 +406,25 @@ PROOF_PAIRS = 12
 PLANNED = 24                     # the most jobs a planner is tried on
 
 
+def _show(a: argparse.Namespace, lab: Any) -> None:
+    """With --watch: a page in the person's own browser that shows the work while it is done."""
+    if not a.watch:
+        return
+    from .lab.show import Show
+    lab.show = Show("Aura at its test jobs")
+    lab.show.lab = lab
+    print(f"{'Watch it here' if lab.show.open() else 'Open this to watch'}: {lab.show.url}\n  (It only shows. Nothing you do on that page changes the test, and you can close it and open it again.)")
+
+
+def _go_on(lab: Any) -> bool:
+    if lab.show:
+        lab.show.tell("The Terminal asks if it may go on")
+    yes = input("Go on? y or n: ").strip().lower() in ("y", "yes")
+    if lab.show:
+        lab.show.tell("")
+    return yes
+
+
 def _outside(a: argparse.Namespace, lab: Any, main: Any, watch: Any) -> int:
     """A public benchmark in Aura's own lab. The score is for the person; nothing is learned from it and nothing of it goes anywhere."""
     from .lab import bench
@@ -431,7 +450,7 @@ def _outside(a: argparse.Namespace, lab: Any, main: Any, watch: Any) -> int:
             print("There is no price for this model in the settings, so a spending limit couldn't hold. Nothing was run.")
             return 1
         print(f"It stops by itself before ${lab.limit:.2f}.")
-        if not a.yes and input("Go on? y or n: ").strip().lower() not in ("y", "yes"):
+        if not a.yes and not _go_on(lab):
             return 1
     if a.minutes:
         lab.until = time.monotonic() + 60 * a.minutes
@@ -462,7 +481,7 @@ def cmd_bench(a: argparse.Namespace) -> int:
     from .lab.stats import Tally
     from .lab.watch import Watch
     from .prompts import CHANGES, THINKING, UNPROVEN
-    watch = Watch()
+    watch, lab = Watch(), None
     if a.what == "bench" and not a.standin:
         from .connect import paid
         far = bool(a.at) and paid("compatible", a.at if "://" in a.at else "http://" + a.at)
@@ -477,6 +496,7 @@ def cmd_bench(a: argparse.Namespace) -> int:
         lab.explain = True
         if a.planner:
             lab.planner = _planner(aura, a)
+        _show(a, lab)
         if a.outside:
             return _outside(a, lab, aura.model("main"), watch)
         jobs = [j for j in lab.jobs if (not a.family or j.family in a.family or "all" in a.family) and (j.split == a.set or j.mine)]
@@ -559,7 +579,7 @@ def cmd_bench(a: argparse.Namespace) -> int:
             if not hi and not a.standin and describe(main)["provider"] not in ("this computer", "own network"):
                 print(f"There is no price for {lab.model_name} in the settings (price_in, price_out), so a spending limit couldn't hold. Nothing was run.")
                 return 1
-            if not a.yes and input("Go on? y or n: ").strip().lower() not in ("y", "yes"):
+            if not a.yes and not _go_on(lab):
                 print("Nothing was run with the model, and nothing was spent.")
                 return 1
             if a.minutes:
@@ -622,6 +642,8 @@ def cmd_bench(a: argparse.Namespace) -> int:
         print("\nEnded. The runs that were finished are kept.", flush=True)
         os._exit(130)                       # what still waits for a model isn't waited for
     finally:
+        if lab is not None and lab.show:
+            lab.show.close("It was stopped. The same command goes on from here" if lab.stopping and a.what == "bench" else "")
         aura.close()
 
 
@@ -902,7 +924,7 @@ def cmd_lab(a: argparse.Namespace) -> int:
         text = selftest.report(rows, selftest.odds())
         print("\n" + text)
         return 0 if all(r["ok"] is not False for r in rows) else 1
-    aura = _aura()
+    aura, lab = _aura(), None
     try:
         if a.what == "save":
             from .lab.mine import save
@@ -922,6 +944,7 @@ def cmd_lab(a: argparse.Namespace) -> int:
             for j in lab.jobs:
                 print(f"{j.name:<22} {j.kind:<8} {j.about.splitlines()[0] if j.about and not j.mine else 'yours' if j.mine else ''}")
             return 0
+        _show(a, lab)
         if a.what == "practice":
             if not _money_ok(lab, lab.estimate("practice", repeats=a.repeats), a.yes):
                 return 1
@@ -957,6 +980,8 @@ def cmd_lab(a: argparse.Namespace) -> int:
                 fh.write(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M"), **s}) + "\n")
             return 0
     finally:
+        if lab is not None and lab.show:
+            lab.show.close()
         aura.close()
     return 2
 
@@ -1081,6 +1106,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--family", action="append", help="Only this kind of job. bench: 'all' for every kind there is, also those made for trying changes to Aura")
     c.add_argument("--also", nargs="*", metavar="JOB", help="bench: besides those, jobs made for trying a change to Aura, by their names")
     c.add_argument("--no-mouse", action="store_true", help="tools, bench: leave out the jobs that use the mouse")
+    c.add_argument("--watch", action="store_true", help="Watch the jobs while they are done, on a page in your browser: a live picture, every step, right or wrong. It changes nothing about the test")
     c.add_argument("--standin", action="store_true", help="Use the stand-in program instead of a model")
     c.add_argument("--yes", action="store_true", help="Don't ask before spending up to the limit")
     c.add_argument("--at", help="bench: the address of a model server, on this computer or another one of yours, or of a paid service")

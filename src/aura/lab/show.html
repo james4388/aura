@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aura · watching the test</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f8f7,#0c1716);--side:light-dark(#ecf1ef,#0a1312);--panel:light-dark(#fff,#12211f);--ink:light-dark(#10231f,#eaf6f1);--soft:light-dark(#4d625c,#a3bbb3);--line:light-dark(#10231f1c,#eaf6f11c);--fill:light-dark(#10231f0b,#eaf6f10f);
+--go:light-dark(#08775c,#55e6b4);--goink:light-dark(#fff,#04241a);--tint:light-dark(#dff1ea,#143a30);--ask:light-dark(#7a5000,#ffc857);--askbg:light-dark(#fff4d9,#33280e);--askline:light-dark(#e8c470,#6d5520);--bad:light-dark(#b3261e,#ff9a8f);--badbg:light-dark(#fbe9e7,#3a1a17)}
+*{box-sizing:border-box;margin:0;min-width:0}html,body{height:100%}
+body{display:grid;grid-template:auto minmax(0,1fr)/244px minmax(0,1fr) 340px;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0}:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+svg{width:17px;height:17px;flex:none}[hidden]{display:none!important}
+header{grid-column:1/-1;display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;padding:11px 18px;border-bottom:1px solid var(--line);background:var(--side)}
+.orb{width:22px;height:22px;border-radius:50%;flex:none;background:radial-gradient(circle at 32% 26%,#fff9,transparent 40%),linear-gradient(165deg,#0a2b2a 18%,#2fd6a0 52%,#46b4eb 74%,#06211f)}
+#part{font-weight:650;font-size:16px}
+#bar{flex:1 1 160px;max-width:420px;height:8px;border-radius:5px;background:var(--fill);overflow:hidden;box-shadow:inset 0 0 0 1px var(--line)}#bar i{display:block;height:100%;width:0;background:var(--go);transition:width .4s}
+.nums{display:flex;gap:16px;color:var(--soft);font-size:14px;font-variant-numeric:tabular-nums}.nums span{display:inline-flex;align-items:center;gap:5px}.nums svg{width:15px;height:15px}.nums .ok svg{color:var(--go)}.nums .no svg{color:var(--bad)}
+#says{display:flex;align-items:center;gap:8px;background:var(--askbg);border:1px solid var(--askline);border-radius:10px;padding:4px 12px;font-weight:600;font-size:14px}#says.end{background:var(--tint);border-color:var(--line)}
+nav{overflow:auto;padding:10px 8px;background:var(--side);border-right:1px solid var(--line)}
+nav h2{font-size:12px;font-weight:600;color:var(--soft);padding:10px 10px 4px}nav h2:first-child{padding-top:2px}
+.job{display:grid;grid-template-columns:18px 1fr auto;gap:8px;align-items:center;width:100%;text-align:left;border-radius:9px;padding:6px 10px;font-size:14px}.job:hover{background:var(--fill)}.job.on{background:var(--panel);box-shadow:0 0 0 1px var(--line)}
+.job span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.job small{color:var(--soft);font-size:12.5px;font-variant-numeric:tabular-nums}.job svg{width:15px;height:15px;color:var(--soft)}.job.ok svg{color:var(--go)}.job.no svg{color:var(--bad)}.job.no span{color:var(--bad)}
+.spin{width:14px;height:14px;border-radius:50%;border:2.2px solid var(--go);border-right-color:transparent;animation:sp 1s linear infinite;flex:none}@keyframes sp{to{rotate:1turn}}
+main{display:flex;flex-direction:column;padding:16px 18px;gap:12px;overflow:auto}
+.top{display:flex;align-items:flex-start;gap:12px}.top div{flex:1}h1{font-size:19px;line-height:1.3;font-weight:650;letter-spacing:-.01em}
+#goal{color:var(--soft);font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:4.6em;overflow:auto;margin-top:2px}
+.b{display:inline-flex;align-items:center;gap:7px;border-radius:10px;padding:0 13px;height:34px;font-weight:600;font-size:14px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);white-space:nowrap}.b:hover{background:var(--fill)}
+#stage{position:relative;border-radius:12px;overflow:hidden;background:var(--panel);box-shadow:0 0 0 1px var(--line);flex:none}
+#stage img{display:block;width:100%;height:auto}#stage.web{aspect-ratio:1280/860}#stage.web.pic{aspect-ratio:auto}
+#dot{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:3px solid #0fb487;background:#0fb48733;pointer-events:none;transition:left .15s,top .15s}#dot.hit{animation:hit .5s ease-out}@keyframes hit{0%{scale:.4}60%{scale:1.5}100%{scale:1}}
+.hint{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:8px;color:var(--soft);text-align:center;padding:20px}.hint svg{width:26px;height:26px}
+.blk{padding:12px 16px}.blk+.blk{border-top:1px solid var(--line)}.blk b{display:flex;gap:8px;align-items:center;font-weight:600;font-size:14.5px}.blk b svg{color:var(--soft)}.blk.bad b,.blk.bad b svg{color:var(--bad)}
+pre{font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px;max-height:230px;overflow:auto}pre.in{background:var(--fill);border-radius:9px;padding:8px 11px}pre.out{color:var(--soft);padding:0 11px}
+#end{border-radius:12px;padding:11px 15px;display:flex;gap:11px;align-items:flex-start;background:var(--tint)}#end.no{background:var(--badbg)}#end svg{width:22px;height:22px;color:var(--go)}#end.no svg{color:var(--bad)}#end.void{background:var(--fill)}#end.void svg{color:var(--soft)}#end b{display:block}#end p{font-size:14px;color:var(--soft);overflow-wrap:anywhere;max-height:6em;overflow:auto}
+aside{border-left:1px solid var(--line);background:var(--side);display:flex;flex-direction:column;min-height:0}
+#now{display:flex;gap:10px;align-items:center;font-weight:600;padding:14px 16px;border-bottom:1px solid var(--line);min-height:54px;overflow-wrap:anywhere}#now time{margin-left:auto;color:var(--soft);font-weight:400;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}#now small{display:block;font-weight:400;color:var(--soft);font-size:13px}
+#steps{overflow:auto;padding:8px 10px;flex:1}
+.step{display:grid;grid-template-columns:20px 1fr auto;gap:9px;padding:5px 6px;font-size:14px;align-items:start}.step svg{width:15px;height:15px;margin-top:3px;color:var(--soft)}.step.bad{color:var(--bad)}.step.bad svg{color:var(--bad)}.step time{color:var(--soft);font-size:12.5px;font-variant-numeric:tabular-nums}.step span{overflow-wrap:anywhere}.step em{font-style:normal;color:var(--soft)}
+@media(max-width:1080px){body{grid-template:auto minmax(0,1fr) 34vh/210px minmax(0,1fr)}nav{grid-row:2/4}aside{border-left:0;border-top:1px solid var(--line)}}
+@media(max-width:720px){body{display:block;height:auto}nav{max-height:30vh;border-right:0}#steps{max-height:50vh}}
+@media(prefers-reduced-motion:reduce){*{animation-duration:2.5s!important;transition:none!important}#dot.hit{animation:none}}
+</style></head><body>
+<header><i class="orb"></i><span id="part">Getting ready</span><div id="bar" role="progressbar" aria-label="How far the test is"><i></i></div><div class="nums" id="nums"></div><div id="says" role="status" hidden></div></header>
+<nav id="jobs" aria-label="Jobs"></nav>
+<main><div class="top"><div><h1 id="name">Getting ready</h1><p id="goal"></p></div><button class="b" id="back" hidden></button></div><div id="end" hidden></div><div id="stage"></div></main>
+<aside><div id="now"></div><div id="steps"></div></aside>
+<script>
+// Lucide icons, ISC licence: see bubble/lucide-LICENSE.txt
+const L={"globe":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20\"/><path d=\"M2 12h20\"/>","app-window":"<rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\"/><path d=\"M14 4v4\"/><path d=\"M18 4v4\"/><path d=\"M2 8h20\"/>","terminal":"<path d=\"M12 19h8\"/><path d=\"m4 17 6-6-6-6\"/>","file-text":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>","brain":"<path d=\"M12 18V5\"/><path d=\"M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4\"/><path d=\"M17.707 6.294A3 3 0 1 0 12 5a3 3 0 1 0-5.707 1.294\"/><path d=\"M17.996 5.125a4 4 0 0 1 2.526 5.77\"/><path d=\"M18 18a4 4 0 0 0 2-7.465\"/><path d=\"M19.967 17.482a4 4 0 1 1-7.967.517 4 4 0 1 1-7.967-.517\"/><path d=\"M6 18a4 4 0 0 1-2-7.465\"/><path d=\"M6.004 5.125a4 4 0 0 0-2.526 5.77\"/>","users":"<path d=\"M14 22v-1a3 3 0 0 0-3-3H5a3 3 0 0 0-3 3v1\"/><path d=\"M22 16v-1a3 3 0 0 0-3-3h-4\"/><circle cx=\"16\" cy=\"5\" r=\"3\"/><circle cx=\"8\" cy=\"11\" r=\"3\"/>","user":"<path d=\"M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2\"/><circle cx=\"12\" cy=\"7\" r=\"4\"/>","eye":"<path d=\"M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>","route":"<path d=\"M9 5h8.5a1 1 0 0 1 0 7h-11a1 1 0 0 0 0 7H15\"/><circle cx=\"18\" cy=\"19\" r=\"3\"/><circle cx=\"6\" cy=\"5\" r=\"3\"/>","archive":"<rect width=\"20\" height=\"5\" x=\"2\" y=\"3\" rx=\"1\"/><path d=\"M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8\"/><path d=\"M10 12h4\"/>","graduation-cap":"<path d=\"M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z\"/><path d=\"M22 10v6\"/><path d=\"M6 12.5V16a6 3 0 0 0 12 0v-3.5\"/>","triangle-alert":"<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>","check":"<path d=\"M20 6 9 17l-5-5\"/>","x":"<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>","minus":"<path d=\"M5 12h14\"/>","clock":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6l4 2\"/>","circle-check":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m16 9-5.5 5.5L8 12\"/>","circle-x":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m15 9-6 6\"/><path d=\"m9 9 6 6\"/>","radio":"<path d=\"M16.247 7.761a6 6 0 0 1 0 8.478\"/><path d=\"M19.075 4.933a10 10 0 0 1 0 14.134\"/><path d=\"M4.925 19.067a10 10 0 0 1 0-14.134\"/><path d=\"M7.753 16.239a6 6 0 0 1 0-8.478\"/><circle cx=\"12\" cy=\"12\" r=\"2\"/>","list":"<path d=\"M3 5h.01\"/><path d=\"M3 12h.01\"/><path d=\"M3 19h.01\"/><path d=\"M8 5h13\"/><path d=\"M8 12h13\"/><path d=\"M8 19h13\"/>"};
+const WHO={tool:'A tool’s fault.',model:'The model’s fault.',instructions:'The fault of Aura’s instructions.',unclear:'It isn’t clear whose fault.'},cap=s=>String(s||'').replace(/^./,c=>c.toUpperCase()).replace(/\.$/,'');
+const KIND={web:'globe',app:'app-window',command:'terminal',file:'file-text',think:'brain',helpers:'users',you:'user',check:'eye',plan:'route',room:'archive',learned:'graduation-cap',error:'triangle-alert'};
+const $=id=>document.getElementById(id),ic=n=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${L[n]||''}</svg>`;
+const e=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const span=s=>{s=Math.max(0,Math.round(s));return s<60?s+' s':Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const set=(el,h)=>{if(el.h!==h){el.innerHTML=el.h=h;return true}};
+const key=location.hash.slice(1),ask=async p=>{const r=await fetch(p,{headers:{'X-Aura':key}});if(!r.ok)throw Error(r.status);return r.json()};
+let S={live:[],past:[],part:{}},past=[],pics={},pick=0,cur=0,hold=0,skew=0,gone=false;
+const named=x=>x.job.replace(/\/(practice|trial|exam|outside)$/,'');
+const job=k=>S.live.find(x=>x.key==k)||past.find(x=>x.key==k);
+const over=x=>x&&'ok'in x;
+function choose(){                       // what to show: what was picked, or the job under way, and its end for a moment
+  if(pick&&job(pick))return cur=pick;
+  const c=job(cur);
+  if(c&&!over(c))return cur;
+  if(c&&Date.now()<hold)return cur;
+  const l=S.live.find(x=>!x.alone)||S.live[0];
+  if(l)return cur=l.key;
+  return cur=c?cur:past.length?past[past.length-1].key:0}
+function head(){const p=S.part,of=p.of||0,d=p.done||0;
+  $('part').textContent=S.over?'The test is over':p.name||'Getting ready';
+  $('bar').hidden=!of;$('bar').firstElementChild.style.width=Math.min(100,of?100*d/of:0)+'%';$('bar').setAttribute('aria-valuenow',Math.round(of?100*d/of:0));
+  set($('nums'),of?`<span>${d} of ${p.most?'at most ':''}${of}</span><span class="ok" title="Right">${ic('check')}${p.right} right</span>${d-p.right?`<span class="no" title="Wrong">${ic('x')}${d-p.right} wrong</span>`:''}${S.left>0&&!S.over?`<span>${ic('clock')}about ${Math.max(1,Math.round(S.left/60))} min to go</span>`:''}${S.spent?`<span>$${S.spent.toFixed(2)}</span>`:''}`:'');
+  const t=gone&&!S.over?'The test has ended. This page keeps what it has.':S.says;
+  $('says').hidden=!t;$('says').className=S.over||gone?'end':'';set($('says'),t?ic(S.over||gone?'check':'terminal')+e(t):'');
+  document.title='Aura · '+(S.says&&!S.over?S.says:S.over?'the test is over':'watching the test')}
+function rail(){
+  const row=x=>`<button class="job ${over(x)?x.void?'void':x.ok?'ok':'no':''} ${x.key==cur?'on':''}" data-k="${x.key}" title="${e(x.note||x.job)}">${over(x)?ic(x.void?'minus':x.ok?'check':'x'):'<i class="spin"></i>'}<span>${e(named(x))}</span><small>${over(x)?span(x.seconds):''}</small></button>`;
+  let h=S.live.length?`<h2>Now</h2>`+S.live.map(row).join(''):'',part='';
+  for(const x of[...past].reverse()){if(x.part!=part)h+=`<h2>${e(part=x.part)}</h2>`;h+=row(x)}
+  set($('jobs'),h)}
+function stage(x){const s=$('stage'),web=x&&x.kind=='browser'&&(!over(x)||x.pic);
+  if(!x){s.className='';s.hidden=true;return}
+  s.hidden=false;
+  if(web){const p=pics[x.key];
+    s.className='web'+(p?' pic':'');
+    if(!p)return set(s,`<div class="hint">${ic('globe')}${over(x)?'This picture wasn’t kept':'The browser is starting'}</div>`);
+    if(!s.querySelector('img')||s.k!=x.key){s.h='';set(s,`<img alt="What Aura’s browser shows"><i id="dot" hidden></i>`);s.k=x.key}
+    const im=s.querySelector('img');if(im.at!==p.at){im.src='data:image/jpeg;base64,'+p.data;im.at=p.at}
+    const d=$('dot');if(x.spot&&p.size[0]){d.hidden=false;d.style.left=100*x.spot[0]/p.size[0]+'%';d.style.top=100*x.spot[1]/p.size[1]+'%';if(d.n!=x.spot[2]){d.n=x.spot[2];d.classList.remove('hit');void d.offsetWidth;d.classList.add('hit')}}else d.hidden=true;
+    return}
+  s.className='';
+  const b=(x.last||[]).map(y=>`<div class="blk ${y.ok?'':'bad'}"><b>${ic(KIND[y.kind]||'brain')}${e(y.line)}</b>${y.with?`<pre class="in">${e(y.with)}</pre>`:''}${y.got?`<pre class="out">${e(y.got)}</pre>`:''}</div>`).join('');
+  if(set(s,b||`<div class="blk"><b>${ic(x.kind=='desktop'?'app-window':'terminal')}${x.kind=='desktop'?'This job is done in an app on your real screen':'This job has no window. Its commands and files show here'}</b></div>`))for(const p of s.querySelectorAll('pre.out'))p.scrollTop=0}
+function paint(){const k=choose(),x=job(k);head();rail();
+  $('name').textContent=x?named(x)+(x.alone?', the tools alone':''):'Getting ready';
+  set($('goal'),e(x?.goal||''));
+  const other=pick&&S.live.length;$('back').hidden=!other;set($('back'),ic('radio')+'Back to what it does now');
+  const n=$('end');n.hidden=!over(x);
+  if(over(x)){n.className=x.void?'void':x.ok?'':'no';set(n,`${ic(x.void?'minus':x.ok?'circle-check':'circle-x')}<div><b>${x.void?'Not counted':x.ok?'Right':'Wrong'}, ${x.count} step${x.count==1?'':'s'} in ${span(x.seconds)}${x.cost?`, $${x.cost.toFixed(3)}`:''}</b>${x.void||!x.ok?`<p>${e(cap(x.void||x.why))}${!x.void&&x.fault?`. ${WHO[x.fault]||''}`:''}</p>`:''}</div>`)}
+  stage(x);
+  const st=$('steps'),low=st.scrollHeight-st.scrollTop-st.clientHeight<40;
+  if(set(st,(x?.steps||[]).map(s=>`<div class="step ${s.ok?'':'bad'}">${ic(KIND[s.kind]||'brain')}<span>${e(s.line)}${s.times>1?` <em>${s.times} times</em>`:''}</span><time>${span(s.at)}</time></div>`).join(''))&&(low||st.k!=k))st.scrollTop=st.scrollHeight;
+  st.k=k;clock()}
+function clock(){const x=job(cur),t=Date.now()/1000-skew;
+  if(!x||over(x)||gone)return set($('now'),x?`${ic('list')}<span>The steps it took</span>`:'');
+  const w=t-x.since,l=!x.ready?'Setting up the job':x.busy&&x.line?x.line:x.alone?x.line||'Starting':'Thinking about the next step';
+  set($('now'),`<i class="spin"></i><span>${e(l)}${x.helpers.map(h=>`<small>Helper: ${e(h)}</small>`).join('')}</span><time>${w>=2&&!x.alone?span(w):''}</time>`)}
+document.addEventListener('click',ev=>{const b=ev.target.closest('[data-k]');if(b){const k=+b.dataset.k,x=job(k);pick=over(x)||S.live.length>1?k:0;cur=k;paint()}else if(ev.target.closest('#back')){pick=0;cur=0;hold=0;paint()}});
+async function states(){let miss=0;
+  for(;;){try{const s=await ask(`/state?at=${S.mark??-1}&past=${past.length}`);miss=0;gone=false;skew=Date.now()/1000-s.now;
+      for(const x of s.past){past.push(x);if(x.key==cur&&!x.alone)hold=Date.now()+2000;if(x.pic)ask('/picture?key='+x.key).then(p=>{if(p.data){pics[x.key]=p;const ks=Object.keys(pics);if(ks.length>70)delete pics[ks.find(k=>k!=cur)];paint()}}).catch(()=>{})}
+      s.past=[];S=s;paint();await new Promise(r=>setTimeout(r,S.over?400:90));if(S.over)return}
+    catch{if(++miss>3){gone=true;S.live=[];paint();return}await new Promise(r=>setTimeout(r,400*miss))}}}
+async function film(){for(;;){let x=job(cur);if(!x||over(x))x=S.live.find(y=>y.kind=='browser');
+    if(gone||S.over)return;
+    if(!x||x.kind!='browser'){await new Promise(r=>setTimeout(r,120));continue}
+    try{const p=await ask(`/picture?key=${x.key}&at=${pics[x.key]?.at||0}`);if(p.data&&(pics[x.key]?.at||0)<p.at){pics[x.key]=p;if(cur==x.key)stage(job(x.key)||x)}else await new Promise(r=>setTimeout(r,150))}catch{await new Promise(r=>setTimeout(r,500))}}}
+setInterval(()=>{clock();if(hold&&Date.now()>hold){hold=0;paint()}},500);
+paint();states();film();
+</script></body></html>

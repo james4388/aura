@@ -34,7 +34,6 @@ class Presser:
         page = turns[1 if self.n < 2 else 2].results[0].text
         want = "Right" if self.reads and "Press the right" in page else "Left"
         ref = next(x for x in page.splitlines() if f'"{want}"' in x).split("[")[1].split("]")[0]
-        assert self.n == 2, "the run goes on after the page has taken the answer"
         return Reply("", [Call("2", "browser_click", {"ref": ref})], "tools", usage=Usage(1, 1))
 
 
@@ -50,11 +49,13 @@ def test_a_task_scores_itself_once(make, tmp_path, monkeypatch, reads):
     monkeypatch.setattr(miniwob, "files", lambda cfg: root)
     monkeypatch.setattr(miniwob, "ALL", 1)
     a = make(browser={"path": chrome_path()})
-    lab = Lab(a, lambda j, s, k: Presser(reads), model_name="presser", limit=0)
+    asked = []
+    lab = Lab(a, lambda j, s, k: asked.append(Presser(reads)) or asked[-1], model_name="presser", limit=0)
     jobs = miniwob.jobs(a.cfg)
     assert [j.about for j in jobs] == ["pick"]
     runs = bench.model(lab, jobs, 6, "miniwob@1", "outside")
     assert len(runs) == 6 and all(r.steps == 2 for r in runs)
+    assert [m.n for m in asked] == [2] * 6, "the model is asked again after the page has taken the answer"
     assert all(r.ok for r in runs) if reads else 0 < sum(r.ok for r in runs) < 6
     assert "Beside public scores" in bench.outside(lab, runs, 6) and "right in 6 of 6" in bench.outside(lab, runs, 6) or not reads
     assert len(bench.model(lab, jobs, 6, "miniwob@1", "outside")) == 6                    # it goes on where it was, and did all of them already
