@@ -269,7 +269,7 @@ class WindowsStage(Stage):
         return p.x, p.y, bool(self.u.GetAsyncKeyState(1) & 0x8000)
 
     def key_down(self) -> bool:
-        return bool(self.u.GetAsyncKeyState(0x1B) & 0x8000)
+        return bool(self.u.GetAsyncKeyState(0x1B) & 0x8001)           # the last bit: it was pressed since the last look, and may be up again
 
     def has_keys(self) -> bool:
         return bool(self.u.GetForegroundWindow() in (self.hwnd, self.full_hwnd or self.hwnd))
