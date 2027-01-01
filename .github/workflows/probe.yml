@@ -1,46 +1,32 @@
-name: Watching a test takes nothing away from the person
+name: The watch page in Safari
 on:
   push:
     branches: ["probe/watch"]
 permissions:
   contents: read
 jobs:
-  watch:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+  safari:
+    runs-on: macos-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen --no-dev
-      - name: Mac
-        if: ${{ runner.os == 'macOS' }}
-        run: |
+      - run: |
+          snap() { sleep "$2"; screencapture -x $1.png; sips -Z 900 -s format jpeg $1.png --out $1.jpg >/dev/null; echo "PICTURE $1 $(base64 -i $1.jpg | tr -d '\n')"; }
+          sw_vers; defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString
+          mkdir s; echo '<!doctype html><title>plain</title><h1>plain page</h1><p>words</p>' > s/plain.html
+          cp src/aura/lab/show.html src/aura/app/index.html s/
+          sed 's/animation:sp 1s linear infinite/x:y/g' src/aura/lab/show.html > s/still.html
+          (cd s; python3 -m http.server 8123 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          sleep 2
+          open -a Safari http://127.0.0.1:8123/plain.html; snap plain 12
+          open -a Safari http://127.0.0.1:8123/index.html; snap app 5
+          open -a Safari http://127.0.0.1:8123/show.html; snap show 5
+          open -a Safari http://127.0.0.1:8123/still.html; snap still 5
           yes y | bash scripts/try-model-mac.sh --standin --yes --no-mouse --repeats 1 --watch > said.txt 2>&1 &
-          for i in $(seq 90); do grep -q "Watch it here\|Open this" said.txt && break; sleep 1; done
-          sleep 9; screencapture -x a.png; osascript -e 'tell application "Finder" to activate' || open -a Finder; sleep 2
-          front() { lsappinfo info -only name "$(lsappinfo front)" | cut -d'"' -f4; }
-          echo "before: $(front)"; : > front.txt
-          for i in $(seq 1500); do front >> front.txt; [ $i = 60 ] && { open -g "$(grep -o 'http://127[^ ]*' said.txt | head -1)"; screencapture -x b.png; }; grep -q "whole report" said.txt && break; sleep 0.2; done
-          echo "in front, how often:"; sort front.txt | uniq -c; tail -25 said.txt | cut -c1-160
-          osascript -e 'tell application "Safari" to activate' || true; sleep 2; screencapture -x c.png
-          for p in a b c; do sips -Z 1100 -s format jpeg $p.png --out $p.jpg >/dev/null; echo "PICTURE $p $(base64 -i $p.jpg | tr -d '\n')"; done
-      - name: Windows
-        if: ${{ runner.os == 'Windows' }}
-        shell: pwsh
-        run: |
-          Add-Type @'
-          using System; using System.Text; using System.Runtime.InteropServices;
-          public class F { [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-            public static string T() { var s = new StringBuilder(200); GetWindowText(GetForegroundWindow(), s, 200); return s.ToString(); } }
-          '@
-          $p = Start-Process -PassThru -NoNewWindow -FilePath .venv\Scripts\aura.exe -ArgumentList 'lab bench --standin --yes --no-mouse --repeats 1 --watch --report r.json' -RedirectStandardOutput said.txt -RedirectStandardError err.txt
-          Start-Sleep 20; "first: $([F]::T())"
-          Start-Process notepad; Start-Sleep 3; "before: $([F]::T())"
-          $seen = @{}; while (-not $p.HasExited) { $t = [F]::T(); $seen[$t] = 1 + $seen[$t]; Start-Sleep -Milliseconds 200 }
-          "in front, how often:"; $seen.GetEnumerator() | % { "$($_.Value)  $($_.Key)" }
-          Get-Content said.txt -Tail 25; Get-Content err.txt -Tail 10
+          for i in $(seq 60); do grep -q "Watch it here\|Open this" said.txt && break; sleep 1; done
+          snap live 12; snap live2 20
+          osascript -e 'tell application "Safari" to quit' || pkill -x Safari || true
+          open -a "Google Chrome" --args --no-first-run --no-default-browser-check "$(grep -o 'http://127[^ ]*' said.txt | head -1)"; snap chrome 12
