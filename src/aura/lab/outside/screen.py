@@ -15,6 +15,7 @@ import json
 import os
 import random
 import re
+import shlex
 import tempfile
 import time
 from pathlib import Path
@@ -115,7 +116,7 @@ class Computer:
 
     def put(self, f: Path, to: str) -> None:
         to = to if to.startswith("/") else f"/home/user/{to}"
-        self.box.sh('mkdir -p "$(dirname "$1")" && cat > "$1" && chown user:user "$1" && case "$1" in /home/user/*) chown user:user "$(dirname "$1")";; esac', to, feed=f.read_bytes())
+        self.box.sh('mkdir -p "$(dirname "$1")" && cat > "$1" && chown user:user "$1" && chmod 644 "$1" && case "$1" in /home/user/*) chown user:user "$(dirname "$1")";; esac', to, feed=f.read_bytes())
 
     def prepare(self, cfg: "Config", steps: list[dict[str, Any]], after: bool = False, answer: dict[str, str] | None = None) -> None:
         """What OSWorld does before a task, or before it looks at how it went. ``answer``: files to put there once its own are."""
@@ -149,7 +150,7 @@ class Computer:
 
     def open(self, path: str) -> None:
         """Open a file as a double click would, and wait until its window is there and still."""
-        self.run('nohup xdg-open "$0" > /dev/null 2>&1 &'.replace("$0", path), True)
+        self.run(f"nohup gio open {shlex.quote(path)} > /dev/null 2>&1 &", True)
         name, end = Path(path).name, time.monotonic() + 90
         while time.monotonic() < end:
             if any(name in w.title for w in self.screen.windows()):
