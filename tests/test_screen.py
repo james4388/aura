@@ -53,7 +53,7 @@ def test_a_task_on_the_desktop_is_done_scored_and_can_be_watched(docker, made_up
     jobs = screen.jobs(make().cfg)
     assert [j.family for j in jobs] == ["desktop-os-11111111"]
     seen = []
-    steps = [[call("desktop_open", what="Terminal")],
+    steps = [[call("desktop_open", what="Terminal"), call("desktop_wait", text="user@ubuntu:~$"), call("desktop_look")],
              lambda turns: [call("desktop_type", ref=ref(turns, '"Terminal".*holds'), text="mkdir Desktop/Plans", enter=True)],
              lambda turns: (seen.append(next(iter(lab.show.live.values())).pics), time.sleep(2), [call("desktop_look", window="Desktop")])[2],
              lambda turns: (seen.append(turns[-1].results[0].text), time.sleep(1), "Done.")[2]]
@@ -108,3 +108,44 @@ def test_the_hands_reach_into_the_container(docker):
 def test_what_is_left_out_says_why():
     assert "on purpose" in screen.left_out(*TASKS[1]) and not screen.left_out(*TASKS[0])
     assert "sound" in screen.left_out("impress-c59742c0", TASKS[0][1]) and isinstance(Remote("docker", "x").argv, list)
+
+
+def test_office_apps_are_read_and_worked(docker, make, tmp_path):
+    """A sheet is a million rows deep, and a paragraph has its words in no name: Aura must see what a person sees, and land where it clicks."""
+    import docx
+    import openpyxl
+    wb = openpyxl.Workbook()
+    for row in (["Shop", "May", "June"], ["Harbor", 1200, 1350], ["Hill", 900, 870]):
+        wb.active.append(row)
+    wb.save(tmp_path / "Shops.xlsx")
+    d = docx.Document()
+    d.add_paragraph("The garden opens in May.")
+    d.save(tmp_path / "Letter.docx")
+    c = screen.Computer(docker)
+    try:
+        aura = make()
+        aura._desktop, aura.elsewhere = screen.Desktop(c.screen), c.box
+        run = aura.new_run("x")
+
+        def use(tool, **a):
+            r = run.tools[tool].fn(run, **a)
+            return getattr(r, "text", r)
+
+        def at(what):
+            return re.findall(r"\[(d\d+)\][^\n]*?" + what, use("desktop_look"))[-1]
+        c.put(tmp_path / "Shops.xlsx", "Shops.xlsx")
+        c.open("/home/user/Shops.xlsx")
+        seen = use("desktop_look")
+        assert 'cell "A3" = "Hill"' in seen and 'cell "D4"' in seen and 'cell "E1"' not in seen and "Email Document" not in seen
+        assert '"D1" now reads "Total"' in use("desktop_type", ref=at('cell "D1"'), text="Total", enter=True)
+        said = use("desktop_fill", fields=[{"ref": at('cell "D2"'), "text": "=SUM(B2:C2)"}, {"ref": at('cell "D3"'), "text": "=SUM(B3:C3)"}])
+        assert '"D2" now reads "2550"' in said and '"D3" now reads "1770"' in said and "not quite" not in said
+        use("desktop_press", keys="Ctrl+S")
+        time.sleep(1.5)
+        (tmp_path / "back.xlsx").write_bytes(c.box.sh("cat /home/user/Shops.xlsx"))
+        assert [r[3] for r in openpyxl.load_workbook(tmp_path / "back.xlsx").active.values] == ["Total", "=SUM(B2:C2)", "=SUM(B3:C3)"]
+        c.put(tmp_path / "Letter.docx", "Letter.docx")
+        c.open("/home/user/Letter.docx")
+        assert "in June" in use("desktop_type", ref=at("opens in May"), text="The garden opens in June.")
+    finally:
+        c.close()

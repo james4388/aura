@@ -17,7 +17,7 @@ for line in open("/tmp/.session"):
         os.environ[m[1]] = m[2]
 
 from aura.desktop.linux import Linux  # noqa: E402
-from aura.desktop.model import Action  # noqa: E402
+from aura.desktop.model import Action, Bounds  # noqa: E402
 
 
 def node(n):
@@ -25,6 +25,29 @@ def node(n):
     b, s = n.bounds, n.state
     return [n.node_id, n.role.value, n.name, n.value, n.description, [s.enabled, s.focused, s.selected, s.checked, s.expanded, s.read_only, s.offscreen, s.default],
             [b.x, b.y, b.width, b.height] if b else None, [a.value for a in n.actions if a is not Action.SELECT], n.native_role, [node(c) for c in n.children]]
+
+
+def mend(hands, window_id, top):
+    """Until its window is first used, LibreOffice reports all that is below its menu bar as if that bar weren't there. Its status bar tells: it ends where the window does.
+    What would end up outside the window was right already."""
+    if not any(w.window_id == window_id and w.app == "soffice" for w in hands.windows()):
+        return top
+    for n in top.walk():                          # a second menu bar, the same again, which nobody sees
+        n.children = [c for c in n.children if not (c.native_role == "menu bar" and c.bounds and c.bounds.height == 0)]
+    bar = max((n.bounds.height for n in top.walk() if n.native_role == "menu bar" and n.bounds), default=0)
+
+    def go(n):
+        if n.native_role == "menu bar":
+            return
+        b = n.bounds
+        if b and n is not top and abs(b.y) < 10000 and b.bottom + bar <= top.bounds.bottom + 2:
+            n.bounds = Bounds(b.x, b.y + bar, b.width, b.height)
+        for c in n.children:
+            go(c)
+    low = [n.bounds.bottom for n in top.walk() if n.native_role == "status bar" and n.bounds]
+    if bar and top.bounds and low and max(low) + bar <= top.bounds.bottom + 2:
+        go(top)
+    return top
 
 
 def window(w):
@@ -68,7 +91,7 @@ def do(hands, what, a):
     if what == "open_app":
         return open_app(*a)
     if what == "tree":
-        return node(hands.tree(*a))
+        return node(mend(hands, a[0], hands.tree(*a)))
     if what == "perform":
         return hands.perform(a[0], a[1], Action(a[2]), a[3])
     if what == "grab":
