@@ -66,9 +66,9 @@ class Docker:
             self._built = True
             atexit.register(self.tidy, had)
 
-    def build(self, name: str, folder: Path, timeout: float = 1800, stop: threading.Event | None = None) -> None:
+    def build(self, name: str, folder: Path, timeout: float = 1800, stop: threading.Event | None = None, only: str = "") -> None:
         self.builder()
-        self("buildx", "build", "--builder", BUILDER, "--load", "--provenance=false", "-t", name, str(folder), timeout=timeout, stop=stop)
+        self("buildx", "build", "--builder", BUILDER, "--load", "--provenance=false", *(["--target", only] if only else []), "-t", name, str(folder), timeout=timeout, stop=stop)
 
     def tidy(self, had: bool = True) -> None:
         """Take away what was made here and is still there."""
