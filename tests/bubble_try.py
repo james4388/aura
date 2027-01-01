@@ -324,6 +324,15 @@ def full_spot(hands, css):
     return p.x + x * k, p.y + y * k
 
 
+def macos_asks():
+    """Whether macOS has a question of its own on the screen, such as the one about devices on the local network. It takes the keyboard with it."""
+    if not MAC:
+        return False
+    import Quartz
+    on = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID) or []
+    return any(str(w.get("kCGWindowOwnerName")) in ("UserNotificationCenter", "CoreServicesUIAgent", "universalAccessAuthWarn") for w in on)
+
+
 def full_window(hands, aura):
     """The full window opens from the bubble, takes a job, and stays out of the way of Aura's own hands and eyes."""
     if not state()["open"]:
@@ -335,7 +344,11 @@ def full_window(hands, aura):
     until(lambda: stage.value("typeof S!='undefined'&&!!S&&!!document.querySelector('#text')", True), 20, "the full window's page didn't load")
     time.sleep(1.2)
     f = picture("8a-full-window")
-    check("the full window opens, and can be typed in", stage.has_keys(), [w.title for w in hands.windows()])
+    asks = macos_asks()
+    if asks and not stage.has_keys():                # a person would click into the window again
+        hands.click(*full_spot(hands, "#text"))
+        time.sleep(0.5)
+    check("the full window opens, and can be typed in", stage.has_keys(), [asks, [w.title for w in hands.windows()]])
     if state()["open"]:
         stage.value("document.querySelector('[data-do=shut]')?.click()")
         time.sleep(0.5)
