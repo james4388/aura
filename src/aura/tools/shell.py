@@ -47,7 +47,7 @@ def _run(run: "Run", argv: str | list[str], place: Path, seconds: int, internet:
 
 
 def run_command(run: "Run", command: str, seconds: int = 120, internet: bool = False, sandbox: str = "") -> str:
-    return _finish(run, _run(run, command, _place(run, sandbox), seconds, internet, sandbox), seconds)
+    return finish(run, _run(run, command, _place(run, sandbox), seconds, internet, sandbox), seconds)
 
 
 def run_python(run: "Run", code: str, seconds: int = 120, internet: bool = False, sandbox: str = "") -> str:
@@ -61,12 +61,13 @@ def run_python(run: "Run", code: str, seconds: int = 120, internet: bool = False
         if r.code == 2 and "can't open file" in r.output and script.name in r.output:
             raise RuntimeError(f"Python wasn't allowed to read the script that Aura put in {place}. Nothing in it ran, and changing it won't help. This is Aura's own fault: "
                                f"work with the other tools, and say so in your report. ({clip(r.output.strip(), 300)})")
-        return _finish(run, r, seconds)
+        return finish(run, r, seconds)
     finally:
         script.unlink(missing_ok=True)
 
 
-def _finish(run: "Run", r: Any, seconds: int) -> str:
+def finish(run: "Run", r: Any, seconds: int, walled: bool = True) -> str:
+    """What a command wrote, for the model. ``walled``: whether it ran behind this computer's wall."""
     text = r.output.strip()
     saved = ""
     if len(text) > 12_000:
@@ -74,7 +75,7 @@ def _finish(run: "Run", r: Any, seconds: int) -> str:
         f.write_text(text, encoding="utf-8")
         saved = rel(f, run.folder)
     text = clip(text, saved=saved)
-    if run.sandbox.confined and _REFUSED.search(text):          # "ls x | head" ends well even when ls was refused
+    if walled and run.sandbox.confined and _REFUSED.search(text):          # "ls x | head" ends well even when ls was refused
         text = f"(Some of this was refused. Commands may only use {', '.join(map(str, run.may_write()))}, and change nothing else. What was refused is missing below.)\n{text}"
     if r.timed_out:
         raise ToolError(f"stopped after {r.seconds:.0f} s (the limit was {seconds}).\n{text}")

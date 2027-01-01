@@ -13,6 +13,7 @@ from .gate import Away, Person
 from .learn.lessons import Lessons
 from .learn.reconcile import learn_from
 from .learn.scripts import Scripts
+from .container import Container
 from .control import Control
 from .loop import MAX_DEPTH, MAX_HELPERS, Outcome, Run
 from .models import Model, ModelError
@@ -41,6 +42,7 @@ class Aura:
         self.scripts = Scripts(self.store)
         self.recall = Recall(self.store, self.cfg.remember)
         self.control = Control(self.cfg.home)
+        self.elsewhere: Container | None = None           # where the work is done, when not on this computer: for tests in a container
         self.helper_slots = threading.Semaphore(MAX_HELPERS)
         self.runs: dict[str, Run] = {}
         self._models = dict(models or {})
@@ -128,7 +130,8 @@ class Aura:
             tools += before.TOOLS
         if "write-steps" not in run.without:
             tools += steps.TOOLS
-        return {t.name: t for t in tools}
+        had = {t.name: t for t in tools}
+        return self.elsewhere.tools(run, had) if self.elsewhere else had
 
     # -- running --------------------------------------------------------------------------
 
