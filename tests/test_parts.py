@@ -212,6 +212,7 @@ def test_add_ons(tmp_path, make, person):
 
 def test_skills_are_found_and_read(tmp_path, make):
     a = make()
+    assert "use_skill" not in a.tools_for(a.new_run("x")) and "save_skill" in a.tools_for(a.new_run("x"))
     d = a.cfg.workspace / "skills" / "tea"
     d.mkdir(parents=True)
     (d / "SKILL.md").write_text(textwrap.dedent("""\

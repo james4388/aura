@@ -490,6 +490,11 @@ CODE = """function(text, add) {
 OTHERS = "URL of different extension"                # Chrome's own words, when another extension has a page of its own in the tab
 LET_GO = (OTHERS, "Detached while", "Debugger is not attached", "Chrome let go of that tab")
 NOT_MINE = "isn’t in the Aura group"                 # the extension's
+TAKEN = "that tab was closed, or taken out of the Aura group. browser_tabs shows what you have"
+
+
+class TakenBack(CDPError, ToolError):
+    """A tab that isn't Aura's any more."""
 
 
 def kept_out(run: "Run", url: str, others: bool) -> str:
@@ -613,7 +618,7 @@ class Page:
                 break
             time.sleep(0.2)
         if self.gone:
-            raise ToolError("that tab was closed, or taken out of the Aura group. browser_tabs shows what you have")
+            raise ToolError(TAKEN)
         try:
             self.url = self.where() or self.url
             if not (self.run.depth or self.run.background):
@@ -641,6 +646,9 @@ class Page:
             return self.c.call(method, params, self.session, timeout, until=until)
         except CDPError as e:
             self.slow = self.slow or "didn't answer" in str(e)
+            if self.browser.linked and NOT_MINE in str(e):       # the person took it back this very moment
+                self.gone = True
+                raise TakenBack(TAKEN) from None
             if self.browser.linked and not self.gone and any(x in str(e) for x in LET_GO):
                 self.cut = self.cut or str(e)        # the answer can be here before the word that Chrome let go, or come without one
             raise

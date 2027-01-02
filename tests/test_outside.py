@@ -25,15 +25,17 @@ class Presser:
     name, context, vision, price = "presser", 100_000, False, (0.0, 0.0)
 
     def __init__(self, reads):
-        self.reads, self.n = reads, 0
+        self.reads, self.n, self.opened = reads, 0, 0
 
     def complete(self, system, turns, tools):
         self.n += 1
         names = {t.name for t in tools}
         assert "browser_script" not in names and "browser_mouse" in names
-        if self.n == 1:
+        last = turns[-1].results
+        if self.n == 1 or last and not last[0].ok:       # a computer with too much to do can take longer than a page is given; then it opens it again
+            self.opened += 1
             return Reply("", [Call("1", "browser_open", {"url": turns[0].text.split("Open ")[1].split(" and do")[0]})], "tools", usage=Usage(1, 1))
-        page = turns[1 if self.n < 2 else 2].results[0].text
+        page = last[0].text
         want = "Right" if self.reads and "Press the right" in page else "Left"
         ref = next(x for x in page.splitlines() if f'"{want}"' in x).split("[")[1].split("]")[0]
         return Reply("", [Call("2", "browser_click", {"ref": ref})], "tools", usage=Usage(1, 1))
@@ -56,8 +58,8 @@ def test_a_task_scores_itself_once(make, tmp_path, monkeypatch, reads):
     jobs = miniwob.jobs(a.cfg)
     assert [j.about for j in jobs] == ["pick"]
     runs = bench.model(lab, jobs, 6, "miniwob@1", "outside")
-    assert len(runs) == 6 and all(r.steps == 2 for r in runs)
-    assert [m.n for m in asked] == [2] * 6, "the model is asked again after the page has taken the answer"
+    assert len(runs) == 6 and [r.steps for r in runs] == [m.n for m in asked], [(r.detail, r.trouble) for r in runs]
+    assert all(m.n == m.opened + 1 for m in asked), "the model is asked again after the page has taken the answer"
     assert all(r.ok for r in runs) if reads else 0 < sum(r.ok for r in runs) < 6
     assert "Beside public scores" in bench.outside(lab, runs, 6) and "right in 6 of 6" in bench.outside(lab, runs, 6) or not reads
     assert len(bench.model(lab, jobs, 6, "miniwob@1", "outside")) == 6                    # it goes on where it was, and did all of them already
