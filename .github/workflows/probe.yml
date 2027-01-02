@@ -5,13 +5,14 @@ on:
 permissions:
   contents: read
 jobs:
-  fix:
+  desk:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [""]
+        fonts: [fonts, plain]
+        what: [edits, "impress:0", "impress:1", "impress:2", "writer:0", "writer:1", "writer:2"]
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -19,19 +20,4 @@ jobs:
         with: { enable-cache: false }
       - run: |
           uv sync -q
-          sed -i 's/said.getvalue()\[-300:\]/said.getvalue()/' src/aura/lab/outside/osworld_score.py
-          uv run --with python-pptx --with python-docx --with openpyxl python probe_fix.py ${{ matrix.part }}
-  bench:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - uses: astral-sh/setup-uv@v6
-        with: { enable-cache: false }
-      - run: |
-          uv sync -q
-          python3 probe_fake.py &
-          yes y | uv run aura lab bench --report out.json --at 127.0.0.1:8777 m:1 --outside osworld --minutes 8 --yes > said.txt 2>&1 || echo "ENDED $?"
-          head -c 3000 said.txt; cut -c1-260 said.txt | tail -40
-          docker ps -a; docker image ls
+          uv run python probe_desk.py ${{ matrix.fonts }} ${{ matrix.what }}

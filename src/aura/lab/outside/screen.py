@@ -39,6 +39,8 @@ MEMORY = 4096
 KINDS = {"os": ("the system", "os"), "calc": ("Excel", "libreoffice_calc"), "impress": ("PowerPoint", "libreoffice_impress"), "writer": ("Word", "libreoffice_writer")}
 #: Left out: what is impossible on purpose, and what this desktop or the lab hasn't got.
 LEFT = {"94d95f96": "it wants an app from a shop this desktop doesn't have", "4e6fcf72": "it goes by the date of the day OSWorld was made ready", "c59742c0": "it listens to a sound in a slide", "ef9d12bd": "it is scored by a part of OSWorld's desktop that isn't here"}
+#: The keys that open a terminal, in a step that gets the desktop ready.
+OPENS = r"hotkey\(['\"]ctrl['\"], ?['\"]alt['\"], ?['\"]t['\"]\)"
 DESK = ("linux.py", "model.py", "roles.py", "system.py", "data")
 
 
@@ -131,6 +133,8 @@ class Computer:
                     self.put(osworld.get(cfg, f["url"]), f["path"])
             elif kind in ("execute", "command", "execute_with_verification"):
                 code, said = self.run(p["command"], p.get("shell", False))
+                if re.search(OPENS, str(p["command"])):
+                    self.prompt(p["command"])
                 if p.get("stdout"):
                     self.kept[p["stdout"]] = said
                 if code and (p.get("check") or kind == "execute_with_verification") and not after:
@@ -158,6 +162,18 @@ class Computer:
                 return
             time.sleep(0.5)
         raise RuntimeError(f"{name} didn't open")
+
+    def prompt(self, command: str | list[str]) -> None:
+        """Wait for the terminal that a step opens with its keys. A desktop that has only just started can miss them, and what the next step types would go nowhere."""
+        for again in (True, True, False):
+            end = time.monotonic() + 8
+            while time.monotonic() < end:
+                if self.terminal().endswith("$"):
+                    return
+                time.sleep(0.3)
+            if again:
+                self.run(command)
+        raise RuntimeError("the terminal this task starts with didn't open")
 
     # -- what the scoring looks at -----------------------------------------------------------------------
 
